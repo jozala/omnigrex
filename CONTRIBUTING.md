@@ -5,7 +5,7 @@ Keep changes focused on that outcome and explain the reason for the change in th
 
 ## Set up
 
-Clone the repository, install [mise](https://mise.jdx.dev/), and install Docker Engine with Compose v2 or Docker Desktop.
+Clone the repository, install [mise](https://mise.jdx.dev/), and install Docker Engine with Compose 2.33.1 or newer, or a Docker Desktop that has it.
 Docker is needed for the Compose configuration check and integration tests; the normal local gate does not start a deployment.
 
 ```sh
@@ -13,7 +13,7 @@ mise install
 mise run check
 ```
 
-The gate checks Go formatting, static analysis, dead code, race-enabled unit tests, Compose configuration, and local documentation links.
+The gate checks Go formatting, static analysis, dead code, race-enabled unit tests, the UI, Compose configuration, and local documentation links.
 See [development](docs/contributors/development.md) for source-built images and local stacks, and [testing](docs/contributors/testing.md) for focused and backend-specific gates.
 
 ## Understand the project
@@ -51,6 +51,7 @@ Operational shell examples also have focused executable checks; preserve those w
 When copying or adapting third-party code, prompts, or documentation, record the upstream source, pinned revision, affected local files, and modifications in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Preserve the original copyright and license text under `third-party/<component>/LICENSE`, rather than adding legal metadata to agent-facing instructions.
 Add the notice and license paths to the release packager's `licenseFiles` allowlist in `scripts/release/artifacts.go`.
+The npm packages in the UI are the exception: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) itself names them and has their license.
 Both orchestrator images copy the `third-party/` directory and notices to `/usr/share/licenses/omnigrex/`.
 Include the notices and referenced licenses alongside any separately distributed binaries or adapted files as well.
 

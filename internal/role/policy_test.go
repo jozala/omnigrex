@@ -37,14 +37,14 @@ func TestPolicyCatalogRejectsInvalidPolicyDetails(t *testing.T) {
 	}{
 		{name: "invalid Role", mutate: func(policy *role.Policy) { policy.Role = "developer" }},
 		{name: "no tools", mutate: func(policy *role.Policy) { policy.MCPTools = nil }},
-		{name: "duplicate tool", mutate: func(policy *role.Policy) { policy.MCPTools = []string{"get_issue", "get_issue"} }},
+		{name: "duplicate tool", mutate: func(policy *role.Policy) { policy.MCPTools = []string{"get_work_item", "get_work_item"} }},
 		{name: "unknown authority", mutate: func(policy *role.Policy) { policy.RepositoryCredentialAuthority = "DEVELOPER" }},
 		{name: "Reviewer repository authority", mutate: func(policy *role.Policy) { policy.RepositoryCredentialAuthority = role.ReviewerAuthority }},
 		{name: "override for ungranted tool", mutate: func(policy *role.Policy) {
 			policy.ToolCredentialAuthorities = map[string]role.CredentialAuthority{"submit_review": role.ReviewerAuthority}
 		}},
 		{name: "Reviewer authority for another tool", mutate: func(policy *role.Policy) {
-			policy.ToolCredentialAuthorities = map[string]role.CredentialAuthority{"get_issue": role.ReviewerAuthority}
+			policy.ToolCredentialAuthorities = map[string]role.CredentialAuthority{"get_work_item": role.ReviewerAuthority}
 		}},
 		{name: "submit review without Reviewer authority", mutate: func(policy *role.Policy) {
 			policy.MCPTools = append(policy.MCPTools, "submit_review")
@@ -82,7 +82,7 @@ func TestPolicyCatalogDefensiveCopiesMutableValues(t *testing.T) {
 	roles[0] = role.Reviewer
 
 	got, ok := catalog.Lookup(role.Developer)
-	if !ok || !reflect.DeepEqual(got.MCPTools, []string{"get_issue", "submit_review"}) || got.ToolCredentialAuthorities["submit_review"] != role.ReviewerAuthority ||
+	if !ok || !reflect.DeepEqual(got.MCPTools, []string{"get_work_item", "submit_review"}) || got.ToolCredentialAuthorities["submit_review"] != role.ReviewerAuthority ||
 		!reflect.DeepEqual(catalog.Roles(), []role.ID{role.Developer}) {
 		t.Fatalf("catalog was mutated: %#v, Roles %v", got, catalog.Roles())
 	}
@@ -94,7 +94,7 @@ func TestBuiltinPolicySeparatesRoleFromCredentialAuthority(t *testing.T) {
 	if !ok {
 		t.Fatal("Reviewer policy is missing")
 	}
-	for _, tool := range []string{"get_issue", "comment_on_pull_request"} {
+	for _, tool := range []string{"get_work_item", "comment_on_pull_request"} {
 		if authority, granted := reviewer.CredentialAuthorityForTool(tool); !granted || authority != role.OrchestratorAuthority {
 			t.Errorf("Reviewer %s authority = (%q, %t), want Orchestrator", tool, authority, granted)
 		}
@@ -120,7 +120,7 @@ func TestBuiltinPolicyCatalogSupportsReferencedSubset(t *testing.T) {
 func testPolicy(id role.ID) role.Policy {
 	return role.Policy{
 		Role:                          id,
-		MCPTools:                      []string{"get_issue"},
+		MCPTools:                      []string{"get_work_item"},
 		RepositoryCredentialAuthority: role.OrchestratorAuthority,
 	}
 }

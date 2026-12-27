@@ -78,7 +78,17 @@ func (production Production) Run(ctx context.Context, settings config.Config, re
 	}
 	state := &productionState{settings: settings, repo: repository, openDatabase: production.OpenDatabase}
 	defer state.close()
-	checks := []Check{
+	runner, err := NewRunner(settings.ReadinessTimeout, state.checks())
+	if err != nil {
+		return nil, err
+	}
+	return runner.Run(ctx), nil
+}
+
+// checks are the checks of doctor in the order in which they run.
+func (state *productionState) checks() []Check {
+	settings := state.settings
+	return []Check{
 		{Name: "operator-agent-instructions", Run: state.checkOperatorInstructions},
 		{Name: "runtime-profile-contract", Run: state.checkRuntimeProfile},
 		{Name: "runtime-profile-compatibility-artifact", Run: state.checkCompatibilityArtifact},
@@ -101,12 +111,8 @@ func (production Production) Run(ctx context.Context, settings config.Config, re
 		{Name: "effective-agent-profiles", Run: state.checkEffectiveProfiles},
 		{Name: "effective-agent-runtimes", Run: state.checkEffectiveRuntimes},
 		{Name: "mcp-endpoint", Run: state.checkMCPEndpoint},
+		{Name: "ui", Run: state.checkUI},
 	}
-	runner, err := NewRunner(settings.ReadinessTimeout, checks)
-	if err != nil {
-		return nil, err
-	}
-	return runner.Run(ctx), nil
 }
 
 func (state *productionState) checkProviderCredentials(ctx context.Context) error {
@@ -175,6 +181,25 @@ func (state *productionState) checkRuntimeProfile(context.Context) error {
 	state.runtimeProfiles = profiles
 	state.registry = registry
 	return nil
+}
+
+// checkUI gives a notice of what the settings lack for people to use Omnigrex
+// (UI-Q20, Q43). It cannot see whether a proxy sets the headers.
+func (state *productionState) checkUI(context.Context) error {
+	settings := state.settings
+	switch {
+	case settings.UIAddr == "" && settings.GitHubCollaborationOff:
+		return Notice("nobody can use Omnigrex: OMNIGREX_UI_ADDR is empty, so there is no UI, and OMNIGREX_GITHUB_COLLABORATION is off; set one of them")
+	case settings.UIAddr == "" && settings.UIURL != "":
+		return Notice("OMNIGREX_UI_URL is set while OMNIGREX_UI_ADDR is empty, so there is no UI, and the links to it on GitHub lead nowhere")
+	case settings.UIAddr == "" || settings.UIURL != "":
+		return nil
+	}
+	notice := "OMNIGREX_UI_URL, the address at which people open the UI, is not set, so nothing that Omnigrex writes on GitHub links to it"
+	if settings.UISingleUser == "" {
+		notice += fmt.Sprintf("; Omnigrex knows a person by the header %s, which an authentication proxy has to set, or by OMNIGREX_UI_SINGLE_USER", settings.UIUserHeader)
+	}
+	return Notice(notice)
 }
 
 func (state *productionState) checkOperatorInstructions(context.Context) error {
@@ -481,7 +506,7 @@ func (state *productionState) repositoryCredential(ctx context.Context, signer *
 	if err != nil {
 		return "", err
 	}
-	return provider.RepositoryCredential(ctx, state.repo.Owner, state.repo.Name)
+	return provider.RepositoryCredential(ctx, state.repo.Owner, state.repo.Name, 0)
 }
 
 // checkAgentProfiles loads every Workflow Definition of .omnigrex/workflows
@@ -521,6 +546,9 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	}
 	notices = append(notices, leftover...)
 	notices = append(notices, state.mergeBypassNotices(ctx, api, definitions)...)
+	if state.settings.GitHubCollaborationOff {
+		notices = append(notices, withoutEffectNotices(definitions)...)
+	}
 	profileLoader := agentprofile.NewLoader(role.BuiltinPolicyCatalog(), state.settings.AgentPathEnvironmentAllowlist...)
 	if len(definitions.Names()) == 0 {
 		profiles, err := profileLoader.Profiles(ctx, content, definitions.CommitSHA())
@@ -574,6 +602,23 @@ func removedSettingsNotice(ctx context.Context, content definition.Content, comm
 		return nil, nil
 	}
 	return []string{removedSettings + " is ignored: a Workflow Definition declares the labels of its states as indicators (states and Stage status), so the file can be deleted"}, nil
+}
+
+// withoutEffectNotices returns the Notice that names each Workflow Definition
+// with the kinds in it that have no effect while GitHub collaboration is
+// off, or none (UI-Q14). Such a Definition is valid.
+func withoutEffectNotices(definitions definition.Set) []string {
+	var affected []string
+	for _, name := range definitions.Names() {
+		loaded, _ := definitions.Definition(name)
+		if kinds := githubprovider.CollaborationKinds(loaded); len(kinds) != 0 {
+			affected = append(affected, name+" ("+strings.Join(kinds, ", ")+")")
+		}
+	}
+	if len(affected) == 0 {
+		return nil
+	}
+	return []string{"OMNIGREX_GITHUB_COLLABORATION is off, so these kinds in the Workflow Definitions have no effect: " + strings.Join(affected, ", ")}
 }
 
 // mergeBypassNotices returns the Notices that the Workflow Definitions with

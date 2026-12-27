@@ -16,8 +16,8 @@ import (
 // wakes for slice.published from its Started Work Items, with the event as
 // an optional input.
 var s7ToSourceMilestone = strings.Replace(s6Milestone,
-	"    inputs: [issue]\n    max_activations_per_attempt: 5\n    triggers:\n      - github_command: dispatch\n",
-	"    inputs: [issue, {event: {optional: true}}]\n    max_activations_per_attempt: 5\n    triggers:\n      - github_command: dispatch\n"+fromStarted("slice.published"), 1)
+	"    inputs: [work_item]\n    max_activations_per_attempt: 5\n    triggers:\n      - omnigrex_action: dispatch\n        description: Runs dispatch.\n",
+	"    inputs: [work_item, {event: {optional: true}}]\n    max_activations_per_attempt: 5\n    triggers:\n      - omnigrex_action: dispatch\n        description: Runs dispatch.\n"+fromStarted("slice.published"), 1)
 
 // s7ToSourceSlice is the slice of S6 with a repository_publish Stage of its
 // own plan, without merge, whose published outcome sends slice.published to
@@ -25,10 +25,11 @@ var s7ToSourceMilestone = strings.Replace(s6Milestone,
 const s7ToSourceSlice = s6Slice + `  publish_plan:
     kind: repository_publish
     document: plan
-    path: docs/plans/slice-{issue}.md
-    message: "Add revision {revision} of the plan for #{issue}"
+    path: docs/plans/slice-{work_item}.md
+    message: "Add revision {revision} of the plan for {work_item}"
     triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published:
         actions:
@@ -60,7 +61,7 @@ func TestPublishedOutcomeSendsItsEventToTheSource(t *testing.T) {
 
 		var opened bool
 		for _, pull := range run.GitHub().Projection().PullRequests {
-			opened = opened || pull.Head == "omnigrex/publish/issue-"+strconv.Itoa(slice)+"/"+publishStage
+			opened = opened || pull.Head == "omnigrex/publish/w-"+strconv.Itoa(slice)+"/"+publishStage
 		}
 		if !opened {
 			t.Fatalf("no Side Pull Request of the slice #%d; Omnigrex reported %q", slice, omnigrexCommentBodies(t, run))

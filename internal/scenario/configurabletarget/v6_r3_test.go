@@ -40,7 +40,7 @@ const fixLoopClarifying = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -51,7 +51,7 @@ const fixLoopClarifying = "version: 1\n" + formerDefaultStates + `stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: proposal.published
@@ -69,7 +69,7 @@ const fixLoopClarifying = "version: 1\n" + formerDefaultStates + `stages:
   review_fix:
     profile: developer
     instructions: Address the requested changes on the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: review.changes_requested
     outcomes:

@@ -20,7 +20,7 @@ package configurabletarget_test
 //     Attempt idle (M7-Q9). /omnigrex redesign reruns it (M7-Q55).
 //   - /omnigrex dispatch starts publish_plan, which publishes the plan
 //     verbatim through a Side Pull Request and merges it; plan.published
-//     starts the Dispatcher, whose issue input holds the dispatch comment
+//     starts the Dispatcher, whose work_item input holds the dispatch comment
 //     (M7-Q9, Q55). The Dispatcher starts slices with create_work_item and
 //     wakes for slice.finished, slice.asks, slice.stopped, and the built-in
 //     work_item.closed of its Started Work Items (M7-Q20, Q63, Q78).
@@ -56,13 +56,13 @@ package configurabletarget_test
 //     before it declares all_resolved, which is the head main_checks
 //     evaluates. No branch is protected, so a Side Pull Request merges once
 //     it is mergeable.
-//   - In milestone-delivers-three-slices a merge closes no slice Issue, so
-//     each merged slice wakes the Dispatcher once, through slice.finished
-//     (fakegithub's KeepReferencedIssuesOpen); the Dispatcher counts the
-//     merged Change Proposal as resolved (M7-Q69).
+//   - In milestone-delivers-three-slices a merge closes no slice, so each
+//     merged slice wakes the Dispatcher once, through slice.finished
+//     (newS9RunKeepingSlicesOpen); the Dispatcher counts the merged Change
+//     Proposal as resolved (M7-Q69).
 //   - The path of the published plan is not settled; the scenarios read the
 //     one file that each Side Pull Request changes, on its branch
-//     omnigrex/publish/issue-<N>/<stage> (M7-Q54 as amended during S7).
+//     omnigrex/publish/w-<N>/<stage> (M7-Q54 as amended during S7).
 //   - The Dispatcher reads the pinned plan with get_plan and the state of
 //     its Started Work Items with list_work_items; a slice's Planner reads
 //     the milestone plan it pinned with get_plan level 1 (M7-Q42).
@@ -80,7 +80,6 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
-	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -122,8 +121,8 @@ const (
 	// changeProposalPrefix starts the branch of every Change Proposal, and
 	// s9SidePrefix the branch of every Side Pull Request of the milestone
 	// #1 (M7-Q54 as amended during S7).
-	changeProposalPrefix = "omnigrex/issue-"
-	s9SidePrefix         = "omnigrex/publish/issue-1/"
+	changeProposalPrefix = "omnigrex/w-"
+	s9SidePrefix         = "omnigrex/publish/w-1/"
 )
 
 // issueReader reads the Work Item of the Issue number. It never fails the
@@ -145,18 +144,17 @@ var issuesTargets = map[string]issuesTarget{
 	},
 }
 
-// readIssue reads the Work Item that the coordinator created for the Issue
-// number.
+// readIssue reads the Work Item whose Linked Issue is number.
 func (items *recordedWorkItems) readIssue(ctx context.Context, number int) (repository.WorkItem, error) {
 	items.mutex.Lock()
-	created := slices.Clone(items.created)
+	created := slices.Concat(items.created, items.derived)
 	items.mutex.Unlock()
 	for _, id := range created {
 		item, err := items.Get(ctx, id)
 		if err != nil {
 			return repository.WorkItem{}, err
 		}
-		if subject, err := githubprovider.DecodeSubject(item.Subject); err == nil && subject.Issue.Number == int64(number) {
+		if item.Issue.Number == int64(number) {
 			return item, nil
 		}
 	}
@@ -200,9 +198,22 @@ func renamedProfile(base, from, name string) string {
 // scripted Profiles the templates bind.
 func newS9Run(t *testing.T, target issuesTarget) *s9Run {
 	t.Helper()
+	return newS9RunOf(t, target, readTemplate(t, sliceTemplate))
+}
+
+// newS9RunKeepingSlicesOpen is newS9Run with slices that stay open after their
+// merge (close_on_merge: false, UI-Q30).
+func newS9RunKeepingSlicesOpen(t *testing.T, target issuesTarget) *s9Run {
+	t.Helper()
+	return newS9RunOf(t, target, keptOpen(readTemplate(t, sliceTemplate)))
+}
+
+// newS9RunOf is newS9Run with the slice template slice.
+func newS9RunOf(t *testing.T, target issuesTarget, slice string) *s9Run {
+	t.Helper()
 	files := map[string]string{
 		milestoneTemplate: readTemplate(t, milestoneTemplate),
-		sliceTemplate:     readTemplate(t, sliceTemplate),
+		sliceTemplate:     slice,
 	}
 	intake := &configurabletarget.Intake{}
 	t.Cleanup(func() {
@@ -540,7 +551,8 @@ func (run *s9Run) wantPlanReads(want ...string) {
 
 // wantDispatcherWokenBy checks that the admission, by index, is the
 // milestone's dispatch Stage on the Dispatcher, activated by event, whose
-// prompt names the sender, the Issue #sender, in the rendered event.
+// prompt names the sender, the Work Item of the Issue #sender, in the rendered
+// event.
 func (run *s9Run) wantDispatcherWokenBy(admission int, event string, sender int) {
 	run.t.Helper()
 	admissions := run.Effects().Admissions
@@ -564,7 +576,7 @@ func (run *s9Run) wantDispatcherWokenBy(admission int, event string, sender int)
 	if turns >= len(prompts) {
 		run.t.Fatalf("the Dispatcher prompts = %d, want the prompt of its Turn %d", len(prompts), turns)
 	}
-	if section := eventSection(prompts[turns], event); !mentionsIssue(sender).MatchString(section) {
+	if section := eventSection(prompts[turns], event); !namesWorkItemOf(run.Run, sender).MatchString(section) {
 		run.t.Errorf("the Dispatcher's prompt woken by %s names no sender #%d:\n%s", event, sender, prompts[turns])
 	}
 }
@@ -603,13 +615,10 @@ func (run *s9Run) wantDispatcherWokenBy(admission int, event string, sender int)
 func TestMilestoneDeliversThreeSlices(t *testing.T) {
 	t.Parallel()
 	onIssuesTargets(t, func(t *testing.T, target issuesTarget) {
-		run := newS9Run(t, target)
-		// A merge closes no slice Issue, so each merged slice wakes the
-		// Dispatcher once, with slice.finished: whether the work_item.closed
-		// of a merge that also closes the Issue joins that wake depends on
-		// delivery timing, which no template decides, and
-		// closed-slice-counts-as-resolved covers work_item.closed.
-		run.GitHub().KeepReferencedIssuesOpen()
+		// A merge closes no slice, so each merged slice wakes the Dispatcher
+		// once, with slice.finished: TestMergeClosingASliceStartsOneAcceptance
+		// covers the work_item.closed of a merge that closes the slice.
+		run := newS9RunKeepingSlicesOpen(t, target)
 		run.design(s9PlanOne)
 
 		wantIssueAdmissions(t, run.Run, "design PLANNER #1")

@@ -84,7 +84,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -96,7 +96,7 @@ const (
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it when it is right.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     status: {github_label: omnigrex:reviewing}
     triggers:
       - omnigrex_event: proposal.published
@@ -113,7 +113,7 @@ const (
   build:
     profile: developer
     instructions: Build the change the Issue asks for.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -124,7 +124,7 @@ const (
   inspect:
     profile: reviewer
     instructions: Inspect the build.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: build.done
     outcomes:
@@ -139,7 +139,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     on_start:
       - github_label_add: work:started
     triggers:
@@ -220,6 +220,12 @@ func workflowFile(content string) map[string]string {
 	return map[string]string{".omnigrex/workflows/x.yaml": content}
 }
 
+// keptOpen is the Workflow workflow whose Work Items stay open after the merge
+// of their Change Proposal (UI-Q30).
+func keptOpen(workflow string) string {
+	return strings.Replace(workflow, "version: 1\n", "version: 1\nclose_on_merge: false\n", 1)
+}
+
 // reviewAsApp submits a native review of the open Change Proposal's head as
 // the bot of the installed App slug, through the fake's REST API, outside
 // any MCP tool.
@@ -250,9 +256,9 @@ func reviewAsApp(run *scenario.Run, slug string, event githubapi.ReviewEvent, bo
 // the repository's own names. The build Stage's built outcome emits
 // build.done, which activates inspect with the Issue, the Change Proposal at
 // its head, and the triggering event from build (Q4, Q17). The inspect
-// Stage's accepted outcome needs the Reviewer App's native approval of the
-// head, which this Turn submits through the REST API, not a tool, since its
-// outcome name is no portable verdict.
+// Stage's accepted outcome needs the recorded approval of the head by its
+// activation (UI-Q25), which this Turn submits first, since its outcome name
+// is no portable verdict.
 func TestCustomTwoStageChainViaEvent(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
@@ -261,9 +267,7 @@ func TestCustomTwoStageChainViaEvent(t *testing.T) {
 			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
 			scriptedagent.Finish("built", "Added the greeting."))
 		run.Script(baseline.Reviewer,
-			scriptedagent.Hook(func(context.Context) error {
-				return reviewAsApp(run, scenario.ReviewerApp, githubapi.ReviewApprove, "")
-			}),
+			scriptedagent.Review(baseline.OutcomeApproved, "The build matches the Issue."),
 			scriptedagent.Finish("accepted", "The build matches the Issue."))
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
@@ -288,6 +292,7 @@ func TestCustomTwoStageChainViaEvent(t *testing.T) {
 			scriptedagent.Call{Profile: baseline.Developer, Tool: "publish_changes", Status: scriptedagent.Succeeded},
 			scriptedagent.Call{Profile: baseline.Developer, Tool: "open_pr", Status: scriptedagent.Succeeded},
 			scriptedagent.Call{Profile: baseline.Developer, Tool: "complete_stage", Status: scriptedagent.Succeeded},
+			scriptedagent.Call{Profile: baseline.Reviewer, Tool: "submit_review", Status: scriptedagent.Succeeded},
 			scriptedagent.Call{Profile: baseline.Reviewer, Tool: "complete_stage", Status: scriptedagent.Succeeded},
 		)
 		wantOmnigrexMutations(t, run, append(slices.Clone(publication), `POST /repos/acme/widgets/pulls/2/reviews state="APPROVED"`, completion)...)
@@ -305,9 +310,7 @@ func TestChainedActivationRecordsItsTriggerAndParticipant(t *testing.T) {
 		scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
 		scriptedagent.Finish("built", "Added the greeting."))
 	run.Script(baseline.Reviewer,
-		scriptedagent.Hook(func(context.Context) error {
-			return reviewAsApp(run, scenario.ReviewerApp, githubapi.ReviewApprove, "")
-		}),
+		scriptedagent.Review(baseline.OutcomeApproved, "The build matches the Issue."),
 		scriptedagent.Finish("accepted", "The build matches the Issue."))
 	run.AddLabel(maintainer, issue, bindingLabelX)
 	run.Step()
@@ -422,9 +425,12 @@ func TestOutcomeActionRetryExhaustionFailsClosed(t *testing.T) {
 			t.Errorf("the failing action was called %d times in two days and %d times a day later, want a few bounded retries and then none", exhausted, hits())
 		}
 		for _, line := range omnigrexMutations(run.Effects()) {
-			if strings.Contains(line, "work:announced") || line == report {
+			if strings.Contains(line, "work:announced") {
 				t.Errorf("Omnigrex mutation %s ran after an earlier action failed for good", line)
 			}
+		}
+		if comments, notices := countLines(omnigrexMutations(run.Effects()), report), len(developerComments(t, run, handoffNotice)); comments != 1 || notices != 1 {
+			t.Errorf("Omnigrex comments = %d, %d of them Human Handoff notices, want the notice alone: the comment action follows the failed one", comments, notices)
 		}
 		if labels := issueLabelsOf(run); slices.Contains(labels, "work:published") || slices.Contains(labels, "work:started") {
 			t.Errorf("Issue labels = %q, want the removal applied and the failing addition not", labels)

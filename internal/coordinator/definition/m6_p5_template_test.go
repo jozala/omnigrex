@@ -70,9 +70,9 @@ func TestPlanningTemplateIsOnePlanningStageWhosePlanCreatesTheNewIssue(t *testin
 		t.Fatalf("outcome planned = %+v, want an outcome planned of kind plan_published that ends the Attempt", planned)
 	}
 	creates := slices.ContainsFunc(stage.OutcomeActions("planned"), func(action definition.Action) bool {
-		return action.Kind == "github_issue_create" && action.IncludeAgentOutput
+		return action.Kind == "work_item_create" && action.IncludeAgentOutput
 	})
 	if !creates {
-		t.Errorf("the actions of planned = %+v, want a github_issue_create that includes the agent output", stage.OutcomeActions("planned"))
+		t.Errorf("the actions of planned = %+v, want a work_item_create that includes the agent output", stage.OutcomeActions("planned"))
 	}
 }

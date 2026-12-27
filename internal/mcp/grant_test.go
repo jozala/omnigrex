@@ -49,9 +49,9 @@ func TestRegisterNeverExpandsAnOmittedOrEmptyGrantToRoleAuthority(t *testing.T) 
 					t.Fatalf("%s %s grant advertised %d tools %v, want none", roleID, grant.name, len(tools), tools)
 				}
 				response := httptest.NewRecorder()
-				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_work_item","arguments":{}}}`))
 				if response.Code == http.StatusOK && !strings.Contains(response.Body.String(), `"code":-32602`) {
-					t.Fatalf("%s %s grant authorized get_issue: %s", roleID, grant.name, response.Body.String())
+					t.Fatalf("%s %s grant authorized get_work_item: %s", roleID, grant.name, response.Body.String())
 				}
 				if backend.Count() != 0 {
 					t.Fatalf("%s %s grant reached the backend %d times", roleID, grant.name, backend.Count())
@@ -67,7 +67,7 @@ func TestRegisterAdvertisesAndAuthorizesExactlyTheExplicitGrant(t *testing.T) {
 	backend := &mcptest.RecordingBackend{Result: json.RawMessage(`{"number":12}`)}
 	gateway := mcptest.NewTestGateway(t, now, durable, backend)
 	scope := mcptest.GrantScope(now, role.Developer)
-	granted := []string{mcp.ToolGetIssue, "comment_on_issue"}
+	granted := []string{mcp.ToolGetWorkItem, "post_message"}
 	scope.AllowedTools = granted
 
 	registration, err := gateway.Register(scope)
@@ -77,12 +77,12 @@ func TestRegisterAdvertisesAndAuthorizesExactlyTheExplicitGrant(t *testing.T) {
 	t.Cleanup(func() { gateway.Revoke(registration) })
 	granted[0] = "publish_changes"
 	mcptest.Initialize(t, gateway, registration)
-	if got, want := slices.Sorted(slices.Values(mcptest.ListToolNames(t, gateway, registration))), []string{"comment_on_issue", "get_issue"}; !slices.Equal(got, want) {
+	if got, want := slices.Sorted(slices.Values(mcptest.ListToolNames(t, gateway, registration))), []string{"get_work_item", "post_message"}; !slices.Equal(got, want) {
 		t.Fatalf("advertised tools = %v, want exactly the explicit grant %v", got, want)
 	}
 
 	response := httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_issue_comments","arguments":{}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_conversation","arguments":{}}}`))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"code":-32602`) || backend.Count() != 0 {
 		t.Fatalf("Role tool outside the explicit grant was not rejected: %d %s, backend calls = %d", response.Code, response.Body.String(), backend.Count())
 	}
@@ -92,9 +92,9 @@ func TestRegisterAdvertisesAndAuthorizesExactlyTheExplicitGrant(t *testing.T) {
 		t.Fatalf("caller mutation of the grant slice widened authority: %d %s, backend calls = %d", response.Code, response.Body.String(), backend.Count())
 	}
 	response = httptest.NewRecorder()
-	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_issue","arguments":{}}}`))
+	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_work_item","arguments":{}}}`))
 	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), `"error"`) || backend.Count() != 1 {
-		t.Fatalf("granted get_issue = %d %s, backend calls = %d", response.Code, response.Body.String(), backend.Count())
+		t.Fatalf("granted get_work_item = %d %s, backend calls = %d", response.Code, response.Body.String(), backend.Count())
 	}
 }
 
@@ -106,9 +106,9 @@ func TestRegisterRejectsInvalidExplicitGrants(t *testing.T) {
 		role  role.ID
 		tools []string
 	}{
-		{name: "duplicate tool", role: role.Developer, tools: []string{"get_issue", "comment_on_issue", "get_issue"}},
-		{name: "unknown tool", role: role.Developer, tools: []string{"get_issue", "delete_repository"}},
-		{name: "blank tool name", role: role.Developer, tools: []string{"get_issue", ""}},
+		{name: "duplicate tool", role: role.Developer, tools: []string{"get_work_item", "post_message", "get_work_item"}},
+		{name: "unknown tool", role: role.Developer, tools: []string{"get_work_item", "delete_repository"}},
+		{name: "blank tool name", role: role.Developer, tools: []string{"get_work_item", ""}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			now := time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)

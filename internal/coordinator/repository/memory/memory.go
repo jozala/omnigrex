@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,17 +22,26 @@ import (
 
 // New returns empty in-memory repositories sharing one store.
 func New() repository.Repositories {
-	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, collaborations: map[string]*workItemCollaboration{}, effects: map[string][]uint64{}}
-	return repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}}
+	shared := &store{snapshots: map[string][]byte{}, workItems: map[string]repository.WorkItem{}, linked: map[int64]string{}, collaborations: map[string]*workItemCollaboration{}, conversations: map[string][]repository.Entry{}, shown: map[string]repository.ShownTexts{}, lanes: map[string][]repository.MirrorJob{}, effects: map[string][]uint64{}, users: map[string]repository.User{}}
+	return repository.Announcing(repository.Repositories{Snapshots: snapshots{shared}, WorkItems: workItems{shared}, Collaboration: collaborations{shared}, StartedWorkItems: started{shared}, Conversation: conversations{shared}, Mirroring: mirroring{shared}, Users: users{shared}, Installed: installed{shared}, ModelCalls: modelCalls{shared}}, &repository.Changes{})
 }
 
 type store struct {
 	mutex     sync.Mutex
 	snapshots map[string][]byte
 	workItems map[string]repository.WorkItem
+	// linked are the IDs of the Work Items by the ID of their Linked Issue.
+	linked map[int64]string
 	// collaborations are the Work Items' collaborations by Work Item.
 	collaborations map[string]*workItemCollaboration
-	// started are the links of Started Work Items, in reservation order.
+	// conversations are the entries of the Work Items, and shown the texts
+	// their Turns were shown, by Work Item.
+	conversations map[string][]repository.Entry
+	shown         map[string]repository.ShownTexts
+	// lanes are the mirroring lanes of the mirrored Work Items, by Work Item.
+	lanes map[string][]repository.MirrorJob
+	// started are the links of Started Work Items, in the order of their
+	// creation.
 	started []repository.StartedWorkItem
 	// recorded orders every effect ever stored across the Work Items:
 	// effects[id][position] is the order in which the store first recorded
@@ -38,6 +49,12 @@ type store struct {
 	// of due times by, as PostgreSQL's coordinator_effects.recorded does.
 	recorded uint64
 	effects  map[string][]uint64
+	// users are the people who opened the UI, by ID.
+	users map[string]repository.User
+	// installed are the repositories that Omnigrex is installed on.
+	installed []repository.CodeRepository
+	// modelCalls are the finished model calls, in the order of their recording.
+	modelCalls []repository.ModelCall
 }
 
 // record numbers the effects of item that the store records for the first
@@ -47,6 +64,17 @@ func (shared *store) record(item repository.WorkItem) {
 	for len(shared.effects[item.ID]) < len(item.Effects) {
 		shared.recorded++
 		shared.effects[item.ID] = append(shared.effects[item.ID], shared.recorded)
+	}
+}
+
+// rename gives the repository of named its owner and name in every Work Item.
+// Callers hold the mutex.
+func (shared *store) rename(named repository.CodeRepository) {
+	for id, item := range shared.workItems {
+		if item.Repository.ID == named.ID {
+			item.Repository = named
+			shared.workItems[id] = item
+		}
 	}
 }
 
@@ -114,12 +142,31 @@ func (items workItems) Create(_ context.Context, item repository.WorkItem) (repo
 	if stored, found := items.store.workItems[item.ID]; found {
 		return stored.Clone(), fmt.Errorf("Work Item %s: %w", item.ID, repository.ErrExists)
 	}
+	return items.create(item)
+}
+
+// create stores item, whose ID is new. Callers hold the mutex.
+func (items workItems) create(item repository.WorkItem) (repository.WorkItem, error) {
 	if err := repository.Validate(nil, item, items.store.snapshotStored); err != nil {
 		return repository.WorkItem{}, err
 	}
+	entries, err := repository.EntriesOf(nil, item, time.Now())
+	if err != nil {
+		return repository.WorkItem{}, err
+	}
+	if item.Issue.ID != 0 {
+		if owner, linked := items.store.linked[item.Issue.ID]; linked {
+			return items.store.workItems[owner].Clone(), fmt.Errorf("Work Item %s with the Linked Issue %d: %w", owner, item.Issue.ID, repository.ErrExists)
+		}
+		items.store.linked[item.Issue.ID] = item.ID
+	}
+	items.store.converse(item.ID, entries)
+	items.store.startMirroring(item)
 	created := item.Clone()
-	created.Revision = 1
+	created.Entries, created.DeclaredAt = nil, time.Time{}
+	created.Revision, created.Number = 1, int64(len(items.store.workItems)+1)
 	items.store.workItems[created.ID] = created
+	items.store.rename(created.Repository)
 	items.store.record(created)
 	return created.Clone(), nil
 }
@@ -132,6 +179,53 @@ func (items workItems) Get(_ context.Context, id string) (repository.WorkItem, e
 		return repository.WorkItem{}, fmt.Errorf("Work Item %s: %w", id, repository.ErrNotFound)
 	}
 	return stored.Clone(), nil
+}
+
+func (items workItems) Linked(_ context.Context, issue int64) (string, error) {
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	id, found := items.store.linked[issue]
+	if !found {
+		return "", fmt.Errorf("the Work Item of the Issue %d: %w", issue, repository.ErrNotFound)
+	}
+	return id, nil
+}
+
+func (items workItems) Numbered(_ context.Context, number int64) (string, error) {
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	for id, item := range items.store.workItems {
+		if item.Number == number {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("Work Item %s: %w", repository.WorkItemName(number), repository.ErrNotFound)
+}
+
+func (items workItems) WithChangeProposal(_ context.Context, repositoryID int64, members json.RawMessage) (string, error) {
+	items.store.mutex.Lock()
+	defer items.store.mutex.Unlock()
+	for id, item := range items.store.workItems {
+		if item.Repository.ID == repositoryID && hasMembers(item.ChangeProposal, members) {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("the Work Item of the Change Proposal %s: %w", members, repository.ErrNotFound)
+}
+
+// hasMembers reports whether the JSON object object has every member of
+// members.
+func hasMembers(object, members json.RawMessage) bool {
+	var has, wanted map[string]any
+	if json.Unmarshal(object, &has) != nil || json.Unmarshal(members, &wanted) != nil {
+		return false
+	}
+	for name, value := range wanted {
+		if !reflect.DeepEqual(has[name], value) {
+			return false
+		}
+	}
+	return true
 }
 
 func (items workItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
@@ -165,13 +259,26 @@ func (items workItems) save(ctx context.Context, item repository.WorkItem, fence
 	if err := repository.Validate(&stored, item, items.store.snapshotStored); err != nil {
 		return repository.WorkItem{}, err
 	}
+	entries, err := repository.EntriesOf(&stored, item, time.Now())
+	if err != nil {
+		return repository.WorkItem{}, err
+	}
 	if fence != nil {
 		if err := fence.Validate(ctx); err != nil {
 			return repository.WorkItem{}, err
 		}
 	}
+	if item.Issue != stored.Issue {
+		if owner, linked := items.store.linked[item.Issue.ID]; linked {
+			return repository.WorkItem{}, fmt.Errorf("the Issue %d belongs to Work Item %s: %w", item.Issue.ID, owner, repository.ErrExists)
+		}
+		items.store.linked[item.Issue.ID] = item.ID
+	}
+	items.store.converse(item.ID, entries)
+	items.store.startMirroring(item)
 	saved := item.Clone()
-	saved.Revision = stored.Revision + 1
+	saved.Entries, saved.DeclaredAt = nil, time.Time{}
+	saved.Revision, saved.Repository = stored.Revision+1, stored.Repository
 	items.store.workItems[saved.ID] = saved
 	items.store.record(saved)
 	return saved.Clone(), nil

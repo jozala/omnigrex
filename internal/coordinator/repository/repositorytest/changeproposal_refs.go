@@ -11,7 +11,7 @@ package repositorytest
 // pull_request_id, and number:
 //
 //	{"integration": "github", "pull_request_id": 2000002, "number": 2,
-//	 "head_ref": "omnigrex/issue-1", "base_ref": "main", "base_repository_id": 9123}
+//	 "head_ref": "omnigrex/w-1", "base_ref": "main", "base_repository_id": 9123}
 
 import (
 	"encoding/json"
@@ -26,7 +26,7 @@ import (
 func changeProposalWithRefs(number int, change func(map[string]any)) json.RawMessage {
 	association := map[string]any{
 		"integration": "github", "pull_request_id": 2_000_000 + number, "number": number,
-		"head_ref": "omnigrex/issue-1", "base_ref": "main", "base_repository_id": 9123,
+		"head_ref": "omnigrex/w-1", "base_ref": "main", "base_repository_id": 9123,
 	}
 	if change != nil {
 		change(association)
@@ -98,7 +98,7 @@ func runChangeProposalReplacement(t *testing.T, binding Binding) {
 		item = saved(t, repositories, item)
 		replaced := item.Clone()
 		another := changeProposalWithRefs(3, func(association map[string]any) {
-			association["head_ref"], association["base_ref"] = "omnigrex/issue-1-resumed", "release"
+			association["head_ref"], association["base_ref"] = "omnigrex/w-1-resumed", "release"
 		})
 		replaced.ChangeProposal = another
 		if _, err := repositories.WorkItems.Save(t.Context(), replaced); err != nil {
@@ -112,7 +112,7 @@ func runChangeProposalReplacement(t *testing.T, binding Binding) {
 
 		changed := got.Clone()
 		changed.ChangeProposal = changeProposalWithRefs(3, func(association map[string]any) {
-			association["head_ref"], association["base_ref"] = "omnigrex/issue-1-resumed", "main"
+			association["head_ref"], association["base_ref"] = "omnigrex/w-1-resumed", "main"
 		})
 		if _, err := repositories.WorkItems.Save(t.Context(), changed); !errors.Is(err, repository.ErrInvalid) {
 			t.Fatalf("Save() of the new Change Proposal with a changed base ref error = %v, want ErrInvalid", err)

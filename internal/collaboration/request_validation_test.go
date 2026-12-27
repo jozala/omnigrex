@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -33,7 +34,7 @@ func TestRequestValidationPreservesImmutableRound(t *testing.T) {
 			if !errors.As(err, &e) || e.Code != tc.code || e.QuestionIndex != tc.index {
 				t.Fatal(err)
 			}
-			if len(s.Rounds) != 1 || len(s.References) != 1 || s.Rounds[0].Questions[0] != original[0] {
+			if len(s.Rounds) != 1 || len(s.References) != 1 || !reflect.DeepEqual(s.Rounds[0].Questions[0], original[0]) {
 				t.Fatal("history changed")
 			}
 		})
@@ -41,9 +42,9 @@ func TestRequestValidationPreservesImmutableRound(t *testing.T) {
 }
 
 func TestRequestRejectionRecognitionIsStrict(t *testing.T) {
-	for _, code := range []string{"question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", "empty_questions_without_wait", "earlier_publication_unsettled"} {
+	for _, code := range []string{"question_identity_content_changed", "duplicate_question", "unresolved_question_dropped", "question_limit_exceeded", "empty_questions_without_wait", "earlier_publication_unsettled", QuestionShowsCredential} {
 		index := 0
-		if code == "question_identity_content_changed" || code == "duplicate_question" {
+		if code == "question_identity_content_changed" || code == "duplicate_question" || code == QuestionShowsCredential {
 			index = 1
 		}
 		raw, err := RequestRejectionResult(&RequestValidationError{Code: code, QuestionIndex: index})

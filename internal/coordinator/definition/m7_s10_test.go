@@ -34,7 +34,7 @@ stages:
   delivery:
     profile: developer
     instructions: Deliver the Issue and declare resolved once every part of it has merged.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -62,7 +62,7 @@ stages:
   acceptance:
     profile: reviewer
     instructions: Check the default branch against the plan; report failing or unfinished checks as gaps.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: main.passed
       - omnigrex_event: main.failed
@@ -119,7 +119,7 @@ func TestDefaultBranchChecksPass(t *testing.T) {
 		"no timed_out outcome": v3Replace(t, v3Replace(t, defaultBranchGate,
 			"      timed_out:\n        actions:\n          - omnigrex_event: main.timed_out\n", ""),
 			"      - omnigrex_event: main.timed_out\n", ""),
-		"an optional change_proposal input": v3Replace(t, defaultBranchGate, "    inputs: [issue, event]\n", "    inputs: [issue, event, {change_proposal: {optional: true}}]\n"),
+		"an optional change_proposal input": v3Replace(t, defaultBranchGate, "    inputs: [work_item, event]\n", "    inputs: [work_item, event, {change_proposal: {optional: true}}]\n"),
 	})
 	wantRefused(t, map[string]struct{ content, want string }{
 		"an unknown on": {
@@ -128,7 +128,7 @@ func TestDefaultBranchChecksPass(t *testing.T) {
 		},
 		// Its events provide no change_proposal input (plan section 3.14).
 		"a change_proposal input after it": {
-			content: v3Replace(t, defaultBranchGate, "    inputs: [issue, event]\n", "    inputs: [issue, change_proposal, event]\n"),
+			content: v3Replace(t, defaultBranchGate, "    inputs: [work_item, event]\n", "    inputs: [work_item, change_proposal, event]\n"),
 			want:    "change_proposal",
 		},
 		// Only a budgeted Stage's event may still activate it.

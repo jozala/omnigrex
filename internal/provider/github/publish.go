@@ -134,9 +134,9 @@ func (provider *Integration) evaluatePublish(ctx context.Context, request integr
 		}
 		return evaluation.wait(unread, errors.New("the coordinator could not read what the Stage needs"))
 	}
-	subject, err := DecodeSubject(request.WorkItem.Subject)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		return evaluation.handOff("The Subject of the Work Item is not a GitHub Issue.")
+		return evaluation.handOff("The Work Item has no GitHub repository.")
 	}
 	evaluation.subject = subject
 	credential, err := provider.credential(ctx, subject.Repository)
@@ -150,17 +150,29 @@ func (provider *Integration) evaluatePublish(ctx context.Context, request integr
 		}
 		evaluation.state = written
 	}
+	link := ""
 	if !evaluation.state.Linked {
-		if decided := provider.linkSidePullRequest(ctx, evaluation, credential); decided != nil {
+		posted, decided := provider.linkSidePullRequest(ctx, evaluation, credential)
+		if decided != nil {
 			return *decided
 		}
-		evaluation.state.Linked = true
+		link, evaluation.state.Linked = posted, true
 	}
+	evaluated := provider.finishPublish(ctx, evaluation, credential)
+	if link != "" {
+		evaluated.Message, evaluated.MessageKey = link, sidePullRequestLinkOperation(evaluation.state.PullRequest)
+	}
+	return evaluated
+}
+
+// finishPublish evaluates the open Side Pull Request that holds the plan and
+// is linked from the Issue (evaluatePublish).
+func (provider *Integration) finishPublish(ctx context.Context, evaluation publishEvaluation, credential string) integration.Evaluation {
 	pullRequest, decided := provider.openAtHead(ctx, evaluation, credential)
 	if decided != nil {
 		return *decided
 	}
-	if Publish(stage).Merge == nil {
+	if Publish(evaluation.stage).Merge == nil {
 		return evaluation.decide(evaluation.publishedSummary(""))
 	}
 	return provider.mergeSidePullRequest(ctx, evaluation, credential, pullRequest)
@@ -200,15 +212,11 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 		return stop(evaluation.handOff(detail))
 	}
 	values := map[string]string{
-		placeholderIssue:    strconv.FormatInt(subject.Issue.Number, 10),
+		placeholderWorkItem: branchName(subject.Number),
 		placeholderRevision: strconv.Itoa(publication.Revision),
 	}
-	if len(publication.Source) != 0 {
-		source, err := DecodeSubject(publication.Source)
-		if err != nil {
-			return stop(evaluation.handOff("The Subject of the Source Work Item is not a GitHub Issue."))
-		}
-		values[placeholderSourceIssue] = strconv.FormatInt(source.Issue.Number, 10)
+	if publication.Source.Number != 0 {
+		values[placeholderSourceWorkItem] = branchName(publication.Source.Number)
 	}
 	path, err := renderPublishTemplate(settings.Path, values)
 	if err == nil {
@@ -223,7 +231,7 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 	if err != nil {
 		return stop(evaluation.handOff(fmt.Sprintf("The message of the Stage %s is invalid for this Work Item: %v.", stage.Name(), err)))
 	}
-	write := planWrite{provider: provider, credential: credential, branch: SidePullRequestBranch(subject.Issue.Number, stage.Name()), path: path, message: message, text: []byte(publication.Text)}
+	write := planWrite{provider: provider, credential: credential, branch: SidePullRequestBranch(subject.Number, stage.Name()), path: path, message: message, text: []byte(publication.Text)}
 	defaultBranch, err := github.ResolveDefaultBranch(ctx, credential, target.Owner, target.Name)
 	if err != nil {
 		return stop(evaluation.waitOrRefused("the read of the default branch", err))
@@ -251,20 +259,26 @@ func (provider *Integration) writePlan(ctx context.Context, evaluation publishEv
 }
 
 // linkSidePullRequest posts the comment on the Work Item's Issue that links
-// the Side Pull Request of the state, once by its marker, or returns the
-// evaluation that postpones or ends the poll instead, which records the
-// state with the head the activation pushed, so the next poll posts it
-// again without writing anew.
-func (provider *Integration) linkSidePullRequest(ctx context.Context, evaluation publishEvaluation, credential string) *integration.Evaluation {
+// the Side Pull Request of the state, once by its marker, and returns its
+// text, which the conversation alone holds without a Linked Issue, or the
+// evaluation that postpones or ends the poll instead, which records the state
+// with the head the activation pushed, so the next poll posts it again without
+// writing anew.
+func (provider *Integration) linkSidePullRequest(ctx context.Context, evaluation publishEvaluation, credential string) (string, *integration.Evaluation) {
 	subject, state := evaluation.subject, evaluation.state
-	issue := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, workItemIssue: subject.Issue.Number, noun: "Issue"}
-	link := fmt.Sprintf("Omnigrex opened the Side Pull Request #%d, which publishes the plan of this Issue to `%s` from the Stage `%s`. It is not this Issue's Change Proposal.",
-		state.PullRequest, state.Path, evaluation.stage.Name())
-	if err := issue.comment(ctx, evaluation.request.WorkItem.ID, sidePullRequestLinkOperation(state.PullRequest), fixedText(link)); err != nil {
-		decided := evaluation.waitOrRefused("the posting of the comment that links the Side Pull Request", err)
-		return &decided
+	noun := subjectNoun(subject)
+	link := fmt.Sprintf("Omnigrex opened the Side Pull Request #%d, which publishes the plan of this %s to `%s` from the Stage `%s`. It is not this %s's Change Proposal.",
+		state.PullRequest, noun, state.Path, evaluation.stage.Name(), noun)
+	if !linked(subject) {
+		return link, nil
 	}
-	return nil
+	issue := issueOf{provider: provider, credential: credential, repository: subject.Repository, number: subject.Issue.Number, workItemIssue: subject.Issue.Number, noun: "Issue"}
+	posted, err := issue.comment(ctx, evaluation.request.WorkItem.ID, sidePullRequestLinkOperation(state.PullRequest), fixedText(link))
+	if err != nil {
+		decided := evaluation.waitOrRefused("the posting of the comment that links the Side Pull Request", err)
+		return "", &decided
+	}
+	return posted, nil
 }
 
 // planWrite is the write of a plan's text to path with message on branch
@@ -358,6 +372,20 @@ func (write planWrite) onOpen(ctx context.Context, evaluation publishEvaluation,
 	return write.pend(ctx, evaluation, head, number)
 }
 
+// sidePullRequestBody is the visible body of a Side Pull Request that
+// publishes the plan revision of the state to path: it names the Work Item
+// and closes nothing (M7-Q54).
+func sidePullRequestBody(evaluation publishEvaluation, path string) string {
+	workItem := repository.WorkItemName(evaluation.subject.Number)
+	named, closes := workItem, workItem
+	if linked(evaluation.subject) {
+		named, closes = fmt.Sprintf("%s, the Work Item of #%d,", workItem, evaluation.subject.Issue.Number), "the Issue"
+	}
+	return fmt.Sprintf("Omnigrex publishes revision P%d of the plan of %s to `%s` from the Stage `%s`.\n\n"+
+		"This Side Pull Request is not the Change Proposal of %s: merging it publishes the plan and does not close %s.",
+		evaluation.state.Revision, named, path, evaluation.stage.Name(), workItem, closes)
+}
+
 // onNewBranch writes the plan when no Side Pull Request is open: the
 // default branch that holds it already is published without one;
 // otherwise it records the plan's commit on the default branch's head and,
@@ -414,12 +442,8 @@ func (write planWrite) onNewBranch(ctx context.Context, evaluation publishEvalua
 		decided := evaluation.handOff(fmt.Sprintf("The marker of the Side Pull Request cannot be rendered: %v.", err))
 		return state, &decided
 	}
-	issue := evaluation.subject.Issue.Number
-	body := fmt.Sprintf("Omnigrex publishes revision P%d of the plan of #%d to `%s` from the Stage `%s`.\n\n"+
-		"This Side Pull Request is not the Change Proposal of #%d: merging it publishes the plan and does not close the Issue.",
-		state.Revision, issue, write.path, evaluation.stage.Name(), issue)
 	opened, err := target.OpenSidePullRequest(ctx, write.credential, repository.Owner, repository.Name, githubapi.SidePullRequestRequest{
-		Title: title(write.message), Body: body, Head: write.branch, Base: defaultBranch.Name, Marker: marker,
+		Title: title(write.message), Body: sidePullRequestBody(evaluation, write.path), Head: write.branch, Base: defaultBranch.Name, Marker: marker,
 	})
 	if err != nil {
 		// A Pull Request that an earlier try opened is found open by the
@@ -470,7 +494,7 @@ func (state PublishState) pushedPending(number int64) PublishState {
 // concurrent poll may have created, waits for the next poll, which finds
 // it at the recorded commit or creates it again; with no such
 // branch, the name conflicts with another branch, which git cannot hold
-// beside it, such as omnigrex/publish or omnigrex/publish/issue-<number>,
+// beside it, such as omnigrex/publish or omnigrex/publish/w-<number>,
 // and it hands off.
 func (provider *Integration) existingBranch(ctx context.Context, evaluation publishEvaluation, credential, branch string, err error) integration.Evaluation {
 	target := evaluation.subject.Repository
@@ -659,7 +683,7 @@ func (provider *Integration) deleteSideBranch(ctx context.Context, evaluation pu
 type publishEvaluation struct {
 	request integration.EvaluationRequest
 	stage   definition.Stage
-	subject Subject
+	subject integration.WorkItemReference
 	state   PublishState
 }
 

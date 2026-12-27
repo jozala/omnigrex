@@ -78,7 +78,7 @@ func (coordinator *Coordinator) reportExhaustion(ctx context.Context, exhausted 
 		coordinator.config.Logger.WarnContext(ctx, "an exhausted Job of a Turn that the closure of its subject owns keeps retrying; nothing is reported", attributes...)
 		return nil
 	}
-	if err := coordinator.act(ctx, "", referenceOf(state.item), safetyReportPrefix+exhausted.ID, integration.ActionSafetyReport, string(exhausted.Kind)); err != nil {
+	if err := coordinator.act(ctx, "", coordinator.referenceOf(state.item), safetyReportPrefix+exhausted.ID, integration.ActionSafetyReport, string(exhausted.Kind)); err != nil {
 		return fmt.Errorf("publish the safety report of Job %s: %w", exhausted.ID, err)
 	}
 	coordinator.config.Logger.ErrorContext(ctx, "an irreversible Job of a Turn exhausted its attempts and keeps retrying; a safety report is published",

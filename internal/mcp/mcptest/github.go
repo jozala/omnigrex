@@ -66,8 +66,9 @@ func ToolScope(roleID role.ID) mcpgithub.TurnScope {
 		Scope: mcpgithub.Scope{
 			WorkflowID: "workflow-1", Role: roleID, AgentProfileName: profile, RoleDisplayName: display,
 			Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+			WorkItem:   "W-7",
 			Issue:      mcpgithub.IssueScope{ID: 456, Number: 12}, PullRequest: &mcpgithub.PullRequestScope{ID: 654, Number: 23},
-			Branch: "omnigrex/issue-12", DefaultBranch: "main", HeadSHA: HeadSHA,
+			Branch: "omnigrex/w-7", DefaultBranch: "main", HeadSHA: HeadSHA,
 			TurnCreatedAt: time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC),
 		},
 	}
@@ -100,9 +101,6 @@ type GitHub struct {
 	Calls                        []GitHubCall
 	OpenCredential               string
 	OpenRequest                  githubapi.OpenPullRequestRequest
-	IssueCommentCredential       string
-	IssueCommentNumber           int
-	IssueCommentRequest          githubapi.CommentRequest
 	PullRequestCommentCredential string
 	PullRequestCommentNumber     int
 	PullRequestCommentRequest    githubapi.CommentRequest
@@ -125,12 +123,12 @@ func (api *GitHub) Record(name, credential, owner, repository string, number int
 }
 
 func (api *GitHub) GetIssue(_ context.Context, credential, owner, repository string, number int) (githubapi.Issue, error) {
-	api.Record(mcp.ToolGetIssue, credential, owner, repository, number, "")
+	api.Record("get_issue", credential, owner, repository, number, "")
 	return githubapi.Issue{ID: 456, Number: number, Title: "Issue"}, nil
 }
 
 func (api *GitHub) ListIssueComments(_ context.Context, credential, owner, repository string, number int) ([]githubapi.IssueComment, error) {
-	api.Record(mcp.ToolListIssueComments, credential, owner, repository, number, "")
+	api.Record("list_issue_comments", credential, owner, repository, number, "")
 	return []githubapi.IssueComment{}, nil
 }
 
@@ -143,7 +141,7 @@ func (api *GitHub) GetPullRequest(_ context.Context, credential, owner, reposito
 	if api.CurrentHead != "" {
 		head = api.CurrentHead
 	}
-	return githubapi.PullRequest{ID: 654, Number: number, State: "open", Head: githubapi.PullRequestBranch{Ref: "omnigrex/issue-12", SHA: head}, Base: githubapi.PullRequestBranch{Ref: "main"}}, nil
+	return githubapi.PullRequest{ID: 654, Number: number, State: "open", Head: githubapi.PullRequestBranch{Ref: "omnigrex/w-7", SHA: head}, Base: githubapi.PullRequestBranch{Ref: "main"}}, nil
 }
 
 func (api *GitHub) ListPullRequests(context.Context, string, string, string, githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error) {
@@ -160,7 +158,7 @@ func (api *GitHub) ListPullRequestFiles(_ context.Context, credential, _, _ stri
 }
 
 func (api *GitHub) ListPullRequestReviews(_ context.Context, credential, owner, repository string, number int) ([]githubapi.Review, error) {
-	api.Record(mcp.ToolListPullRequestReviews, credential, owner, repository, number, "")
+	api.Record("list_native_reviews", credential, owner, repository, number, "")
 	if api.ListedReviews != nil {
 		return api.ListedReviews, nil
 	}
@@ -188,7 +186,8 @@ func (api *GitHub) ListPullRequestReviewComments(_ context.Context, credential, 
 	return []githubapi.ReviewComment{}, nil
 }
 
-// ReviewHistory reports whether the live Turn's lineage already submitted a review.
+// ReviewHistory reports whether the live Turn's lineage already submitted a
+// review. It keeps no conversation.
 type ReviewHistory struct {
 	HasPriorReview bool
 	HasErr         error
@@ -202,6 +201,14 @@ func (*ReviewHistory) Authority() execution.TurnAuthority {
 func (history *ReviewHistory) HasPriorSuccessfulReview(context.Context) (bool, error) {
 	history.ReviewChecks++
 	return history.HasPriorReview, history.HasErr
+}
+
+// RecordMessage records nothing.
+func (*ReviewHistory) RecordMessage(context.Context, string, string, int64) error { return nil }
+
+// RecordNativeReview records nothing.
+func (*ReviewHistory) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
 }
 
 func (api *GitHub) ListReviewThreads(_ context.Context, credential, owner, repository string, number int) ([]githubapi.ReviewThread, error) {
@@ -281,14 +288,6 @@ func (api *GitHub) OpenPullRequest(_ context.Context, credential, _, _ string, r
 	return githubapi.PullRequest{ID: 654, NodeID: "PR_654", Number: 23, State: "open", HTMLURL: "https://github.test/acme/widgets/pull/23", Head: githubapi.PullRequestBranch{Ref: request.Head, SHA: head}, Base: githubapi.PullRequestBranch{Ref: request.Base, SHA: HeadSHA}}, nil
 }
 
-func (api *GitHub) CreateIssueComment(_ context.Context, credential, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	api.IssueCommentCredential, api.IssueCommentNumber, api.IssueCommentRequest = credential, number, request
-	if api.MutationErr != nil {
-		return githubapi.IssueComment{}, api.MutationErr
-	}
-	return githubapi.IssueComment{ID: 701, NodeID: "IC_701", HTMLURL: "https://github.test/acme/widgets/issues/12#issuecomment-701"}, nil
-}
-
 func (api *GitHub) CreatePullRequestComment(_ context.Context, credential, _, _ string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
 	api.PullRequestCommentCredential, api.PullRequestCommentNumber, api.PullRequestCommentRequest = credential, number, request
 	if api.MutationErr != nil {
@@ -309,6 +308,9 @@ func (api *GitHub) SubmitReview(_ context.Context, credential, _, _ string, numb
 	}
 	return githubapi.Review{ID: 801, NodeID: "PRR_801", State: state, CommitID: request.CommitID, User: githubapi.User{ID: 91, Login: "reviewer-app"}, HTMLURL: "https://github.test/acme/widgets/pull/23#pullrequestreview-801"}, nil
 }
+
+// ReviewerLogin is the bot login of the Reviewer App.
+const ReviewerLogin = "reviewer-app[bot]"
 
 // Credentials returns fixed Role credentials or an injected error.
 type Credentials struct {
@@ -331,6 +333,12 @@ func (credentials *Credentials) ReviewerCredential(context.Context, mcpgithub.Re
 		return "", credentials.Err
 	}
 	return credentials.Reviewer, nil
+}
+
+// ReviewerLogin returns ReviewerLogin, the login of the Reviewer App in the
+// fixtures.
+func (credentials *Credentials) ReviewerLogin(context.Context) (string, error) {
+	return ReviewerLogin, credentials.Err
 }
 
 // Publisher records branch publications and returns queued results.

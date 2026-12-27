@@ -24,7 +24,7 @@ const (
 	// effectCompleteAttempt completes the Attempt of an outcome with
 	// ends_attempt. It is queued after the outcome's actions, so the
 	// Attempt completes only once every one of them took effect (Q28).
-	effectCompleteAttempt = "complete_attempt"
+	effectCompleteAttempt = repository.EffectKindCompleteAttempt
 	// effectStopTurn stops the unfinished Turn of an activation that a
 	// Human Handoff or the closure of its Issue ended (V5 r1 D5, Q12); its
 	// value is the Turn request.
@@ -56,6 +56,14 @@ const (
 	// queues, and applyIssueState would drain again from inside it. An
 	// Issue that is gone fails it for good at once.
 	effectApplyIssueState = "apply_issue_state"
+	// effectCloseWorkItem closes the Work Item after an outcome that merged its
+	// Change Proposal, in the write that records the effect DONE (UI-Q30). It
+	// is queued after the outcome's actions, whose Attempt has ended, so an
+	// action that failed for good does not hold the closing back. It closes
+	// nothing that was closed or started again since. A Work Item that somebody
+	// closed and reopened while the actions ran does not stay open, though: the
+	// event of that merge closes it again (accepted, UI-Q42).
+	effectCloseWorkItem = "close_work_item"
 	// effectReportStarted comments on the subject of a Source Work Item
 	// that was closed with the Started Work Items that stay open
 	// (reportOpenStarted, M7-Q72).
@@ -72,6 +80,7 @@ const (
 	listRetention        = "retention"
 	listOnStart          = "on_start"
 	listEnd              = "end"
+	listClose            = "close"
 	listOutcome          = "outcome"
 	listOnLimitExhausted = "on_limit_exhausted"
 	// listRoute names the on_limit_exhausted hook of the Stage it names when
@@ -101,9 +110,11 @@ const (
 	// ordinal among the Work Item's reports from 1 (M7-Q72).
 	listReportStarted = "started.%d"
 	// listUnbind names the removal of the earlier Workflow's binding by the
-	// first activation of a dormant Work Item that a binding of another
-	// Workflow bound again.
+	// first activation of a Work Item on which another Workflow was started.
 	listUnbind = "unbind"
+	// listKeepOpen names the request that the merge of the Change Proposal,
+	// which an earlier Attempt opened, does not close the subject.
+	listKeepOpen = "keep_open"
 	// listRetry names the Turn submission of a retry, with the retry
 	// request's suffix after the activation's ID.
 	listRetry = "retry%s"
@@ -163,6 +174,12 @@ func (engine *engine) endActivation(activation *repository.Activation) {
 	activation.State, activation.Ended = repository.ActivationEnded, engine.stamp()
 }
 
+// endAttempt completes or cancels the current Attempt and records when.
+func (engine *engine) endAttempt(state repository.AttemptState) {
+	attempt := engine.current()
+	attempt.State, attempt.Ended = state, engine.stamp()
+}
+
 // enqueue appends an effect of an activation's list to the queue. Its ID,
 // the activation's ID, the list, and the index, is its deterministic
 // idempotency key, which a comment's Omnigrex marker carries.
@@ -187,9 +204,9 @@ func (engine *engine) enqueueAction(activation, list string, index int, action d
 
 // target fixes the target of an effect queued now (plan section 3.8): on
 // the Change Proposal, the Work Item's association, which every try then
-// acts on. Without one, the coordinator resolves the Change Proposal that a
-// resume would adopt before it stores the change, and skips the effect
-// when there is none (settleTargets).
+// acts on. Without one, the effect worker resolves the Change Proposal that a
+// resume would adopt when the effect comes next, and skips the effect when
+// there is none (settleTargets).
 func (engine *engine) target(effect *repository.Effect, onChangeProposal bool) {
 	effect.OnChangeProposal = onChangeProposal
 	if onChangeProposal {
@@ -257,7 +274,7 @@ func (engine *engine) project() { requestProjection(engine.item) }
 // at once (Q10).
 func (engine *engine) start(index int) {
 	activation := &engine.current().Activations[index]
-	activation.State = repository.ActivationActive
+	activation.State, activation.Started = repository.ActivationActive, engine.stamp()
 	id, stageName := activation.ID, activation.Stage
 	if checks := activation.Checks; checks != nil {
 		stage, _ := engine.definition.Stage(stageName)
@@ -329,19 +346,19 @@ type eventPayload struct {
 }
 
 // eventSender is the Started Work Item that sent an event to its Source
-// Work Item: its subject as an agent reads it, such as Issue #12, and its
-// Workflow (M7-Q24).
+// Work Item: its name, such as W-12, and its Workflow (M7-Q24).
 type eventSender struct {
 	Name     string `json:"name"`
 	Workflow string `json:"workflow"`
 }
 
-// The reasons of the events that the closure of a Started Work Item's Issue
-// sends to its source: its Workflow's on_cancel (M7-Q37), and the built-in
-// work_item.closed (M7-Q78).
+// The reasons of the events that a Started Work Item sends to its source when it
+// ends without its Workflow's own outcome: on_cancel after its closing (M7-Q37)
+// and after a merge (UI-Q30), and the built-in work_item.closed (M7-Q78).
 const (
-	reasonCancelled = "its Issue was closed, which cancelled its Attempt"
-	reasonClosed    = "its Issue was closed"
+	reasonCancelled = "it was closed, which cancelled its Attempt"
+	reasonMerged    = "its Change Proposal was merged, which ended its Attempt"
+	reasonClosed    = "it was closed"
 )
 
 // encodePayload encodes the payload of an event.
@@ -670,7 +687,10 @@ func (engine *engine) activate(stage definition.Stage, trigger, revision string)
 // credentials, unless its action sets redact: false (LL3). An event with to:
 // source is sent to the Source Work Item instead (send, M7-Q24), and
 // delivered after the Attempt's completion for an outcome with
-// ends_attempt. An outcome of a
+// ends_attempt. An outcome that merged the Change Proposal ends the Attempt at
+// once, COMPLETED with ends_attempt and CANCELLED without, unless the Workflow
+// keeps the Work Item open: the outcome's actions still run, and then the Work
+// Item is closed (effectCloseWorkItem, UI-Q30). An outcome of a
 // kind that hands off, blocked, moves the Attempt to Human Handoff with
 // cause BLOCKED once its actions queued, naming the
 // activation, whose declaration records the reason (Q5, Q12), as the one
@@ -688,8 +708,10 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		engine.handOff(repository.Handoff{Cause: ending.cause, Activation: activation.ID, Interrupted: activation.ID, Detail: ending.detail}, nil)
 		return
 	}
+	stage, _ := engine.definition.Stage(activation.Stage)
+	closes := stage.Closes(declaration.Outcome) && engine.definition.ClosesOnMerge()
+	engine.completing = declaration.EndsAttempt || closes
 	if declaration.EndsAttempt {
-		engine.completing = true
 		for position := range attempt.Activations {
 			if attempt.Activations[position].State == repository.ActivationPending {
 				engine.endActivation(&attempt.Activations[position])
@@ -697,7 +719,6 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 			}
 		}
 	}
-	stage, _ := engine.definition.Stage(activation.Stage)
 	var sent []repository.Event
 	for position, action := range stage.OutcomeActions(declaration.Outcome) {
 		if action.Kind == definition.ActionEvent {
@@ -716,8 +737,9 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 	// delivered after the Attempt's completion, so the source reads the
 	// Attempt completed when the event wakes it unless an action failed
 	// for good first; any other outcome's are delivered after the outcome's
-	// other actions, as its change already shows.
-	if !declaration.EndsAttempt {
+	// other actions, as its change already shows, and so are those of an
+	// outcome that closes the Work Item, before what its end sends.
+	if !declaration.EndsAttempt || closes {
 		for _, event := range sent {
 			engine.deliver(event)
 		}
@@ -729,11 +751,21 @@ func (engine *engine) end(index int, declaration *definition.Declaration, ending
 		}, nil)
 		return
 	}
-	if declaration.EndsAttempt {
+	switch {
+	case closes && declaration.EndsAttempt:
+		engine.endAttempt(repository.AttemptCompleted)
+	case closes:
+		engine.cancel(reasonMerged)
+	case declaration.EndsAttempt:
 		engine.enqueue(activation.ID, listEnd, 0, effectCompleteAttempt, "")
 		for _, event := range sent {
 			engine.deliver(event)
 		}
+	}
+	if closes {
+		engine.enqueue(activation.ID, listClose, 0, effectCloseWorkItem, "")
+	}
+	if engine.completing {
 		return
 	}
 	if engine.handOffExhausted() {
@@ -889,9 +921,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 			handoff.Interrupted = attempt.Activations[index].ID
 		}
 	}
-	// What Users write from now on reaches the Turn that omnigrex:run
-	// resumes (LL5); the time is stored to the microsecond, as the store
-	// keeps it.
+	// The time is stored to the microsecond, as the store keeps it.
 	handoff.At = engine.stamp()
 	attempt.State, attempt.Handoff = repository.AttemptHumanHandoff, &handoff
 	var stopping, queued []repository.Activation
@@ -945,7 +975,7 @@ func (engine *engine) handOff(handoff repository.Handoff, limitHook []definition
 		}
 		engine.enqueueAction(handoff.Activation, listOnHandoff, position, action)
 	}
-	if closing != "" {
+	if closing != "" && engine.item.Issue.ID != 0 {
 		engine.enqueue(closing, listIssueState, 0, effectApplyIssueState, "")
 	}
 	engine.project()
@@ -965,7 +995,8 @@ func (engine *engine) retry(index int, fallback string) {
 	engine.enqueue(activation.ID, list, 0, effectSubmitTurn, fallback)
 }
 
-// cancel cancels the active Attempt because its Issue was closed (Q12): it
+// cancel cancels the active Attempt because its Work Item was closed (Q12) or
+// its Change Proposal merged (UI-Q30), which reason tells the source: it
 // becomes CANCELLED with no Handoff, its pending and active activations end,
 // so no Stage runs any more, the open wait of a waiting one is closed, so no
 // answer continues it, and every effect of the Attempt that has not taken
@@ -978,9 +1009,9 @@ func (engine *engine) retry(index int, fallback string) {
 // The Workflow's on_cancel hook queues once, in order, on the Attempt's
 // latest activation (Q19), its events with to: source sent to the Source
 // Work Item (M7-Q37), and the change is projected.
-func (engine *engine) cancel() {
+func (engine *engine) cancel(reason string) {
 	attempt := engine.current()
-	attempt.State = repository.AttemptCancelled
+	engine.endAttempt(repository.AttemptCancelled)
 	var stopping, queued []repository.Activation
 	for position := range attempt.Activations {
 		activation := &attempt.Activations[position]
@@ -1011,7 +1042,7 @@ func (engine *engine) cancel() {
 	}
 	latest := attempt.Activations[len(attempt.Activations)-1]
 	for position, action := range engine.definition.OnCancel() {
-		if engine.sendAction(latest.ID, latest.Stage, listOnCancel, position, action, encodePayload(eventPayload{Reason: reasonCancelled})) {
+		if engine.sendAction(latest.ID, latest.Stage, listOnCancel, position, action, encodePayload(eventPayload{Reason: reason})) {
 			continue
 		}
 		engine.enqueueAction(latest.ID, listOnCancel, position, action)
@@ -1072,18 +1103,18 @@ func (engine *engine) closedBy(id string) bool {
 // Issue, completes now, in the closure's write; its queued completion stays
 // PENDING behind the outcome's other actions, which still run, and changes
 // nothing when it ends, since the Attempt is no longer ACTIVE. Any other
-// Attempt is cancelled (cancel), which still runs the actions of such an
-// outcome (cancelSkips).
-func (engine *engine) closeAttempt() {
+// Attempt is cancelled for reason (cancel), which still runs the actions of
+// such an outcome (cancelSkips).
+func (engine *engine) closeAttempt(reason string) {
 	attempt := engine.current()
 	if slices.ContainsFunc(engine.item.Effects, func(effect repository.Effect) bool {
 		return effect.Attempt == attempt.Number && effect.Kind == effectCompleteAttempt && effect.State == repository.EffectPending && engine.closedBy(effect.Activation)
 	}) {
-		attempt.State = repository.AttemptCompleted
+		engine.endAttempt(repository.AttemptCompleted)
 		engine.project()
 		return
 	}
-	engine.cancel()
+	engine.cancel(reason)
 }
 
 // cancelSkips reports whether the closure of its Issue skips a PENDING
@@ -1163,23 +1194,57 @@ func triggeringEvent(item repository.WorkItem, activation string) (repository.Ev
 	return repository.Event{}, false
 }
 
-// resumedHandoff returns the Handoff of the Attempt before attempt when
-// activation is the first of attempt, which a resume started from Human
-// Handoff (LL5), and reports whether its Participant ran no activation of
-// an earlier Attempt: a new identity whose fresh Agent Session holds none
-// of the interrupted work (decision 8 of the V5 tests).
-func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activation repository.Activation) (handoff repository.Handoff, newSession, resumed bool) {
-	if attempt.Number < 2 || attempt.Activations[0].ID != activation.ID || activation.Trigger != triggerResume {
-		return repository.Handoff{}, false, false
-	}
-	previous := item.Attempts[attempt.Number-2]
-	if previous.Handoff == nil {
-		return repository.Handoff{}, false, false
-	}
-	for _, earlier := range item.Attempts[:attempt.Number-1] {
-		if slices.ContainsFunc(earlier.Activations, func(candidate repository.Activation) bool { return candidate.Participant == activation.Participant }) {
-			return *previous.Handoff, false, true
+// resumption is what the first agent Turn after a resume from Human Handoff
+// hears of (resumedHandoff): the number of the Attempt whose Handoff was
+// resumed last, and since, that of the first Attempt whose Handoff was resumed
+// after an agent ran, which is the same one unless the Work Item was handed off
+// again before any agent Turn.
+type resumption struct {
+	attempt, since int
+	// newSession reports that the platform accepted no Turn of the Turn's
+	// Participant for another activation, so its fresh Agent Session holds none
+	// of the interrupted work (decision 8 of the V5 tests). A retry of the Turn
+	// hears the same as the Turn did.
+	newSession bool
+}
+
+// resumedHandoff reports whether the first Turn of activation, of attempt, is
+// the first agent Turn since a resume from Human Handoff (LL5, UI-Q40), and
+// what it resumes. That is the resumed activation, unless its Stage runs no
+// agent or it was handed off again before its Turn: then the next activation
+// that runs one, also of a later Attempt.
+func resumedHandoff(item repository.WorkItem, attempt repository.Attempt, activation repository.Activation) (resumption, bool) {
+	var resumed resumption
+	for number := attempt.Number; number > 1; number-- {
+		current, previous := item.Attempts[number-1], item.Attempts[number-2]
+		if slices.ContainsFunc(current.Activations, func(earlier repository.Activation) bool {
+			return earlier.ID != activation.ID && ranTurn(item, earlier.ID)
+		}) {
+			break
+		}
+		if previous.Handoff != nil && current.Activations[0].Trigger == triggerResume {
+			if resumed.attempt == 0 {
+				resumed.attempt = previous.Number
+			}
+			resumed.since = previous.Number
 		}
 	}
-	return *previous.Handoff, true, true
+	if resumed.attempt == 0 {
+		return resumption{}, false
+	}
+	resumed.newSession = !slices.ContainsFunc(item.Attempts, func(earlier repository.Attempt) bool {
+		return slices.ContainsFunc(earlier.Activations, func(candidate repository.Activation) bool {
+			return candidate.ID != activation.ID && candidate.Participant == activation.Participant && ranTurn(item, candidate.ID)
+		})
+	})
+	return resumed, true
+}
+
+// ranTurn reports whether the platform accepted a Turn of activation, whose
+// submission is then DONE. One that found the activation ended is SKIPPED
+// (errNothingSubmitted).
+func ranTurn(item repository.WorkItem, activation string) bool {
+	return slices.ContainsFunc(item.Effects, func(effect repository.Effect) bool {
+		return effect.Activation == activation && effect.Kind == effectSubmitTurn && effect.State == repository.EffectDone
+	})
 }

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"time"
 )
 
 // SetWebhookReceiver sets the endpoint that receives webhook deliveries.
@@ -58,11 +59,17 @@ func (server *Server) Send(delivery Delivery, signature string) (int, error) {
 // ProcessNext posts the next undelivered webhook, signed, to the receiver.
 // It reports false when every delivery was posted, and an error when the
 // receiver does not accept the delivery with a 2xx status. GitHub does not
-// retry a failed delivery, so it is not posted again.
-func (server *Server) ProcessNext(context.Context) (bool, error) {
+// retry a failed delivery, so it is not posted again. The webhooks of the
+// repositories that AddRepository added follow this repository's.
+func (server *Server) ProcessNext(ctx context.Context) (bool, error) {
 	server.mutex.Lock()
 	if server.delivered == len(server.deliveries) {
 		server.mutex.Unlock()
+		for _, added := range server.addedRepositories() {
+			if processed, err := added.ProcessNext(ctx); processed || err != nil {
+				return processed, err
+			}
+		}
 		return false, nil
 	}
 	delivery := server.deliveries[server.delivered]
@@ -82,17 +89,23 @@ func (server *Server) ProcessNext(context.Context) (bool, error) {
 // sender, and installation fields. Callers hold the mutex.
 func (server *Server) emit(event, action string, sender *account, fields map[string]any) {
 	payload := maps.Clone(fields)
-	if action != "" {
-		payload["action"] = action
-	}
 	payload["repository"] = server.repositoryPayload()
 	payload["sender"] = accountPayload(sender)
 	payload["installation"] = map[string]any{"id": server.installations[0].app.InstallationID}
+	server.deliver(event, action, payload)
+}
+
+// deliver records one webhook delivery of event with payload, to which it adds
+// the action. Callers hold the mutex.
+func (server *Server) deliver(event, action string, payload map[string]any) {
+	if action != "" {
+		payload["action"] = action
+	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		panic(fmt.Sprintf("fakegithub: encode %s webhook: %v", event, err))
 	}
-	id := fmt.Sprintf("d0000000-0000-4000-8000-%012d", len(server.deliveries)+1)
+	id := fmt.Sprintf("d%07d-0000-4000-8000-%012d", server.ordinal, len(server.deliveries)+1)
 	server.deliveries = append(server.deliveries, Delivery{ID: id, Event: event, Action: action, Payload: encoded})
 }
 
@@ -100,6 +113,7 @@ func (server *Server) emit(event, action string, sender *account, fields map[str
 // hold the mutex.
 func (server *Server) emitItem(target *item, action string, sender *account, fields map[string]any) {
 	payload := maps.Clone(fields)
+	target.updatedAt = server.commentTime()
 	if target.pull == nil {
 		payload["issue"] = server.issuePayload(target)
 		server.emit("issues", action, sender, payload)
@@ -152,12 +166,21 @@ func (server *Server) htmlURL(suffix string) string {
 	return fmt.Sprintf("%s/%s/%s%s", htmlBase, server.owner, server.repository, suffix)
 }
 
+// lastChanged is updated_at, which GitHub moves with every change of an Issue
+// or Pull Request and with its comments.
+func (target *item) lastChanged() time.Time {
+	if target.updatedAt.IsZero() {
+		return target.createdAt
+	}
+	return target.updatedAt
+}
+
 // issuePayload is the Issue object of target, including a Pull Request's
 // Issue view.
 func (server *Server) issuePayload(target *item) map[string]any {
 	payload := map[string]any{
 		"id": target.id, "node_id": fmt.Sprintf("I_%d", target.id), "number": target.number, "title": target.title, "body": target.body,
-		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt,
+		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt, "updated_at": target.lastChanged(),
 		"assignees": assigneesPayload(target.assignees),
 		"url":       server.apiURL(fmt.Sprintf("/issues/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/issues/%d", target.number)),
 	}
@@ -177,7 +200,7 @@ func (server *Server) pullRequestPayload(target *item) map[string]any {
 }
 
 // pullRequestSimplePayload is GitHub's pull-request-simple shape, which the
-// list endpoint returns: a merged Pull Request is told by merged_at, and
+// list endpoint returns and the review events carry: a merged Pull Request is told by merged_at, and
 // the shape has no merged field.
 func (server *Server) pullRequestSimplePayload(target *item) map[string]any {
 	branch := func(ref, sha string) map[string]any {
@@ -189,7 +212,7 @@ func (server *Server) pullRequestSimplePayload(target *item) map[string]any {
 	}
 	return map[string]any{
 		"id": target.id, "node_id": fmt.Sprintf("PR_%d", target.id), "number": target.number, "title": target.title, "body": target.body,
-		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt,
+		"state": target.state, "user": accountPayload(target.author), "labels": server.labelsPayload(target), "created_at": target.createdAt, "updated_at": target.lastChanged(),
 		"assignees": assigneesPayload(target.assignees),
 		"draft":     false, "merged_at": mergedAt, "head": branch(target.pull.headRef, target.pull.headSHA), "base": branch(target.pull.baseRef, target.pull.baseSHA),
 		"url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)), "html_url": server.htmlURL(fmt.Sprintf("/pull/%d", target.number)),
@@ -210,7 +233,7 @@ func (server *Server) commentPayload(target *item, posted *comment) map[string]a
 // reports in lower case.
 func (server *Server) reviewPayload(target *item, submitted *review) map[string]any {
 	payload := server.reviewObject(target, submitted)
-	payload["state"] = map[string]string{"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "COMMENTED": "commented"}[submitted.state]
+	payload["state"] = map[string]string{"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "COMMENTED": "commented", "DISMISSED": "dismissed"}[submitted.state]
 	return payload
 }
 
@@ -224,17 +247,24 @@ func (server *Server) reviewObject(target *item, submitted *review) map[string]a
 }
 
 // reviewCommentPayload is GitHub's pull request review comment of an inline
-// comment of a review: a single-line comment on the right side of the
-// diff at the reviewed commit.
+// comment of a review at the reviewed commit, as the list of all inline
+// comments of the Pull Request has it.
 func (server *Server) reviewCommentPayload(target *item, submitted *review, posted *reviewComment) map[string]any {
-	return map[string]any{
+	payload := map[string]any{
 		"id": posted.id, "node_id": fmt.Sprintf("PRRC_%d", posted.id), "pull_request_review_id": submitted.id,
-		"body": posted.body, "path": posted.path, "line": posted.line, "original_line": posted.line, "side": "RIGHT",
+		"body": posted.body, "path": posted.path, "line": posted.line, "original_line": posted.line, "side": posted.side,
 		"commit_id": submitted.commitID, "original_commit_id": submitted.commitID, "subject_type": "line",
 		"user": accountPayload(submitted.author), "created_at": posted.createdAt, "updated_at": posted.createdAt,
 		"html_url":         server.htmlURL(fmt.Sprintf("/pull/%d#discussion_r%d", target.number, posted.id)),
 		"pull_request_url": server.apiURL(fmt.Sprintf("/pulls/%d", target.number)),
 	}
+	if posted.file {
+		payload["subject_type"] = "file"
+	}
+	if posted.startLine != 0 {
+		payload["start_line"], payload["original_start_line"], payload["start_side"] = posted.startLine, posted.startLine, posted.startSide
+	}
+	return payload
 }
 
 func (server *Server) checkRunPayload(run *checkRun) map[string]any {

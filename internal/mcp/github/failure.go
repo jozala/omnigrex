@@ -123,19 +123,43 @@ const FailurePullRequestHeadMismatch = "pull_request_head_mismatch"
 // evidence that a recovered head is no longer current.
 const FailurePublicationRemoteHeadMismatch = "publication_remote_head_mismatch"
 
-// mutationFailure contains only gateway-authored, credential-free diagnostics.
+// failurePullRequestClosesOpenIssue refuses a Pull Request that would close the
+// Issue that its Workflow keeps open.
+const failurePullRequestClosesOpenIssue = "pull_request_closes_open_issue"
+
+// mutationMessages is what the agent reads for each code of a mutationFailure,
+// both on the first answer and when the durable record is replayed.
+var mutationMessages = map[string]string{
+	FailurePublicationRemoteHeadMismatch: "publication remote head mismatch",
+	"github_request_rejected":            "GitHub rejected the mutation",
+	"github_observation_unavailable":     "could not verify the Pull Request head",
+	"github_dependency_failed":           "GitHub mutation failed",
+	FailurePullRequestHeadMismatch:       "Pull Request head or identity changed during this turn",
+	"pull_request_context_missing":       "Pull Request context is missing for this turn",
+	"pull_request_already_bound":         "Pull Request is already bound to this turn",
+	failurePullRequestClosesOpenIssue: "the title or the body closes Issue #%[1]d, which this Workflow keeps open after the merge; " +
+		"open the Pull Request with a text that names Issue #%[1]d without closing it, such as Part of #%[1]d",
+	"publication_tree_mismatch":         "workspace and publication trees differ",
+	"publication_uncommitted_workspace": "commit staged, unstaged, and untracked changes before publishing",
+	"publication_invalid_history":       "commit history must descend from the scoped head and merge only the verified default branch",
+	"publication_dependency_failed":     "publication could not be prepared",
+}
+
+// mutationFailure contains only gateway-authored, credential-free diagnostics,
+// with a code of mutationMessages.
 // Never construct it from a dependency's error string or response body.
 type mutationFailure struct {
 	code        string
-	message     string
 	httpCode    int
 	requestID   string
 	expectedSHA string
 	observedSHA string
+	// openIssue is the Issue number of failurePullRequestClosesOpenIssue.
+	openIssue int64
 }
 
 func publicationHeadFailure(err error) mutationFailure {
-	failure := mutationFailure{code: FailurePublicationRemoteHeadMismatch, message: "publication remote head mismatch"}
+	failure := mutationFailure{code: FailurePublicationRemoteHeadMismatch}
 	var mismatch *workspace.UnexpectedHeadError
 	if errors.As(err, &mismatch) {
 		failure.expectedSHA, failure.observedSHA = mismatch.Expected, mismatch.Actual
@@ -161,11 +185,15 @@ func (failure mutationFailure) FailureDetails() []any {
 }
 
 func (failure mutationFailure) ToolMessage() string {
+	message := mutationMessages[failure.code]
+	if failure.code == failurePullRequestClosesOpenIssue {
+		return fmt.Sprintf(message, failure.openIssue)
+	}
 	fields := failure.safeFields()
 	if len(fields) == 0 {
-		return failure.message
+		return message
 	}
-	return failure.message + " (" + strings.Join(fields, ", ") + ")"
+	return message + " (" + strings.Join(fields, ", ") + ")"
 }
 
 // Only typed scalar fields go into durable and agent-facing diagnostics.
@@ -183,6 +211,9 @@ func (failure mutationFailure) safeFields() []string {
 				fields = append(fields, fmt.Sprintf("expected_sha=%s", failure.expectedSHA), fmt.Sprintf("observed_sha=%s", failure.observedSHA))
 			}
 		}
+	}
+	if failure.openIssue > 0 {
+		fields = append(fields, "issue="+strconv.FormatInt(failure.openIssue, 10))
 	}
 	return fields
 }
@@ -203,27 +234,8 @@ func failureRecordMessage(lastError string) (string, bool) {
 	if len(parts) == 0 {
 		return "", false
 	}
-	var failure mutationFailure
-	switch parts[0] {
-	case FailurePublicationRemoteHeadMismatch:
-		failure = mutationFailure{code: parts[0], message: "publication remote head mismatch"}
-	case "github_request_rejected":
-		failure = mutationFailure{code: parts[0], message: "GitHub rejected the mutation"}
-	case "github_observation_unavailable":
-		failure = mutationFailure{code: parts[0], message: "could not verify the Pull Request head"}
-	case FailurePullRequestHeadMismatch:
-		failure = mutationFailure{code: parts[0], message: "Pull Request head or identity changed during this turn"}
-	case "pull_request_context_missing":
-		failure = mutationFailure{code: parts[0], message: "Pull Request context is missing for this turn"}
-	case "pull_request_already_bound":
-		failure = mutationFailure{code: parts[0], message: "Pull Request is already bound to this turn"}
-	case "github_dependency_failed":
-		failure = mutationFailure{code: parts[0], message: "GitHub mutation failed"}
-	case "publication_tree_mismatch":
-		failure = mutationFailure{code: parts[0], message: "workspace and publication trees differ"}
-	case "publication_dependency_failed":
-		failure = mutationFailure{code: parts[0], message: "publication could not be prepared"}
-	default:
+	failure := mutationFailure{code: parts[0]}
+	if _, known := mutationMessages[failure.code]; !known {
 		return "", false
 	}
 	for _, part := range parts[1:] {
@@ -256,11 +268,18 @@ func failureRecordMessage(lastError string) (string, bool) {
 				return "", false
 			}
 			failure.observedSHA = value
+		case "issue":
+			number, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || failure.code != failurePullRequestClosesOpenIssue {
+				return "", false
+			}
+			failure.openIssue = number
 		default:
 			return "", false
 		}
 	}
-	if failure.Error() != lastError {
+	// A record of an earlier release does not have the number of the Issue.
+	if failure.Error() != lastError || failure.code == failurePullRequestClosesOpenIssue && failure.openIssue == 0 {
 		return "", false
 	}
 	return failure.ToolMessage(), true
@@ -291,17 +310,14 @@ func sanitizeCIDiagnosticReason(reason string) string {
 func githubMutationFailure(err error) mutationFailure {
 	httpCode, requestID := githubFailureMetadata(err)
 	if httpCode == 0 {
-		return mutationFailure{code: "github_dependency_failed", message: "GitHub mutation failed"}
+		return mutationFailure{code: "github_dependency_failed"}
 	}
-	return mutationFailure{code: "github_request_rejected", message: "GitHub rejected the mutation", httpCode: httpCode, requestID: requestID}
+	return mutationFailure{code: "github_request_rejected", httpCode: httpCode, requestID: requestID}
 }
 
 func githubObservationFailure(err error) mutationFailure {
 	httpCode, requestID := githubFailureMetadata(err)
-	return mutationFailure{
-		code: "github_observation_unavailable", message: "could not verify the Pull Request head",
-		httpCode: httpCode, requestID: requestID,
-	}
+	return mutationFailure{code: "github_observation_unavailable", httpCode: httpCode, requestID: requestID}
 }
 
 func githubFailureMetadata(err error) (int, string) {

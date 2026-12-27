@@ -141,7 +141,7 @@ func liveInstallationToken(t *testing.T, ctx context.Context, client *githubapi.
 		t.Fatalf("ResolveRepositoryInstallation() error = %v", err)
 	}
 	cache := githubapi.NewInstallationTokenCache(signer, client, nil)
-	token, err := cache.Token(ctx, installationID)
+	token, err := cache.RepositoryToken(ctx, installationID, 0)
 	if err != nil {
 		t.Fatalf("installation Token() error = %v", err)
 	}

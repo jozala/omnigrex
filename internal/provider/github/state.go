@@ -45,36 +45,3 @@ func DecodeChecksState(state json.RawMessage) (ChecksState, error) {
 	}
 	return decoded, nil
 }
-
-// ReviewWatermark is the provider's evidence state of an activation, which
-// the core stores opaquely with the activation's Turn grant
-// (repository.Activation.EvidenceState): the ID of the Pull Request that
-// was the Work Item's associated Change Proposal when the activation's
-// first Turn request was first submitted, and the greatest ID of a native
-// review of it visible then, or 0. Only a review of that Pull Request with
-// a greater ID is evidence of the activation's declaration (Q5); without a
-// watermark of the associated Change Proposal, no review is.
-//
-// GitHub assigns a review its ID when the review is created, not when it is
-// submitted, and a pending review is visible only to its author. The
-// watermark is still sound because only the Reviewer App's reviews are
-// evidence, and submit_review creates and submits each of them in one
-// request: none is ever pending, so a review counts exactly when it was
-// created, and so submitted, after the watermark was captured.
-type ReviewWatermark struct {
-	ChangeProposal int64 `json:"change_proposal"`
-	Review         int64 `json:"review"`
-}
-
-// DecodeReviewWatermark decodes an activation's evidence state; no state is
-// the zero ReviewWatermark.
-func DecodeReviewWatermark(state json.RawMessage) (ReviewWatermark, error) {
-	var decoded ReviewWatermark
-	if len(state) == 0 {
-		return decoded, nil
-	}
-	if err := json.Unmarshal(state, &decoded); err != nil {
-		return ReviewWatermark{}, fmt.Errorf("the evidence state %s is not the GitHub provider's review watermark: %w", state, err)
-	}
-	return decoded, nil
-}

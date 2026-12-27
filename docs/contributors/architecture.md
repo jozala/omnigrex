@@ -3,7 +3,9 @@
 [Contributor guide](README.md) · [Domain language](../../CONTEXT.md)
 
 Omnigrex separates durable Workflow coordination from runtime-specific agent execution.
-GitHub holds human-readable work and review artifacts; PostgreSQL holds the operational ledger, jobs, identities, and mutation/recovery state.
+PostgreSQL holds the Work Items with their conversations, and the operational ledger, jobs, identities, and mutation/recovery state.
+GitHub is the Code Host with the repositories and pull requests, and mirrors a Work Item on its Linked Issue, if it has one.
+People use Omnigrex on GitHub and in its own UI.
 
 ```text
 GitHub webhooks -> durable intake -> Workflow coordination -> Agent Turn
@@ -12,7 +14,12 @@ GitHub webhooks -> durable intake -> Workflow coordination -> Agent Turn
 GitHub Apps <- trusted MCP capabilities <- scoped gateway <- Pi runtime
                                              |
                               Docker or Microsandbox backend
+
+Browser -> authentication proxy -> UI listener -> Workflow coordination
 ```
+
+The orchestrator has three HTTP listeners: one for webhooks and health, one for the agents' MCP gateway, and one for the UI and its API, which is off by default.
+The authentication proxy is not part of Omnigrex: it signs people in and names them in headers, which Omnigrex believes ([decision 0111](../decisions/0111-serve-the-ui-behind-an-authentication-proxy.md)).
 
 ## Main boundaries
 
@@ -20,6 +27,9 @@ GitHub Apps <- trusted MCP capabilities <- scoped gateway <- Pi runtime
 | --- | --- |
 | `cmd/omnigrex/` | Process composition, lifecycle, and operational commands |
 | `internal/store/` | PostgreSQL ledger, jobs, leases, and forward-only migrations from one clean baseline; the PostgreSQL bindings of the execution platform ports, whose tables are keyed by an opaque owner (owner kind and owner id) rather than by Workflow |
+| `internal/ui/` | The UI's listener: who makes a request, the protection against other origins, the REST API over the coordinator with its event stream, and the embedded application |
+| `api/openapi.yaml` | The contract of that API, from which the client of the application is generated |
+| `ui/` | The React application, whose build the images embed in the binary: `src/overview/` is the overview, `src/inbox/` the inbox, `src/workItem/` the page of a Work Item, `src/starting/` the forms that create, edit, start, and mirror one, `src/usage/` what the agents used, `src/live/` the event stream and the reads that follow it, and `src/Markdown.tsx` the one place that renders Markdown |
 | `internal/github/` | Apps, webhook intake behind a coordinator port, reads, and external mutations |
 | `internal/coordinator/` | The configurable Workflow coordinator core: Workflow Definitions (`definition`), the neutral provider contracts (`integration`), the Work Item repositories (`repository`, bound to PostgreSQL in `internal/store`), the `complete_stage` capability (`completestage`), the `create_work_item` capability (`createworkitem`), the `get_plan` capability (`getplan`), the `list_work_items` capability (`listworkitems`), binding, Turn requests, and result consumption; it imports no provider package |
 | `internal/provider/github/` | The GitHub provider behind the core's contracts: intake and trigger decoding, the `github_*` Definition kinds, actions and state projection, `github_checks`, `github_merge`, and `repository_publish` evaluation, outcome evidence, Work Item and Change Proposal reads, the collaboration channel, Turn preparation and prompt content, and the agents' MCP tools (`Capabilities`), scopes, ports, and recovery |
@@ -35,15 +45,56 @@ Durable Agent Participants own their Agent Sessions and immutable Runtime Profil
 An Execution Backend creates disposable environments; it does not own the business Workflow or durable conversation identity.
 Repository code runs without GitHub credentials and reaches business capabilities through authenticated, scoped MCP.
 
+## The UI and its event stream
+
+`ui/` is a React application that only talks to the REST API, whose contract `api/openapi.yaml` comes first: the client of the application is generated from it, and the scenarios hold what `internal/ui` answers against it.
+The binary embeds the built application, and one listener serves both ([decision 0111](../decisions/0111-serve-the-ui-behind-an-authentication-proxy.md)).
+`internal/ui` holds no rules of its own: it takes the person from the headers, refuses writes of other origins, and calls the coordinator, which decides.
+
+A page learns what changed from one event stream, and then reads it again from the API:
+
+```text
+write to a Work Item -> repository.Announcing -+
+                                               +-> Coordinator.Listen -> GET /api/events -> page -> GET /api/...
+Agent Events of a running Turn ----------------+
+```
+
+The stream names the Work Items that changed, and says for each running Turn its Stage, its last tool, and its steps.
+It carries no text of a Work Item, and nothing in it is stored: a page that lost it connects again and reads everything anew.
+So a page works without the stream, too, but does not update by itself.
+[Live updates](../reference/deployment-configuration.md#live-updates) has the times and limits, and `ui/src/live/` the application's side.
+
 ## Execution platform and Workflow coordination
 
 The Workflow coordinator decides which Agent Turn should run, interprets its outcome, charges budgets, and chooses continuation.
-The core reaches GitHub only through the neutral contracts of `internal/coordinator/integration`, which the GitHub provider implements, and keeps the provider's references and state, such as a Work Item's subject and its Change Proposal reference, opaque ([decision 0087](../decisions/0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md)).
+The core reaches GitHub only through the neutral contracts of `internal/coordinator/integration`, which the GitHub provider implements, and keeps the provider's references and state, such as a Work Item's Change Proposal reference, opaque ([decision 0087](../decisions/0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md)).
+A Work Item is Omnigrex's own record: a random UUID, a number from one installation-wide sequence that its reference `W-<n>` renders, one repository, and its title and description as revisions, the first of which intake writes from the Issue with whoever opened it as the author ([decision 0106](../decisions/0106-own-work-items-in-omnigrex.md)).
+What each finished model call of its Turns used is kept beside it and added up when somebody reads it ([decision 0112](../decisions/0112-store-model-usage-per-turn.md)).
+Every later edit of the Issue or in Omnigrex, and every description that a Workflow action writes, appends a revision with who wrote it.
+Its conversation is one ordered list of entries in `work_item_conversation`, which the prompts, the context of a resumed Turn, `get_work_item`, `list_conversation`, and `list_reviews` read instead of GitHub ([decision 0107](../decisions/0107-store-the-work-item-conversation.md)).
+Intake writes the Issue's existing comments with the Work Item, webhooks add, edit, and delete the entries of comments, the save of the aggregate that records a declaration or a Human Handoff adds their entries, and a question round, an answer, an outcome, a Stage output, and a Human Handoff reference their record instead of copying its text.
+An entry has one identity, its comment or its kind and operation, so a redelivered or reordered webhook changes nothing that a newer one wrote.
+A comment by an Omnigrex App with the Work Item's marker is never ingested, so whatever posts such a comment records its entry itself (`recordPosted`, `recordRefusal`).
+Every write to a Work Item goes through the ports of `internal/coordinator/repository`, and `repository.Announcing` tells each one after its commit, whoever made it; a new method of a port joins it or the list of silent ones in `TestEveryWriteIsAnnounced` ([decision 0111](../decisions/0111-serve-the-ui-behind-an-authentication-proxy.md)).
+`Coordinator.Listen` gives the event stream of the UI these changes, and what the agent of each running Turn does, which the coordinator keeps in memory from the Turn's Agent Events until its execution or its activation ends.
+Mirroring to the Linked Issue is a worker of its own beside the effect worker (`Coordinator.Mirror`), so a failure of the Code Host never holds up a Workflow.
+Its lanes are in `coordinator_mirroring`, apart from the aggregate, and fail and are retried apart from each other: one posts the entries of the conversation on the Linked Issue in their order, one creates the Issue and writes the title, description, and state, and one posts the Reviews that people give in Omnigrex on the pull request.
+A Work Item has the lane of the Reviews from its creation, because it needs no Linked Issue, and the other two once it has a Linked Issue or gets one.
+The kind and the origin of an entry alone decide whether it is posted, and by which lane (`laneOf`), so a new source of entries needs no code for mirroring.
+The title, description, and state are written as they are now and not as a queue of changes; the aggregate holds which revision the Issue has and since when (`repository.Mirror`), by which an edit on the Issue is told from Omnigrex's own write and from an older one.
+It also holds whether a closing or reopening in Omnigrex waits to be seen on the Issue (`Mirror.StateWaits`); until then that act stands, and the poll of a `github_merge` Stage and a binding take an Issue that waits for its reopening as open (`WorkItem.Reopening`).
+While GitHub collaboration is off (`Config.CollaborationOff`), `issueOf` answers that no Work Item has a Linked Issue, and the worker hands every lane to an Issue as handled (`Mirroring.Retire`).
+What stays of a closing or reopening from that time is only that the two differ (`Mirror.LeftApart`), which asks for no write: a poll and a deferred state change nothing by it, and a person's closing or reopening of the Issue, and a label, a command, or `omnigrex:run` on the Issue or the pull request that starts an Attempt (`closedTo`), go by the state that the Issue has then.
+Such a start reopens a closed Work Item in a save of its own before the one of the start, because no closed Work Item changes its Workflow.
+A comment and a created Issue carry a marker by which a try after a lost response finds them.
+What people do in Omnigrex is in `operations.go` (edit, close, reopen, and create or link an Issue) and in `human_actions.go` (messages, resuming, and the actions of a Workflow): both store the change and its entry, and the lanes bring them to the Issue.
+Its Linked Issue is a row of its own, `work_item_linked_issues`, unique by Work Item and by Issue; a provider names an event's Issue, or the number that a pushed branch carries, and the core finds the Work Item by it.
+A Work Item that a Workflow creates, by `work_item_create` or `create_work_item`, is stored in one write with its entries in both conversations and, for a Started Work Item, its link and first Attempt (`created.go`); its Issue is mirrored like any other.
 The legacy code-defined Workflow coordinator has been removed; production composes the configurable coordinator in `internal/coordinator`.
-It receives normalized webhook events from the webhook Processor, binds an Issue to a repository Workflow by the label `omnigrex:workflow:<name>`, or a Started Work Item directly when a Dispatcher's `create_work_item` creates it, starts an Attempt on the Workflow's Definition snapshot, requests the Turn of the Stage that `workflow.started` activates, records the outcome that the Turn declares through `complete_stage`, and labels the Issue with the Definition's `completed` indicator, if it declares one, when the Attempt completes.
+It receives normalized webhook events from the webhook Processor, binds an Issue to a repository Workflow by the label `omnigrex:workflow:<name>`, or starts one directly on the Work Item that a Dispatcher's `create_work_item` creates, starts an Attempt on the Workflow's Definition snapshot, requests the Turn of the Stage that `workflow.started` activates, records the outcome that the Turn declares through `complete_stage`, and labels the Issue with the Definition's `completed` indicator, if it declares one, when the Attempt completes.
 Ending an activation, emitting the events of its outcome's `omnigrex_event` actions, creating the activations they trigger, and queuing its GitHub actions commit in one write of the Work Item aggregate.
-The aggregate holds an ordered queue of effects (label, comment, Issue description, and Issue creation actions, Turn submissions, and Attempt completions), each with a deterministic idempotency key, which run strictly in order with bounded retries.
-An outcome with `ends_attempt` completes its Attempt only after its actions took effect.
+The aggregate holds an ordered queue of effects (label, comment, description, and Work Item creation actions, Turn submissions, and Attempt completions), each with a deterministic idempotency key, which run strictly in order with bounded retries.
+An outcome with `ends_attempt` completes its Attempt only after its actions took effect, except `merged` of a Workflow that closes after a merge: it ends the Attempt at once, and the Work Item is closed after the actions.
 The activation records the declaration's summary and optional Stage output, each with its redacted copy, and for a `plan_published` outcome the plan revision number and the default-branch commit its Turn investigated ([decision 0092](../decisions/0092-build-the-planner-from-generic-stage-primitives.md)).
 Its projection job, apart from the queue, has the provider present the latest Attempt level-based through the indicators of the Attempt's own Definition snapshot: the active Stage's `status`, the `waiting_for_input` indicator while an activation of the ACTIVE Attempt waits for a human answer, the `idle` indicator while the ACTIVE Attempt has no activation active or queued and no ending outcome completing it, and the `completed` or `human_handoff` indicator; the GitHub provider shows them as Issue labels and has them presented again when a person removes a label from the Issue.
 The binding and the result consumption run the projection and the effects they queue at once, and the effect worker runs due retries.
@@ -53,10 +104,13 @@ A Turn that ended without an outcome for an infrastructure cause is first retrie
 A retry is given the whole batch of human input delivered to the Turns of the requests it retries, along its `RetryOf` chain: the collaboration records the request of every Turn it prepares, and a retry's preparation moves the batch of those Turns to the retry's Turn, idempotently and never with a retired input, so the retry receives the answers of a continuation, a routed steering message, and input admitted before the retried Turn's first preparation.
 An effect of an action with `ignore_failure` that fails for good is recorded and blocks nothing.
 A failed effect skips the effects queued after it, and the Stage's `on_limit_exhausted` hook and the Workflow's `on_handoff` hook then run once each.
-An event that a Started Work Item sends to its Source Work Item, through `to: source` or as the built-in `work_item.closed`, is recorded with its outcome, hook, or closure, and a `deliver_event` effect, which neither a failed effect nor a cancellation skips, records it once on the Source Work Item's latest Attempt in the source's own write, where a `from: started` trigger requests its Stage like any event (M7-Q24, Q78); a Started Work Item whose Issue closed before its binding has no Work Item, so its link records the closure by settling `CLOSED` first and then delivers `work_item.closed` directly, marking the link reported, and the effect worker retries an unreported `CLOSED` link without reading its Issue again.
+An event that a Started Work Item sends to its Source Work Item, through `to: source` or as the built-in `work_item.closed`, is recorded with its outcome, hook, or closure, and a `deliver_event` effect, which neither a failed effect nor a cancellation skips, records it once on the Source Work Item's latest Attempt in the source's own write, where a `from: started` trigger requests its Stage like any event (M7-Q24, Q78).
 An effect that fails once its Attempt is already in Human Handoff stays recorded and logged but blocks nothing, so the hooks and any later Attempt's effects still run in order.
-The Reviewer is a second Participant of the Work Item, works on the Work Item's persisted Change Proposal at the head its triggering event carries, and its `review_approved` or `review_changes_requested` evidence is observed through the Reviewer App's credential, counting only reviews submitted after the activation started.
-The activation records the provider's opaque evidence state with its Turn grant when its Turn is first submitted, whatever triggered it; for GitHub this is a review watermark of the Work Item's associated Change Proposal, and an activation without a watermark of the associated Change Proposal declares no review outcome.
+The Reviewer is a second Participant of the Work Item, works on the Work Item's persisted Change Proposal at the head its triggering event carries, and its `review_approved` or `review_changes_requested` evidence is the Reviews that its own activation recorded of the associated Change Proposal, compared with the head that the coordinator reads from the Code Host ([decision 0109](../decisions/0109-own-reviews-in-omnigrex.md)).
+`submit_review` posts the native review with the Reviewer App and records the Review before it reports success; when the record fails or the response is lost, the outcome of the call is unknown, and recovery finds the native review of the Reviewer App, also a dismissed one, and records it before it settles the call.
+Every other review reaches the record through its `pull_request_review` webhook, which the collaboration intake handles before the trigger, so a Review that starts a Stage is always recorded.
+`Coordinator.SubmitReview` is the core operation for a Review that a person gives in Omnigrex: it records the Review of the commit that the person saw, if that is still the head, and requests the Stage of its verdict in one save of the Work Item; the UI calls it.
+The mirroring worker posts that Review as a comment on the pull request, or on the Linked Issue when it judged no Change Proposal; the Reviews of agents and of people on GitHub are on the pull request already.
 A Stage that reuses the Developer Profile, such as `review_fix`, continues in the Developer's Agent Session, and the result consumption acknowledges a result before it submits the next Turn, so the Session is never busy with it.
 A Turn submission freezes the Role Policy grant on its activation, so a retry requests the same grant.
 Each Work Item is the platform owner (kind `coordinator`) of all its Participants, and its Work Items, Attempts, activations, Participants, and Definition snapshots are stored in coordinator tables of the clean baseline.
@@ -83,23 +137,40 @@ Without `merge`, the Stage decides `published` only once a read of the Side Pull
 Every poll records the activation's head again, even one that waits for a read the coordinator could not make, so an unread poll never drops it from `Pushed`.
 An activation that found the plan on the default branch pushed nothing and records no head.
 Its `published` outcome records the own plan revision it wrote (`Activation.PublishedRevision`), which makes that revision the Work Item's current plan for pins and `get_plan`.
-The Side Pull Request's branch, `omnigrex/publish/issue-<number>/<stage>`, is never the Work Item's branch nor under it, since git cannot hold a branch under another, and its marker names its own operation, so Change Proposal reads, review and push triggers, adoption, and `github_merge` never find it.
-Since the merge closes the Issue that the Change Proposal references, the Issue's closure defers to an active activation of a Stage kind with outcomes that may close the subject (`definition.StageKind.ClosingOutcomes`): it makes the poll due at once and takes over its claim, and the poll, which reads the Issue closed, decides `merged` only for a Pull Request already merged at the approved head and reports `Evaluation.SubjectClosed`, so the core ends the Work Item after that outcome, completing an Attempt that it ends, or cancels the Attempt.
+The Side Pull Request's branch, `omnigrex/publish/w-<n>/<stage>`, is never the Work Item's branch nor under it, since git cannot hold a branch under another, and its marker names its own operation, so Change Proposal reads, review and push triggers, adoption, and `github_merge` never find it.
+Since the merge closes the Issue that the Change Proposal references, the Issue's closure defers to an active activation of a Stage kind with outcomes that may close the subject (`definition.StageKind.ClosingOutcomes`): it makes the poll due at once and takes over its claim, and the poll, which reads the Issue closed while no reopening of it waits, decides `merged` only for a Pull Request already merged at the approved head and reports `Evaluation.SubjectClosed`, so the core ends the Work Item after that outcome, completing an Attempt that it ends, or cancels the Attempt.
 A Human Handoff that ends that activation other than by its poll queues an `apply_issue_state` effect, which reads the Issue again and applies its state, so a closure that waited for the poll still ends the Work Item.
-A closure after `merged` completes the Attempt in its own write, and a cancellation never skips the actions of such an outcome.
+With `close_on_merge: false`, a closure after `merged` completes the Attempt in its own write; a cancellation never skips the actions of such an outcome.
+Otherwise `merged` itself ends the Attempt in the write that records it ([decision 0110](../decisions/0110-run-workflows-one-after-another.md)).
+A `close_work_item` effect behind its actions, the events that they send to the source, and the `on_cancel` actions closes the Work Item in the write that records the effect.
+The Attempt is final then, so an action that failed for good neither hands off nor holds the effect back.
+Until the effect ran, `admit` refuses every start because of the merge.
+An Attempt after the first whose Definition has `close_on_merge: false` begins with a `keep_open` effect (`integration.ActionKeepOpen`) when it continues an open Change Proposal of a Work Item with a Linked Issue: the provider takes its own closing line out of the Pull Request's body.
+The effect ignores its failure.
+The first Turn waits for it because effects run in order, and the poll of an evaluated Stage, which may merge, is not due while it is `PENDING` (`repository.WorkItem.ChecksDue`).
+The provider turns the `closed` event of a merged Pull Request into the trigger `integration.TriggerChangeProposal`, which closes the Work Item that recorded it, or defers to the poll of an active `github_merge` activation; one of an Omnigrex App is handled alike, so a merge whose response was lost is found at once.
+The same trigger comes from a Pull Request that was closed without a merge or reopened, and the Work Item records the end of its Change Proposal from it (`repository.ChangeProposalEnd`), which decides whether a completed Work Item is in the Inbox.
+`Coordinator.Inbox` reads the listed Work Items and what each needs of a person (`WorkItems.Needs`) in a fixed number of queries, however many Work Items there are.
 A Turn that declares a `needs_human_input` outcome ends without ending its activation, which waits; human input admitted for its Participant continues it in a new Turn request of the same activation, Participant, and Agent Session, after the asking Turn's result is acknowledged, and a continuation uses no activation budget ([decision 0076](../decisions/0076-continue-waiting-activations-in-the-same-session.md)).
 Human input is admitted only while the Work Item has an ACTIVE Attempt, and a Human Handoff closes an open wait.
-The coordinator reads an Issue's state through the provider on every `issues` closed or reopened delivery, so redelivery and reordering are harmless.
+The coordinator reads an Issue's state through the provider on every `issues` closed or reopened delivery, so redelivery and reordering are harmless; while GitHub collaboration is off, it reads none and only records whether the Issue and the Work Item differ.
 Closing the Issue ends the Work Item, after the deferral and the completion above ([decision 0099](../decisions/0099-merge-change-proposals-through-a-github-merge-stage.md) amends [decision 0077](../decisions/0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) for them): an ACTIVE Attempt that the closure does not complete becomes `CANCELLED` without a Handoff, its running Turn is stopped, its open waits close, its pending effects are skipped except the kinds below, and the Workflow's `on_cancel` actions run; the Participant retention of the Work Item is scheduled through the coordinator's retention port, once per closure, when it can succeed.
 A cancellation never skips a stop, a delivery of an event to the Source Work Item, a trigger label's consumption, a Turn submission whose claim holds, a release of the retention that was tried, as every claimed one was, which may have cancelled the retention, or an effect of an activation whose outcome closed the subject, such as the actions of `merged`: they run to their end.
 It skips every other pending effect of the cancelled Attempt: a release that was never tried, a Turn submission whose claim lapsed, tried or not, and every other GitHub action, such as a comment or a label, whether it was tried or not.
 Reopening leaves the Work Item dormant; a binding, `omnigrex:run`, or a reactivating trigger then starts its next Attempt through the one new-Attempt path of a resume, which clears the dormancy: a binding, and `omnigrex:run` of an Attempt the closure cancelled, start the Stage of `workflow.started`.
+`admitStart` decides every start of a Workflow by a person, by a binding or through `StartWorkflow`: on a Work Item without a Workflow, after an Attempt ended, and on a dormant one, but never beside an active Attempt; another Workflow supersedes the earlier one's Participants and queues the removal of its binding label.
 That path carries the open association, adopts the branch's marked open Pull Request, or scopes the Turn on the branch head, refuses merged work with a comment, and queues the release of the Participant retention and the retirement of the earlier Attempts' clarification rounds, with their inputs that no Turn received yet, in the save that starts the Attempt; an `/omnigrex amend` of an input of a retired round is admitted retired and never reaches a Turn.
-While the Issue is closed, every human trigger that would start an Attempt, the binding label included, is refused with a comment; the refused binding label stays on the Issue, so its refusal says to reopen the Issue, then remove the label and add it again.
+While the Work Item is closed, also when its closing in Omnigrex is not on the Issue yet, or while the Issue is closed and no reopening of it waits, every human trigger that would start an Attempt, the binding label included, is refused with a comment; the refused binding label of the Work Item's own Workflow stays on the Issue, so its refusal says to reopen the Issue, then remove the label and add it again.
+A Work Item and an Issue that were left apart follow [One closed, the other open](../operators/github-collaboration.md#one-closed-the-other-open) instead.
 A closure queues its retention only while the Work Item has a live Participant, one that a tried or DONE Turn submission of an activation running it provisioned and that is not retired as collected, and no live retention, and the retention, which runs after any release queued before it, schedules nothing when that no longer holds once those effects ended: a release that failed for good leaves the retention live, and one that retired every Participant as collected leaves nothing to retain.
 Only an untried release, which a later closure skipped, never took effect, so that closure schedules no second retention beside the live one.
 A recovered Turn's mutation recovery scope carries the Change Proposal of its persisted intent at its pinned head, with the head and base branches its Turn request froze, so a lost `submit_review` response reconciles.
-The webhook Processor also normalizes every added Issue label, `/omnigrex <name>` Issue comments, native reviews, and branch pushes, and the coordinator matches them against the human triggers (`github_label`, `github_command`, `github_pull_request_review`, `github_push`) of the latest Attempt's Definition while it is ACTIVE, and of the default branch's Definition once it finished, after checking the actor's repository `role_name` against the trigger's actor policy and ignoring every event that a GitHub App or bot causes.
+The webhook Processor also normalizes every added Issue label, `/omnigrex <name>` comments on Issues and Pull Requests, native reviews, and branch pushes, and the coordinator matches them against the human triggers (`github_label`, `omnigrex_action`, `review`, `github_push`) of the latest Attempt's Definition while it is ACTIVE, and of the default branch's Definition once it finished, after checking the actor's repository `role_name` against the trigger's actor policy, which is `write` for an action, and ignoring every event that a GitHub App or bot causes.
+One function, `admit` in `internal/coordinator/triggers.go`, decides what such an event does and changes nothing; the GitHub path, the coordinator's operations for people who act in Omnigrex (`StartWorkflow`, `RunAction`, `ResumeWork`, `SubmitReview`), and its query of the admissible actions (`AvailableActions`) all use it, so they cannot disagree ([decision 0108](../decisions/0108-trigger-stages-by-hand-through-omnigrex-action.md)).
+Those operations, with `Comment` and `GiveInput`, check no role of the person, which is their caller's decision, and take an idempotency key: the entry that an accepted action leaves in the conversation holds the key and the person who acted first.
+The operations of `operations.go` take a key too, which their entry holds; an edit, which leaves no entry, keeps it with its revision.
+An answer through `GiveInput` has either one text for the whole question round or answers to single questions ([decision 0055](../decisions/0055-serialize-work-item-clarification-at-turn-boundaries.md)).
+An event on a Pull Request finds its Work Item by the recorded Change Proposal, and by the marker in the Pull Request's body only while no Work Item has recorded it.
 One activation is active per Work Item at a time; later requests wait PENDING in a FIFO queue of the Attempt, a newer request for a Stage drops its queued one as `SUPERSEDED` before the budget is charged, and a request whose revision is no longer the Change Proposal head when it reaches the front is dropped as `STALE_REVISION`.
 A triggered label is consumed, and the occurrence's delivery identity keeps a redelivered event from requesting twice.
 The resume label `omnigrex:run` resumes a Human Handoff, and a trigger whose `reactivates` names the final Attempt's state, `completed` or `human_handoff`, restarts it, in a new Attempt on a fresh default-branch snapshot, whose first activation restarts the interrupted or refused Stage without `workflow.started`; a dormant Work Item, whose latest Attempt the closure cancelled, is restarted by any trigger whose `reactivates` names a state ([decision 0085](../decisions/0085-reactivate-from-named-states-and-restart-dormant-work-items.md)).
@@ -154,9 +225,11 @@ See [decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered
 The generic gateway in `internal/mcp` authenticates each registration, enforces its explicit compiled tool grant, serializes mutations per Session, and reserves, completes, and replays mutations and records durable read evidence through the neutral `Ledger` port.
 An empty grant never expands to a Role's full tool set; the registering coordinator supplies an explicit grant.
 Tool meaning lives in capabilities that implement the fixed hook contract in `internal/mcp/capability.go`: scope authorization, argument preparation and signing before reservation, mutation planning, execution, replay restoration, and rejection mapping.
+An agent reads the text of a refused call, so a capability quotes no error, answer, or file of anybody else in it ([decision 0114](../decisions/0114-show-agents-the-refusals-of-omnigrex.md)).
 Capabilities are grouped by who reuses them.
 The GitHub providers and the clarification group are reusable by the configurable coordinator.
-The clarification group reaches GitHub comment publication only through a bound channel port.
+The clarification group reaches its channel only through a bound port.
+The GitHub provider's channel publishes a question round in the Work Item's conversation, without a request to GitHub, and only checks that a comment could hold the round; the mirroring worker posts it on the Linked Issue.
 Both reusable groups reach collaboration and publication state through registration-bound ports backed by PostgreSQL; the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#11-phase-two-debt-inherited-from-phase-one) tracks the remaining debt.
 
 ## Publication-derived MCP reads
@@ -167,10 +240,10 @@ The target advances after each durable publication and can include the PR opened
 Acknowledged ancestor replays contribute ordered evidence unless publication recovery has already bound a verified starting head.
 Each publication is validated against its own expected head; only a matching predecessor advances the read target.
 Other fully validated historical rows leave the target unchanged, including older publications replayed after verified preparation repaired an existing Change Proposal to a later head.
-Reviewer reads, Issue reads, handoff lookup, and mutation actions retain their original targeting rules.
+Reviewer reads, handoff lookup, and mutation actions retain their original targeting rules.
 See [decision 0038](../decisions/0038-derive-publication-read-targets-from-the-turn-ledger.md) for the authority boundary.
 
-Collection responses identify the queried commit even when empty: `get_check_runs` retains `{head_sha, check_runs}` and extends it with bounded [required-CI evidence and target provenance](../reference/ci-evidence.md), `list_pull_request_reviews` returns `{head_sha, reviews}`, and `list_review_threads` returns `{head_sha, threads}`.
+Collection responses identify the queried commit even when empty: `get_check_runs` retains `{head_sha, check_runs}` and extends it with bounded [required-CI evidence and target provenance](../reference/ci-evidence.md), and `list_review_threads` returns `{head_sha, threads}`.
 PR metadata identifies it in `head.sha`; existing CI diagnostic responses retain their head metadata.
 These collection tools previously returned bare arrays; consumers must read the named collection field.
 

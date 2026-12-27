@@ -18,7 +18,7 @@ export default defineConfig({
   integrations: [starlight({
     title: 'OMNIGREX',
     favicon: '/favicon.png',
-    description: 'A self-hosted software-development team, coordinated through GitHub.',
+    description: 'A self-hosted team of software-development agents that you lead.',
     customCss: ['./src/styles/brand.css', './src/styles/docs.css'],
     components: { SiteTitle: './src/components/DocsSiteTitle.astro' },
     social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/jozala/omnigrex' }],

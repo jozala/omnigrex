@@ -89,12 +89,9 @@ type Ports interface {
 }
 
 // ReviewPorts are the optional Ports that observe the review evidence of a
-// declaration (Q5): the native reviews of the Work Item's Change Proposal by
-// Reviewer authority. Ports without them serve no review outcome, so its
-// declaration fails closed. An observation that no review can be evidence
-// of the declaration, such as one for an activation without a review
-// watermark of the associated Change Proposal, wraps
-// definition.ErrOutcomeEvidence.
+// declaration (Q5, UI-Q25): the recorded Reviews of the Work Item's Change
+// Proposal by the declaring activation. Ports without them serve no review
+// outcome, so its declaration fails closed.
 type ReviewPorts interface {
 	ObserveReview(ctx context.Context) (definition.ReviewEvidence, error)
 }
@@ -122,10 +119,10 @@ type Provider interface {
 	RefreshedDefaultBranch(scope mcp.ToolScope) string
 	// ObserveChangeProposal observes the Change Proposal evidence of a
 	// declaration (Q20): the Change Proposal this Turn's own publications
-	// opened or restored, or, for a Turn bound to the Work Item's Change
-	// Proposal or to one it adopted, the bound one once the Turn's
-	// publications moved its head, with the provider's reference of it, or
-	// none.
+	// opened or restored, or else the one that the Turn is bound to, the
+	// Work Item's or one it adopted, with the provider's reference of it, or
+	// none. It observes whether Omnigrex published the head for an earlier
+	// Turn; whether an outcome reported it is the core's to add.
 	ObserveChangeProposal(ctx context.Context, invocation mcp.Invocation) (definition.ChangeProposalEvidence, error)
 }
 
@@ -301,7 +298,7 @@ func (failure failure) FailureDetails() []any { return nil }
 var failures = []failure{
 	{definition.ErrUnknownOutcome, "stage_outcome_unknown", "The current Stage defines no such outcome; declare one of the outcomes its instructions list."},
 	{definition.ErrOutcomeNotAuthorized, "stage_outcome_not_authorized", "Your Role may not declare this outcome."},
-	{definition.ErrOutcomeEvidence, "stage_outcome_evidence_missing", "The outcome's evidence does not hold yet, such as an open Change Proposal at the head you published; establish it and declare again."},
+	{definition.ErrOutcomeEvidence, "stage_outcome_evidence_missing", "The outcome's evidence does not hold yet, such as an open Change Proposal at a head that Omnigrex published and no outcome reported yet; establish it and declare again."},
 	{definition.ErrHumanInputUnassessed, "stage_human_input_unassessed", "A human input delivered to you is not assessed yet; assess every delivered input with assess_human_input and declare again."},
 	{definition.ErrHumanInputPending, "stage_human_input_pending", "Human input for you arrived during this Turn and is not delivered to you yet; yield to it by declaring the Stage's needs_human_input outcome, which continues at once with the input delivered."},
 	{definition.ErrHumanInputUncertain, "stage_human_input_uncertain", "Your assessment of a human input is uncertain; resolve it before declaring this outcome: ask with request_clarification and wait, or assess the input again with assess_human_input."},

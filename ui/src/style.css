@@ -1,0 +1,788 @@
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#fcfdff, #0b1018);
+  --surface: light-dark(#ffffff, #111925);
+  --text: light-dark(#152238, #eef3fa);
+  --muted: light-dark(#52627a, #a2b0c4);
+  --line: light-dark(#dce4ef, #253145);
+  --accent: light-dark(#006aca, #66b4ff);
+  --good: light-dark(#17703b, #63d391);
+  --attention: light-dark(#8f5200, #f2b75c);
+  --bad: light-dark(#b3261e, #ff9a91);
+  --space: 1rem;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font:
+    1rem / 1.5 system-ui,
+    sans-serif;
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+h1,
+h2,
+p,
+dl,
+dd {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  font-size: 1.125rem;
+}
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem var(--space);
+  padding: 0.75rem var(--space);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.site-header nav {
+  display: flex;
+  gap: var(--space);
+  margin-inline-end: auto;
+}
+
+.site-header nav [aria-current] {
+  color: inherit;
+  font-weight: 600;
+}
+
+.brand {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.person,
+.meaning {
+  color: var(--muted);
+}
+
+/* They may have the long name of a Stage. */
+.person,
+.meaning,
+.reason {
+  overflow-wrap: anywhere;
+}
+
+main {
+  display: grid;
+  gap: var(--space);
+  max-width: 90rem;
+  margin: 0 auto;
+  padding: calc(1.5 * var(--space)) var(--space);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+}
+
+.filters label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 12rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+select,
+button {
+  min-height: 2.5rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+select {
+  width: 100%;
+  font-size: 1rem;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  justify-self: start;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.check input {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.notice {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  padding: calc(1.5 * var(--space));
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+/* The words of a long name or of a wide font can need more than the page has. Then the table scrolls, and not the page. */
+.table {
+  overflow-x: auto;
+}
+
+.work-items {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  border-spacing: 0;
+  background: var(--surface);
+}
+
+.work-items th,
+.work-items td {
+  padding: 0.625rem 0.75rem;
+  text-align: start;
+  vertical-align: top;
+}
+
+.work-items thead th {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.work-items tbody :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+
+.work-items tbody th {
+  min-width: 14rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.reference {
+  color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.state,
+time {
+  white-space: nowrap;
+}
+
+/* The table has nine columns, which need every break between words in a wide font. */
+.work-items :is(.state, time) {
+  white-space: normal;
+}
+
+.figure {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (width >= 72rem) {
+  .work-items .figure {
+    text-align: end;
+  }
+}
+
+.no-price {
+  color: var(--muted);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.work-items .total :is(th, td) {
+  font-weight: 600;
+}
+
+/* The words tell the state and the outcome. The colour only helps to find what needs a person. */
+.state.waiting_for_input,
+.state.human_handoff,
+.ci.timed_out {
+  color: var(--attention);
+}
+
+.state.running,
+.ci.passed {
+  color: var(--good);
+}
+
+.ci.failed {
+  color: var(--bad);
+}
+
+/* What an agent does now, below its Stage. The words tell how the tool goes. */
+.activity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  /* A short one stays on its lines in the table, whose other columns are wide. */
+  min-width: 7rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.activity > * {
+  min-width: 0;
+}
+
+.activity .running {
+  color: var(--good);
+}
+
+.activity .failed {
+  color: var(--bad);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space);
+  padding: var(--space);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.facts dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.facts dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+main > section {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin-top: calc(0.5 * var(--space));
+}
+
+.inbox {
+  display: grid;
+  gap: var(--space);
+  max-width: 60rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inbox :is(h2, .origin) {
+  overflow-wrap: anywhere;
+}
+
+main > [hidden] {
+  display: none;
+}
+
+.plan-revisions {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-revisions li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space);
+}
+
+.plan-revisions time {
+  color: var(--muted);
+}
+
+.published {
+  color: var(--good);
+}
+
+.entry {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.75rem var(--space);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.entry:is(.user, .code_host_user) {
+  border-inline-start: 3px solid var(--accent);
+}
+
+.entry.human_handoff {
+  border-inline-start: 3px solid var(--attention);
+}
+
+.entry:target {
+  outline: 2px solid var(--accent);
+}
+
+.entry header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space);
+}
+
+.author-kind,
+.origin {
+  color: var(--muted);
+}
+
+.origin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  font-size: 0.875rem;
+}
+
+.state-change {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  padding: 0 var(--space);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.state-change > *,
+.entry header > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.questions,
+.answers,
+.inline-comments {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+}
+
+.questions,
+.questions ul {
+  padding-inline-start: 1.5rem;
+}
+
+.answers,
+.inline-comments {
+  padding: 0;
+  list-style: none;
+}
+
+.answers > li,
+.inline-comments > li {
+  min-width: 0;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--line);
+}
+
+.asked {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chosen {
+  font-weight: 600;
+}
+
+.writing {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+:is(.writing, .action, .review-form) label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* The text has the size at which a phone does not zoom in, and the controls the height that a finger hits. */
+textarea,
+input:is([type="text"], [type="number"]) {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  background: var(--background);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+}
+
+textarea {
+  resize: vertical;
+}
+
+:is(.writing, .amend, .action, .review-form) button {
+  min-height: 2.75rem;
+}
+
+.amend button {
+  padding: 0;
+}
+
+.writing fieldset {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.options,
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.options button {
+  max-width: 100%;
+  padding-block: 0.5rem;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.options [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--background);
+}
+
+.options [aria-pressed="true"] .meaning {
+  color: inherit;
+}
+
+.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--accent);
+}
+
+dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: var(--space);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.unanswered {
+  padding-inline-start: 1.5rem;
+}
+
+dialog .buttons {
+  justify-content: flex-end;
+  margin-top: var(--space);
+}
+
+code,
+pre {
+  font-family: ui-monospace, monospace;
+  font-size: 0.875rem;
+}
+
+code {
+  overflow-wrap: anywhere;
+}
+
+.markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A line of text stays short enough to read. */
+main > section,
+main > .markdown {
+  max-width: 60rem;
+}
+
+main > section.wide {
+  max-width: none;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown :is(p, ul, ol, pre, table, blockquote) {
+  margin: 0.5rem 0;
+}
+
+.markdown :is(ul, ol) {
+  padding-inline-start: 1.5rem;
+}
+
+.markdown :is(h2, h3, h4, h5, h6) {
+  margin: 1rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+.markdown :is(h2, h3) {
+  font-size: 1.125rem;
+}
+
+/* What is wider than the text scrolls by itself, and not the page. */
+.markdown :is(pre, table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown pre {
+  padding: 0.75rem;
+  border-radius: 0.375rem;
+  background: var(--background);
+}
+
+.markdown pre code {
+  overflow-wrap: normal;
+}
+
+.markdown table {
+  border-collapse: collapse;
+}
+
+.markdown :is(th, td) {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--line);
+  overflow-wrap: normal;
+}
+
+.markdown blockquote {
+  padding-inline-start: 0.75rem;
+  border-inline-start: 3px solid var(--line);
+  color: var(--muted);
+}
+
+.action,
+.review-form {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.75rem var(--space);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.action > div {
+  overflow-wrap: anywhere;
+}
+
+.action > div:empty {
+  display: none;
+}
+
+.action > button,
+.review-form button {
+  justify-self: start;
+}
+
+/* A long text of the agent scrolls by itself, so that the button to resume stays beside it. */
+.handoff {
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.75rem var(--space);
+  border-inline-start: 3px solid var(--attention);
+  background: var(--surface);
+}
+
+.review-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.review-form legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.review-form .verdicts {
+  display: grid;
+  gap: 0.25rem;
+}
+
+/* A verdict and what it starts, which goes below it on a narrow screen. */
+.review-form .verdicts div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.75rem;
+}
+
+.review-form .verdicts label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.review-form .line-comment {
+  display: grid;
+  grid-template-columns: 1fr 7rem;
+  gap: 0.5rem 0.75rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--line);
+}
+
+.line-comment .wide {
+  grid-column: 1 / -1;
+}
+
+.decision {
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 3px solid var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.decision.alert {
+  border-color: var(--bad);
+}
+
+.warning {
+  color: var(--attention);
+}
+
+/* Only a block has a first letter. */
+.before .reason {
+  display: block;
+}
+
+/* Omnigrex gives its reasons as the end of a sentence. */
+.reason::first-letter {
+  text-transform: uppercase;
+}
+
+@media (width < 72rem) {
+  .filters label {
+    flex: 1 1 12rem;
+  }
+
+  .work-items,
+  .work-items tbody,
+  .work-items tr,
+  .work-items tbody :is(th, td) {
+    display: block;
+  }
+
+  .work-items {
+    border: 0;
+    background: none;
+  }
+
+  .work-items thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .work-items tr {
+    margin-bottom: var(--space);
+    padding: 0.75rem var(--space);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--surface);
+  }
+
+  .work-items tbody :is(th, td) {
+    padding: 0.125rem 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .work-items tbody td {
+    display: grid;
+    grid-template-columns: 9rem 1fr;
+    justify-items: start;
+  }
+
+  .work-items tbody td:empty {
+    display: none;
+  }
+
+  .work-items .activity {
+    grid-column: 2;
+  }
+
+  .work-items td::before {
+    content: attr(data-label);
+    color: var(--muted);
+  }
+}

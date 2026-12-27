@@ -36,7 +36,7 @@ func TestDocumentationLinks(t *testing.T) {
 }
 
 // publishedPlan matches the plans that the milestone Workflow's publish
-// Stages write verbatim to docs/plans/milestone-<issue>.md
+// Stages write verbatim to docs/plans/milestone-w-<n>.md
 // (.omnigrex/workflows/milestone.yaml). Omnigrex publishes the Planner's text
 // as it holds it, so a link to a file that a slice creates later, or one the
 // Planner wrote for another base, would fail this check on the Side Pull
@@ -268,6 +268,6 @@ func TestDocumentationFilesSkipOnlyPublishedMilestonePlans(t *testing.T) {
 	slices.Sort(names)
 	want := []string{"README.md", "docs/plans/m7-dispatcher.md", "docs/plans/milestone-notes/plan.md", "docs/users/milestone-12.md"}
 	if !slices.Equal(names, want) {
-		t.Errorf("checked files = %q, want %q: only docs/plans/milestone-<issue>.md is skipped", names, want)
+		t.Errorf("checked files = %q, want %q: only docs/plans/milestone-w-<n>.md is skipped", names, want)
 	}
 }

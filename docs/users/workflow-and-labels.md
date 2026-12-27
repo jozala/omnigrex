@@ -1,93 +1,128 @@
-# Workflow and labels
+# How work runs
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-The labels and loops below are those of the [development Workflow](../repository-owners/development-workflow.md) with its legacy label names; a repository that defines its own Workflow chooses its own Stages, budgets, and the labels that show its states, or none.
+This page answers what happens when you start work again, push to the Pull Request, close a Work Item, or merge.
+The budgets are those of the [development Workflow](../repository-owners/development-workflow.md); a repository with a Workflow of its own chooses its own.
+[Commands and labels](commands.md) lists what each step is on GitHub.
 
-## Read the labels
+## Attempts
 
-[Commands and labels](commands.md) lists every label that you add and every label that Omnigrex shows, with what each means and which templates use it, and every `/omnigrex` command.
-The development Workflow starts with its binding label `omnigrex:workflow:development`, shows its active Stage and state through the labels that its Definition declares as [state indicators](../reference/repository-configuration.md#state-indicators), and resumes with `omnigrex:run`.
-These labels are observations maintained by Omnigrex, not commands to force a transition.
+Each start of a Workflow is an **Attempt**.
+An Attempt runs the Workflow Definition that was on the default branch when it started, also when the branch changes later.
+It ends when the work completes, stops in a Human Handoff, or is cancelled.
+A new Attempt has fresh budgets; the conversation, the plans, and the open Pull Request carry over.
 
-## Start or resume work
+## Start work again
 
-Add the binding label to the Work Item Issue to start the Workflow; you need repository write permission or higher.
-A Workflow whose [`started_by`](../reference/repository-configuration.md#started-work-items) lists no `github_label` starts only from a Dispatcher Stage of the Workflows it names, so its binding label is removed with a comment that says why.
-The binding starts an Attempt with the Workflow Definition on the default branch at that time, and the Attempt keeps that Definition even if the default branch changes.
-While the Workflow runs, and after it completed or stopped in a Human Handoff, a second, different binding label on the same Issue is rejected with a comment: the binding lasts until the Issue is closed.
-After a Human Handoff, add `omnigrex:run` to the Issue or to the Work Item's pull request; see [Human handoffs](human-handoffs.md#resume-in-the-configurable-coordinator).
-After the Attempt completed, `omnigrex:run` starts a new Attempt with the Stage of `workflow.started`, on the Workflow Definition currently on the default branch; Omnigrex removes the label, and the new Attempt continues the open pull request.
-An `omnigrex:run` added by someone with less than write permission is ignored and stays on the Issue.
-Each new Attempt has fresh budgets, and every agent continues its own Agent Session.
+| Where the Work Item is | What starts it again |
+| --- | --- |
+| Human Handoff | **Resume** goes on [where it stopped](human-handoffs.md#resume-the-work) |
+| Completed | **Resume** starts the same Workflow from its first Stage, with the open Pull Request |
+| Completed, or Human Handoff | **Start a Workflow** starts another one |
+| Closed | **Reopen** first; then it is Dormant |
+| Dormant | **Resume** goes on after a Human Handoff, and otherwise starts the same Workflow from its first Stage; **Start a Workflow** starts the same or another one from its first Stage |
+
+While an Attempt is active, also an idle one or one that waits for your answer, no other Workflow can start.
+Wait for its end, or close and reopen the Work Item to end it.
+
+In the same Workflow every agent goes on in its Agent Session and remembers its work.
+The agents of another Workflow start with Sessions of their own.
+
+Nothing starts:
+
+- after the Pull Request was merged, because a Work Item has one Pull Request: create a new Work Item,
+- while the last agent of the ended Attempt is still stopping: try again a little later, and
+- for a Workflow that only a Dispatcher may start; see [`started_by`](../reference/repository-configuration.md#started-work-items).
+
+A Workflow can also let a push, a label, a Review, or an action start work again.
+In the shipped Workflows `development` and `planned-development`, a push to the Pull Request of a completed Work Item does, and so does a [request for changes](#new-commits-and-reviews).
+
+### On GitHub
+
+`omnigrex:run` is **Resume**, on the Issue or on the Work Item's Pull Request.
+The label `omnigrex:workflow:<name>` is **Start a Workflow**.
+Omnigrex removes the label of an earlier Workflow, and removes one that cannot start and says why.
+Adding the label of the same Workflow again starts nothing, except on a dormant Work Item: remove it there, and add it again.
+You need write permission; a label from somebody without it is ignored and stays.
 
 ## Budgets and retries
 
-Each Attempt allows three CI repairs and two rounds of requested changes; the next CI failure or changes-requested review moves the Work Item to Human Handoff.
-A passing CI run does not reset the CI repair budget.
-A Turn that fails for an infrastructure cause, such as a crashed runtime, is retried in the same Agent Session under the installation's retry limit, one retry by default, without using a budget.
-Default deployment settings allow two concurrent Agent Turns with a two-hour timeout per Turn.
+One Attempt of the development Workflow allows three repairs of failed checks and two rounds of changes after a Review, whether the Reviewer or a person requested them.
+The next failure moves the Work Item to Human Handoff.
+Checks that pass in between do not refill the budget.
+When you request changes on a completed Work Item, a new Attempt starts with a full budget.
 
-## Changed Pull Request heads
+When an Agent Turn fails for a technical reason, such as a crash, Omnigrex repeats it once by default, without using the budget.
+By default two agents work at the same time in an installation, so a Stage can wait for its turn.
 
-Approval belongs to a particular head, not every later revision.
-A push to the Pull Request while the Workflow runs, or after it completed, makes the `ci` Stage evaluate the new head and the Reviewer review it again.
-During a Human Handoff, a push only moves the tracked head; `omnigrex:run` resumes the work on it.
+## Waiting for checks
 
-## Waiting for CI before review
+After the Developer published, the `ci` Stage waits for the checks that the branch protection or the rulesets of the base branch require, or for every check when none is required.
+No agent runs meanwhile.
+Checks that have not finished after 2 hours move the Work Item to Human Handoff.
+The [CI gate reference](../reference/repository-configuration.md#ci-gate-github_checks-stages) says which results pass.
 
-After the Developer publishes the Pull Request, the `ci` Stage waits for the checks that branch protection or rulesets require on the base branch, or for every observed check when none is required.
-While it waits, the Issue shows `omnigrex:waiting-for-ci`, and no agent runs.
-Passing checks start the review, failing checks start a CI repair, and checks that have not finished after 2 hours move the Work Item to Human Handoff.
-See the [CI gate reference](../reference/repository-configuration.md#ci-gate-github_checks-stages) for which conclusions pass or fail.
+## New commits and Reviews
+
+An approval counts for one commit.
+When you push to the Pull Request while the Workflow runs or after it completed, the checks and the Reviewer look at the new commit.
+During a Human Handoff a push starts nothing, and **Resume** goes on with the new commit.
+
+When you request changes, in the UI or in a review on GitHub, the Developer addresses them, also after the work completed, and then the checks and the Reviewer look at the new commit.
+An approval and a mere comment of yours start nothing.
+While another Stage runs, your request waits, and it is lost when the Reviewer approves, the work moves to Human Handoff, or the Pull Request gets a new commit first: look at the current commit, and request the changes again if you still need them.
+After two rounds of changes in the Attempt it does not wait, but stops the running Stage and moves the work to Human Handoff: choose **Resume**, which starts that Stage again, and then request the changes again, unless the stopped Stage was `review_fix`, which reads your request.
+The UI warns you before you send the request, and GitHub does not.
+That is so in the shipped Workflows `development` and `planned-development`; [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes) can differ.
+
+Your own Review does not withdraw the Reviewer's approval, and neither does dismissing the Reviewer's review on GitHub.
+That matters in a Workflow with a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), which merges what the Reviewer approved.
+To stop such a merge, close the Pull Request or the Work Item.
+
+## Close and reopen
+
+**Close** ends a Work Item from any state.
+A running agent stops, a question waits no longer, and the Agent Sessions are deleted after a retention period, 30 days by default.
+A Linked Issue is closed, too, and closing the Issue closes the Work Item.
+
+**Reopen** starts nothing: the Work Item is Dormant until you [start work again](#start-work-again).
+If the Sessions still exist, the agents go on in them; otherwise they begin as new ones, and Omnigrex waits until a deletion that has begun is done.
+A Work Item whose Pull Request you closed without merging goes on from the branch `omnigrex/w-<n>`.
+
+Answers and corrections to questions of the earlier Attempt do not reach the new one.
+
+Closing a Work Item closes none that a Dispatcher started from it.
+They go on, and a comment names those that are open; see [Closing a Source Work Item](../reference/repository-configuration.md#closing-a-source-work-item).
+
+When a Work Item and its Issue differ, because GitHub collaboration was off for a while, see [One closed, the other open](../operators/github-collaboration.md#one-closed-the-other-open).
+
+## After a merge
+
+Omnigrex closes the Work Item, and its Issue, once the Pull Request was merged, whoever merged it.
+An Attempt that is still active then is cancelled.
+Closing the Pull Request without merging it does not close the Work Item.
+
+Omnigrex learns of the merge from GitHub.
+If that message is lost, the Work Item stays open: choose **Close**.
+
+A Workflow with [`close_on_merge: false`](../reference/repository-configuration.md#closing-after-a-merge) keeps the Work Item open.
+No agent starts on it any more, so create a new one for further work.
+What needs no agent is still possible while the work is active, such as an action that publishes a plan.
+When nothing is left to do, close the Work Item, also when a question is still open: nobody has to answer it.
+Do not write a closing keyword such as `Fixes #12` into its Pull Request or a commit, because GitHub then closes the Issue, which closes the Work Item.
 
 ## Side Pull Requests
 
-A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes the Issue's plan into the repository through a Side Pull Request from the branch `omnigrex/publish/issue-<number>/<stage>`, and a comment on the Issue links it.
-A Side Pull Request is not the Issue's Change Proposal: reviews and pushes on it start nothing, [Commands and labels](commands.md#write-a-command) says what `/omnigrex` commands on it do, `omnigrex:run` on it resumes nothing, and merging it closes no Issue and does not stop the Work Item.
-When the Stage has no `merge`, you review and merge it yourself; publishing again adds a commit while it is open, or opens a new one after you merged or closed it.
+A Workflow with a [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) writes a plan into the repository through a Side Pull Request, from the branch `omnigrex/publish/w-<n>/<stage>`.
+It is not the Change Proposal of the Work Item: Reviews, pushes, commands, and labels on it start nothing, and its merge closes nothing.
+When the Stage does not merge it itself, you review and merge it.
 
-## Close and reopen an Issue
+## When labels and commands do nothing
 
-Closing the Issue ends its Work Item from any state: Omnigrex stops a running Agent Turn, stops waiting for answers to an open question, so a later answer continues nothing, removes its Stage and waiting labels, runs the Workflow's `on_cancel` actions, and schedules the Work Item's Agent Sessions for deletion.
-Closing the Issue of a Source Work Item closes none of the Work Items that a Dispatcher started from it: they continue, and Omnigrex comments on the closed Issue with a link to each one that is open, so you can close those whose work should stop; see [Closing a Source Work Item](../reference/repository-configuration.md#closing-a-source-work-item).
-The default retention period is 30 days.
-A completed Attempt, or one in Human Handoff, stays as it is, and `on_cancel` does not run for it.
-Closing the Issue of a Started Work Item, one that a Dispatcher started, sends `work_item.closed` to its Source Work Item, whatever the state of its Attempt; see [Events to the Source Work Item](../reference/repository-configuration.md#events-to-the-source-work-item).
-When a merge Stage's merge into the default branch closes the Issue, which the pull request's `Closes #<number>` makes GitHub do, the merge's outcome is still recorded and runs its actions: it completes the Attempt when the Workflow lets it end the Attempt, and otherwise the closure then cancels the Attempt, runs `on_cancel`, and starts no further Stage; see [Merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages).
-Reopening the Issue leaves the Work Item dormant: nothing runs, and answers to an earlier question round are ignored.
-Closing the Issue ends its Workflow, so the reopened Issue can be bound again, to the same Workflow or to another one.
-To start the same Workflow again, remove and add its binding label `omnigrex:workflow:<name>`: the new Attempt starts with the Stage of `workflow.started`, cancels the scheduled deletion, and continues the same Agent Sessions.
-This needs the Workflow's `started_by` to admit a human binding, unless it is the Workflow that a Dispatcher started the Work Item into, whose binding label restarts it either way.
-To switch to another Workflow, add that Workflow's binding label: Omnigrex removes the earlier Workflow's binding label and the labels it showed, and the new Attempt starts with the Stage of `workflow.started` of the new Workflow, whose agents start with Agent Sessions of their own.
-The new Workflow's `started_by` must admit a human binding, unless it is the Workflow that a Dispatcher started the Work Item into, and a Started Work Item keeps its link to its Source Work Item; see [Started Work Items](../reference/repository-configuration.md#started-work-items).
-`omnigrex:run` also starts work again: it resumes an Attempt that was in Human Handoff where it stopped, and restarts a cancelled one with the Stage of `workflow.started`.
-A label, command, review, or push that the Workflow marks with `reactivates`, whatever states it names, starts its own Stage.
-The new Attempt continues an open pull request, adopts the one the agent opened but never reported, or works on the branch `omnigrex/issue-<number>` when its pull request was closed, as a [resume](human-handoffs.md#resume-in-the-configurable-coordinator) does.
-If that pull request was merged, nothing starts, and a comment asks for a new Issue.
-While the Turn that the closure stopped is still finishing, nothing starts either, and a comment asks you to try again once it has finished: the binding label stays on the Issue, so remove it and add it again.
-While the Issue is closed, `omnigrex:run` and reactivating triggers start nothing: Omnigrex removes the label and explains in a comment that the Issue is closed.
-Adding the binding label again while the Issue is closed starts nothing either, and a comment says that the Issue is closed: the binding label stays on the Issue, so reopen the Issue, then remove the label and add it again.
-An answer that you gave to a question of the earlier Attempt and that no agent received before the work stopped is not delivered to the new Attempt; answer its own questions instead.
-An `/omnigrex amend` of an answer to a question of the earlier Attempt is not delivered to the new Attempt either; use `/omnigrex steer` to change the new Attempt's direction.
+Your operator can turn [GitHub collaboration](../operators/github-collaboration.md) off.
+Then nothing on an Issue reaches Omnigrex, and labels and `/omnigrex` commands do nothing, without an answer.
+Pushes, Reviews, and plain comments on the Pull Request still count, and everything else is in the UI.
+Once it is on again, repeat what Omnigrex should know: it does not read what happened on the Issues meanwhile.
 
-Once physical collection of the Agent Sessions has started, it is irrevocable: the new Attempt waits for it to finish, then starts each agent as a new identity with a fresh Agent Session.
-If the collection takes too long, the Attempt moves to Human Handoff before any Agent Turn, and `omnigrex:run` resumes it once the collection finished.
-Ask the operator about installation-specific [retention settings](../operators/retention.md).
-
-Next: [Human handoffs](human-handoffs.md).
-
-## Waiting for human input
-
-`omnigrex:waiting-for-input` appears alongside the Stage label on the Work Item Issue only, not its Change Proposal.
-It covers [clarification](clarification.md) from a Developer, a Reviewer, a Planner, or a Dispatcher.
-The latest published question round explains which response is needed; no separate progress comment is added.
-This is an observation, not an activation command or Human Handoff.
-
-An admitted response, including a partial answer, clears the indication when continuation queues, before the next Agent Turn starts.
-A subsequent genuine request for input restores it.
-Rejected commands, unrelated comments, edits, deletions and replayed earlier responses do not clear a newer wait.
-Active execution, queued work, a completed Attempt, Human Handoff, and closed or dormant Work Items are not human-input waits.
-
-Updates reconcile durably and eventually after GitHub calls, retries and restarts; a label is not an atomic execution-state guarantee.
-This differs from the [CI wait](#waiting-for-ci-before-review), which requires no human response, and from [Human Handoff](human-handoffs.md), which stops autonomous progress for recovery.
+Next: [Commands and labels](commands.md).

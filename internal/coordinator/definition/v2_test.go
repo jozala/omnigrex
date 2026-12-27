@@ -46,21 +46,20 @@ package definition_test
 //	}
 //	// ReviewEvidence is what the coordinator observed for a review
 //	// declaration: whether the Work Item has an associated Change Proposal
-//	// (Q20), whether it is open, its current head, and the native reviews
-//	// submitted on it with Reviewer authority (by the Reviewer App), in
-//	// submission order. A human's review is never among them.
+//	// (Q20), whether it is open, its current head, and the recorded Reviews
+//	// of it by the declaring activation, in their order (UI-Q25).
 //	type ReviewEvidence struct {
 //		Associated, Open bool
 //		Head             string
-//		Reviews          []NativeReview
+//		Reviews          []Review
 //	}
-//	// NativeReview is one native review: its GitHub state, such as APPROVED
-//	// or CHANGES_REQUESTED, and the commit it reviewed.
-//	type NativeReview struct{ State, Commit string }
+//	// Review is one recorded Review: its verdict, such as ReviewApproved,
+//	// and the commit it judged.
+//	type Review struct{ Verdict, Commit string }
 //
 // The review_approved contract (Q5): the Work Item's associated, open Change
-// Proposal, whose latest native review by Reviewer authority approves its
-// current head. The verified head is the Declaration's Head. Only a Reviewer
+// Proposal, whose latest Review by the declaring activation approves its
+// current head (UI-Q25). The verified head is the Declaration's Head. Only a Reviewer
 // may declare it (Q18), checked before any evidence is read.
 
 import (
@@ -80,7 +79,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     on_start:
       - github_label_add: work:started
@@ -96,7 +95,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     triggers:
       - omnigrex_event: proposal.published
@@ -112,8 +111,8 @@ func TestParseReadsTheReviewChain(t *testing.T) {
 	if !found {
 		t.Fatal("Stage(review) not found")
 	}
-	if review.Profile() != "reviewer" || !equalNames(review.Inputs(), []string{"issue", "change_proposal", "event"}) {
-		t.Errorf("review Stage = profile %q inputs %q, want the reviewer with issue, change_proposal, and event", review.Profile(), review.Inputs())
+	if review.Profile() != "reviewer" || !equalNames(review.Inputs(), []string{"work_item", "change_proposal", "event"}) {
+		t.Errorf("review Stage = profile %q inputs %q, want the reviewer with work_item, change_proposal, and event", review.Profile(), review.Inputs())
 	}
 	if outcomes := review.Outcomes(); len(outcomes) != 1 || outcomes[0] != (definition.Outcome{Name: "approved", Kind: "review_approved", EndsAttempt: true}) {
 		t.Errorf("review outcomes = %+v, want approved of kind review_approved ending the Attempt", outcomes)
@@ -141,9 +140,9 @@ func TestParseAcceptsV2Constructs(t *testing.T) {
 		"a Stage status label": replace(walkingSkeleton, "    profile: developer\n", "    profile: developer\n    status: {github_label: omnigrex:developing}\n"),
 		"an event emitted by an on_start hook": replace(replace(reviewChain,
 			"    on_start:\n      - github_label_add: work:started\n", "    on_start:\n      - omnigrex_event: development.started\n"),
-			"inputs: [issue, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: proposal.published",
-			"inputs: [issue, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: development.started"),
-		"a review Stage without inputs": replace(reviewChain, "    inputs: [issue, change_proposal, event]\n", ""),
+			"inputs: [work_item, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: proposal.published",
+			"inputs: [work_item, event]\n    status: {github_label: omnigrex:reviewing}\n    triggers:\n      - omnigrex_event: development.started"),
+		"a review Stage without inputs": replace(reviewChain, "    inputs: [work_item, change_proposal, event]\n", ""),
 		"custom Stage, outcome, and event names": strings.NewReplacer(
 			"development:", "build:", "review:", "inspect:", "published:", "built:", "approved:", "accepted:", "proposal.published", "build.done",
 		).Replace(reviewChain),
@@ -162,7 +161,7 @@ func TestParseRejectsUnmetSubscriptionsAndInputs(t *testing.T) {
 		"the review event is never emitted": strings.Replace(reviewChain, "          - omnigrex_event: proposal.published\n", "          - omnigrex_event: proposal.ready\n", 1),
 		"the review event is emitted by no action at all": strings.Replace(reviewChain,
 			"          - github_comment: The Change Proposal is ready for review.\n          - omnigrex_event: proposal.published\n", "          - github_comment: The Change Proposal is ready for review.\n", 1),
-		"a Change Proposal input of workflow.started": strings.Replace(reviewChain, "    inputs: [issue]\n", "    inputs: [issue, change_proposal]\n", 1),
+		"a Change Proposal input of workflow.started": strings.Replace(reviewChain, "    inputs: [work_item]\n", "    inputs: [work_item, change_proposal]\n", 1),
 		"a Change Proposal input of an event an on_start hook emits": strings.Replace(strings.Replace(reviewChain,
 			"    on_start:\n      - github_label_add: work:started\n", "    on_start:\n      - omnigrex_event: development.started\n", 1),
 			"      - omnigrex_event: proposal.published\n    outcomes", "      - omnigrex_event: development.started\n    outcomes", 1),
@@ -211,16 +210,16 @@ func reviewStage(t *testing.T) definition.Stage {
 }
 
 func approval(head string) definition.ReviewEvidence {
-	return definition.ReviewEvidence{Associated: true, Open: true, Head: head, Reviews: []definition.NativeReview{{State: "APPROVED", Commit: head}}}
+	return definition.ReviewEvidence{Associated: true, Open: true, Head: head, Reviews: []definition.Review{{Verdict: definition.ReviewApproved, Commit: head}}}
 }
 
-// review_approved needs the Reviewer's native approval of the current head
+// review_approved needs the Reviewer's approval of the current head
 // (Q5); the verified head is recorded with the declaration.
 func TestDeclareApprovedWithTheReviewersApprovalOfTheCurrentHead(t *testing.T) {
 	for name, review := range map[string]definition.ReviewEvidence{
 		"one approval": approval(publishedHead),
-		"an approval after a change request of an earlier head": {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.NativeReview{
-			{State: "CHANGES_REQUESTED", Commit: otherHead}, {State: "APPROVED", Commit: publishedHead},
+		"an approval after a change request of an earlier head": {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.Review{
+			{Verdict: definition.ReviewChangesRequested, Commit: otherHead}, {Verdict: definition.ReviewApproved, Commit: publishedHead},
 		}},
 	} {
 		source := &evidence{review: review}
@@ -237,22 +236,22 @@ func TestDeclareApprovedWithTheReviewersApprovalOfTheCurrentHead(t *testing.T) {
 	}
 }
 
-// Without the Reviewer's native approval of the current head, review_approved
+// Without the Reviewer's approval of the current head, review_approved
 // is refused (Q5): no review, another verdict, an approval of a stale head,
 // an approval that a later change request of the same head replaced, or no
 // open Change Proposal.
 func TestDeclareRefusesApprovedWithoutTheReviewersApprovalOfTheCurrentHead(t *testing.T) {
 	for name, review := range map[string]definition.ReviewEvidence{
-		"no associated Change Proposal": {Reviews: []definition.NativeReview{{State: "APPROVED", Commit: publishedHead}}},
-		"closed Change Proposal":        {Associated: true, Head: publishedHead, Reviews: []definition.NativeReview{{State: "APPROVED", Commit: publishedHead}}},
-		"no native review":              {Associated: true, Open: true, Head: publishedHead},
-		"changes requested":             {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.NativeReview{{State: "CHANGES_REQUESTED", Commit: publishedHead}}},
-		"commented":                     {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.NativeReview{{State: "COMMENTED", Commit: publishedHead}}},
-		"approval of a stale head":      {Associated: true, Open: true, Head: otherHead, Reviews: []definition.NativeReview{{State: "APPROVED", Commit: publishedHead}}},
-		"approval replaced by a change request": {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.NativeReview{
-			{State: "APPROVED", Commit: publishedHead}, {State: "CHANGES_REQUESTED", Commit: publishedHead},
+		"no associated Change Proposal": {Reviews: []definition.Review{{Verdict: definition.ReviewApproved, Commit: publishedHead}}},
+		"closed Change Proposal":        {Associated: true, Head: publishedHead, Reviews: []definition.Review{{Verdict: definition.ReviewApproved, Commit: publishedHead}}},
+		"no review":                     {Associated: true, Open: true, Head: publishedHead},
+		"changes requested":             {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.Review{{Verdict: definition.ReviewChangesRequested, Commit: publishedHead}}},
+		"commented":                     {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.Review{{Verdict: definition.ReviewCommented, Commit: publishedHead}}},
+		"approval of a stale head":      {Associated: true, Open: true, Head: otherHead, Reviews: []definition.Review{{Verdict: definition.ReviewApproved, Commit: publishedHead}}},
+		"approval replaced by a change request": {Associated: true, Open: true, Head: publishedHead, Reviews: []definition.Review{
+			{Verdict: definition.ReviewApproved, Commit: publishedHead}, {Verdict: definition.ReviewChangesRequested, Commit: publishedHead},
 		}},
-		"unobserved head": {Associated: true, Open: true, Reviews: []definition.NativeReview{{State: "APPROVED"}}},
+		"unobserved head": {Associated: true, Open: true, Reviews: []definition.Review{{Verdict: definition.ReviewApproved}}},
 	} {
 		_, err := reviewStage(t).Declare(t.Context(), role.Reviewer, "approved", &evidence{review: review})
 		if !errors.Is(err, definition.ErrOutcomeEvidence) {

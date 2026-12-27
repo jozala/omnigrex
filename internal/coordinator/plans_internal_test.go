@@ -2,12 +2,10 @@ package coordinator
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -44,22 +42,11 @@ func (store planLinks) Source(_ context.Context, workItem string) (repository.St
 	return link, nil
 }
 
-// subjectNames names a subject by its number member.
-type subjectNames struct{ integration.Provider }
-
-func (subjectNames) NameSubject(raw json.RawMessage) (string, error) {
-	var subject struct{ Number int }
-	if err := json.Unmarshal(raw, &subject); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("Issue #%d", subject.Number), nil
-}
-
 // planned is a Work Item whose one activation recorded the plan revision
 // P1 with output.
 func planned(id string, number int, output string) repository.WorkItem {
 	return repository.WorkItem{
-		ID: id, Subject: json.RawMessage(fmt.Sprintf(`{"number":%d}`, number)),
+		ID: id, Number: int64(number),
 		Attempts: []repository.Attempt{{Activations: []repository.Activation{{
 			Stage: "planning", Outcome: "planned", OutcomeOutput: output, PlanRevision: 1, InvestigatedCommit: "commit-" + id,
 		}}}},
@@ -69,7 +56,7 @@ func planned(id string, number int, output string) repository.WorkItem {
 func planCoordinator(items map[string]repository.WorkItem, links map[string]repository.StartedWorkItem, redact func(string) string) *Coordinator {
 	return &Coordinator{config: Config{
 		Repositories: repository.Repositories{WorkItems: planWorkItems{items: items}, StartedWorkItems: planLinks{links: links}},
-		Provider:     subjectNames{}, Redact: redact,
+		Redact:       redact,
 	}}
 }
 
@@ -89,7 +76,7 @@ func TestPlansRedactTheTextsAsTheSecretsStandWhenTheyAreRead(t *testing.T) {
 	if len(plans.Own) != 1 || plans.Own[0].Text != "Slice plan with the Turn's token [REDACTED] and [REDACTED]." || !plans.Own[0].Current {
 		t.Errorf("own plans = %+v, want the current P1 without the key and the Turn's token", plans.Own)
 	}
-	if len(plans.Pinned) != 1 || plans.Pinned[0].Text != "Milestone plan with the key [REDACTED]." || plans.Pinned[0].Issue != "Issue #1" || plans.Pinned[0].Commit != "commit-milestone" {
+	if len(plans.Pinned) != 1 || plans.Pinned[0].Text != "Milestone plan with the key [REDACTED]." || plans.Pinned[0].WorkItem != "W-1" || plans.Pinned[0].Commit != "commit-milestone" {
 		t.Errorf("pinned plans = %+v, want the milestone's P1 without the key", plans.Pinned)
 	}
 }

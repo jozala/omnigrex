@@ -47,14 +47,22 @@ var (
 
 // Repositories are the coordinator's persistence ports. They share one
 // store: an Attempt may only name a Definition snapshot that Snapshots holds,
-// WorkItems finds the waits that an answer in Collaboration ended, and
-// StartedWorkItems links the Work Items that a Dispatcher started to their
-// Source Work Items (M7-Q22).
+// WorkItems finds the waits that an answer in Collaboration ended and appends
+// to Conversation what a change of a Work Item records there, and
+// StartedWorkItems reads the links of the Work Items that a Dispatcher started
+// to their Source Work Items (M7-Q22).
 type Repositories struct {
 	Snapshots        DefinitionSnapshots
 	WorkItems        WorkItems
 	Collaboration    Collaboration
 	StartedWorkItems StartedWorkItems
+	Conversation     Conversation
+	Mirroring        Mirroring
+	Users            Users
+	Installed        InstalledRepositories
+	ModelCalls       ModelCalls
+	// Changes tells of the writes to the Work Items through these ports.
+	Changes *Changes
 }
 
 // DefinitionSnapshot is the content-addressed Definition snapshot of an
@@ -90,14 +98,19 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 
 // WorkItem is the coordinator's aggregate of one Work Item and its Workflow:
 // the Workflow it is bound to (Q9), its Attempts with their Definition
-// snapshots (Q8) and activations (Q15), and its Participants (Q22). ID is a
-// provider-neutral identity the coordinator derives; Subject is the
-// integration's reference to the Work Item, a JSON object the repository
-// stores without interpreting (Q21). Revision is assigned by the repository.
+// snapshots (Q8) and activations (Q15), and its Participants (Q22). ID is its
+// identity, which is random unless a Workflow created it (Creation); Number is the n of its reference W-<n> (WorkItemName),
+// from one sequence of the installation, which the repository assigns when
+// it creates the Work Item (UI-Q2). Repository is the one repository it
+// belongs to (UI-Q3), and Issue its Linked Issue there, which belongs to no
+// other Work Item (UI-Q15, Q27). Texts are the revisions of its title and
+// description, the oldest first (UI-Q5). None of these ever changes, but
+// the repository's name, which the latest creation in it sets. Revision is
+// assigned by the repository.
 //
 // ChangeProposal is the integration's reference to the Work Item's one
 // active Change Proposal (Q20), a JSON object the repository stores without
-// interpreting, like Subject; nil before the Work Item has one. Only its
+// interpreting; nil before the Work Item has one. Only its
 // members head_ref, base_ref, and base_repository_id, the refs the
 // Change Proposal was published with (decision D2), are checked: once
 // recorded, they never change and are never dropped while the association
@@ -107,6 +120,13 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // began (decision 0055), Effects its ordered effect queue (Q14), and
 // Projection the job that projects its state on the integration (Q19).
 //
+// LastChecks is what the checks of a Change Proposal of the Work Item last came
+// to (UI-Q23), and ChangeProposalEnd tells whether one was merged or closed
+// (UI-Q22).
+//
+// Workflow is the Workflow that its latest Attempt runs, or "" before anybody
+// started one (UI-Q29).
+//
 // Closed records that the Work Item's Issue is closed, which ended the Work
 // Item (Q12): no Attempt of it is ACTIVE, and nothing starts one. Dormant
 // records that the Issue was reopened after it was closed: the Work Item
@@ -114,20 +134,61 @@ func ValidateSnapshot(snapshot DefinitionSnapshot) error {
 // starts its next Attempt (plan section 3.10). A Work Item is never both; one that is
 // neither is open.
 type WorkItem struct {
-	ID             string
-	Subject        json.RawMessage
-	Workflow       string
-	Revision       int64
-	Closed         bool
-	Dormant        bool
-	Attempts       []Attempt
-	Participants   []Participant
-	ChangeProposal json.RawMessage
-	Events         []Event
-	Waits          []Wait
-	Effects        []Effect
-	Projection     Projection
+	ID         string
+	Number     int64
+	Repository CodeRepository
+	Issue      LinkedIssue
+	Texts      []TextRevision
+	Mirror     Mirror
+	// IssueLabels are the labels that the Issue created for the Work Item gets
+	// (UI-Q51), or nil. They never change.
+	IssueLabels       []string
+	Workflow          string
+	Revision          int64
+	Closed            bool
+	Dormant           bool
+	Attempts          []Attempt
+	Participants      []Participant
+	ChangeProposal    json.RawMessage
+	LastChecks        LastChecks
+	ChangeProposalEnd ChangeProposalEnd
+	Events            []Event
+	Waits             []Wait
+	Effects           []Effect
+	Projection        Projection
+	// Entries are the entries that the next Create or Save appends to the
+	// Work Item's conversation in the same write, beside the ones its change
+	// gives (EntriesOf). A stored Work Item never carries any.
+	Entries []Entry
+	// DeclaredAt is the coordinator's time of the declarations that the next
+	// Save records, which their entries get (EntriesOf) and which is required
+	// for them. A stored Work Item never carries any.
+	DeclaredAt time.Time
 }
+
+// LastChecks is what an evaluation of the checks of a Change Proposal came to:
+// Outcome is one of ChecksOutcomes, also when the Stage defines no outcome for
+// it, and ChangeProposal the reference of that Change Proposal, which a later
+// one may have replaced since. The zero value is that none has ended.
+type LastChecks struct {
+	Outcome        string
+	ChangeProposal json.RawMessage
+}
+
+// ChangeProposalEnd tells that a Change Proposal of the Work Item was merged or
+// closed on the Code Host: State is one of ChangeProposalEnds, and ChangeProposal
+// the reference of that Change Proposal, which a later one may have replaced
+// since. The zero value is that no end is known, or that it was reopened.
+type ChangeProposalEnd struct {
+	State          string
+	ChangeProposal json.RawMessage
+}
+
+// ChangeProposalEnds are the ends of a Change Proposal.
+var ChangeProposalEnds = []string{ChangeProposalMerged, "closed"}
+
+// ChangeProposalMerged is the end after which nothing works on the Work Item again.
+const ChangeProposalMerged = "merged"
 
 // AttemptState is the lifecycle state of an Attempt.
 type AttemptState string
@@ -153,6 +214,14 @@ type Attempt struct {
 	SourceCommit string
 	State        AttemptState
 	Activations  []Activation
+	// Started is when the Attempt started, stored to the microsecond, or zero
+	// when it was not recorded. It never changes.
+	Started time.Time
+	// Ended is when the Attempt was completed or cancelled, stored to the
+	// microsecond, or zero for any other Attempt and when it was not recorded.
+	// It never changes once the Attempt is final. Handoff.At tells the end of
+	// one in Human Handoff.
+	Ended time.Time
 	// Handoff is why the Attempt moved to Human Handoff: set exactly when
 	// State is HUMAN_HANDOFF, and never changed once recorded.
 	Handoff *Handoff
@@ -212,7 +281,7 @@ const (
 	HandoffChangeProposalChanged HandoffCause = "CHANGE_PROPOSAL_CHANGED"
 	// HandoffChecksUnreadable hands off a github_checks activation whose
 	// checks the coordinator can never read: its Stage is missing from the
-	// Attempt's Definition snapshot, or the Work Item's Subject or Change
+	// Attempt's Definition snapshot, or the Work Item's Change
 	// Proposal reference does not decode (Q10). An evaluated activation of
 	// any kind, github_merge included, whose Stage is missing from the
 	// snapshot hands off with it.
@@ -224,7 +293,7 @@ const (
 	// merge or denied the Developer App permission, the comparison of the
 	// base branch with the approved head, or the branch policy of a base
 	// that head is behind, can never be read, or the merge can never be
-	// tried, because the Work Item's Subject or Change Proposal reference
+	// tried, because the Work Item's Change Proposal reference
 	// does not decode. A Stage missing from the Attempt's Definition
 	// snapshot hands off with CHECKS_UNREADABLE, as for github_checks.
 	HandoffMergeRefused HandoffCause = "MERGE_REFUSED"
@@ -246,12 +315,27 @@ const (
 	HandoffPublishTimedOut HandoffCause = "PUBLISH_TIMED_OUT"
 )
 
-var handoffCauses = []HandoffCause{
-	HandoffLimitExhausted, HandoffEffectFailed, HandoffNoOutcome, HandoffStepBudgetExhausted,
-	HandoffPromptFailed, HandoffTurnFailed, HandoffMutationsUnreconciled, HandoffBlocked, HandoffChecksTimedOut,
-	HandoffChangeProposalChanged, HandoffChecksUnreadable, HandoffMergeRefused, HandoffMergeTimedOut,
-	HandoffPublishRefused, HandoffPublishTimedOut,
+// handoffCauses are the causes, each as a person reads it.
+var handoffCauses = map[HandoffCause]string{
+	HandoffLimitExhausted:        "A Stage ran as often as its limit allows.",
+	HandoffEffectFailed:          "An action of the Workflow failed for good.",
+	HandoffNoOutcome:             "The agent ended its work without declaring an outcome.",
+	HandoffStepBudgetExhausted:   "The agent used up its steps before it declared an outcome.",
+	HandoffPromptFailed:          "The prompt of the agent failed or reached a limit.",
+	HandoffTurnFailed:            "The run of the agent failed.",
+	HandoffMutationsUnreconciled: "Omnigrex cannot tell which changes of the agent took effect.",
+	HandoffBlocked:               "The agent is blocked and needs a person.",
+	HandoffChecksTimedOut:        "The checks did not finish in time.",
+	HandoffChangeProposalChanged: "The Change Proposal was changed, closed, or merged meanwhile.",
+	HandoffChecksUnreadable:      "Omnigrex cannot read the checks.",
+	HandoffMergeRefused:          "The Change Proposal cannot be merged.",
+	HandoffMergeTimedOut:         "The Change Proposal could not be merged in time.",
+	HandoffPublishRefused:        "The plan cannot be published.",
+	HandoffPublishTimedOut:       "The plan could not be published in time.",
 }
+
+// Explained is the cause as a person reads it.
+func (cause HandoffCause) Explained() string { return handoffCauses[cause] }
 
 // MaxHandoffDetail bounds a Handoff's Detail, in characters.
 const MaxHandoffDetail = 4000
@@ -288,9 +372,8 @@ type Handoff struct {
 	Interrupted               string
 	Occurrence                string
 	TriggerInput              string
-	// At is when the Attempt moved to Human Handoff, after which what
-	// Users write reaches the Turn that resumes it (LL5), or zero when it
-	// was not recorded.
+	// At is when the Attempt moved to Human Handoff, or zero when it was not
+	// recorded.
 	At time.Time
 }
 
@@ -347,20 +430,13 @@ const (
 // from the Role Policy before its first Turn request is first submitted, so
 // that every submission of every Turn request of the activation, its
 // continuations included, requests the same grant; nil until then, and
-// never changed once recorded. EvidenceState is the provider's opaque
-// evidence state, frozen with the grant when the first Turn request was first
-// submitted, such as the GitHub provider's review watermark: nil when the
-// provider recorded none, and, once the grant is recorded, never changed or
-// removed. Only evidence that the provider verifies against it counts for the
-// activation's declaration (Q5). The core stores it byte for byte and never
-// interprets it.
+// never changed once recorded.
 //
 // Settling records that the activation's Turn ended without a declared
 // outcome and that its result is being settled, which ends the activation
 // (D8): from then on no human input is queued for it, because its agent will
 // not read it. It is recorded on an ACTIVE activation without a
-// declaration and never cleared. A continuation keeps the evidence state, so
-// evidence its activation produced before it waited stays evidence.
+// declaration and never cleared.
 //
 // Revision is the revision reference the activation's trigger carried, such
 // as the Change Proposal head a review was submitted on, a push updated, or
@@ -416,7 +492,6 @@ type Activation struct {
 	PublishedRevision int
 	OutcomeOperation  string
 	Capabilities      []string
-	EvidenceState     json.RawMessage
 	// Checks is the evaluation state of a github_checks activation, nil for
 	// an activation of an agent Stage. Such an activation runs no Turn: it
 	// has no Participant, no Turn request, and no Turn grant (Q15, Q22).
@@ -428,6 +503,10 @@ type Activation struct {
 	Stopping    bool
 	Occurrence  string
 	Dropped     DropReason
+	// Started is when the activation became active, stored to the microsecond,
+	// or zero for one that never was and when it was not recorded. It never
+	// changes once the activation was active.
+	Started time.Time
 	// Ended is when the activation ended, stored to the microsecond, or
 	// zero while it has not ended or when its end was not recorded. It
 	// never changes once the activation ended.
@@ -642,7 +721,8 @@ const (
 	// EffectSkipped is an effect that never ran because its Attempt moved
 	// to Human Handoff after an earlier effect FAILED: the handoff ends the
 	// effects queued after the FAILED one SKIPPED, so that the handoff's
-	// own effects, queued after them, run (Q12, Q14).
+	// own effects, queued after them, run (Q12, Q14). So is a Turn
+	// submission that submitted nothing, because its activation ended first.
 	EffectSkipped EffectState = "SKIPPED"
 )
 
@@ -652,20 +732,16 @@ const (
 // say what it does; Attempt and Activation, which part of the Workflow it
 // belongs to. Effects run strictly in queue order, so an effect never takes
 // effect before every earlier one ended, and never while an earlier effect
-// FAILED in an active Attempt (Blocking); only the effects SKIPPED by the
-// Human Handoff of a FAILED effect before them never take effect. Tries
-// counts the claims of the effect; a claim holds until ClaimedUntil, and a
-// retry is due at NotBefore. LastError is the cause of the latest failed
-// try, and FinishedAt the time the effect ended DONE or FAILED; a SKIPPED
-// effect never ran and has none. IgnoreFailure marks the effect of an action
+// FAILED in an active Attempt (Blocking); only the SKIPPED ones never take
+// effect (EffectSkipped). Tries counts the claims of the effect; a claim holds
+// until ClaimedUntil, and a retry is due at NotBefore. LastError is the cause of
+// the latest failed try, and FinishedAt the time the effect ended DONE or
+// FAILED; a SKIPPED effect has none. IgnoreFailure marks the effect of an action
 // with ignore_failure: once FAILED it blocks nothing and hands nothing off,
 // and its record stays (Q14). IncludeAgentOutput, IncludeHandoffCause, and
 // Unredacted are the options of the action (definition.Action), which the
 // effect passes to its provider with the action context, and Options the
-// members of the action's kind (definition.Action.Options). FirstTry is
-// when the effect's first try was claimed, zero before it, and never
-// changes once set, so a provider can tell what an earlier try may have
-// done and since when.
+// members of the action's kind (definition.Action.Options).
 //
 // A stop of a Turn (EffectKindStopTurn) is the one exception to the queue
 // order: stops run in a lane of their own, ahead of the queue, so a Human
@@ -684,17 +760,17 @@ type Effect struct {
 	ClaimedUntil  time.Time
 	LastError     string
 	FinishedAt    time.Time
-	FirstTry      time.Time
 	// The options of the action, never changed once queued.
 	IncludeAgentOutput, IncludeHandoffCause, Unredacted bool
 	Options                                             string
 	// OnChangeProposal marks an action on the Work Item's current Change
 	// Proposal instead of its subject (plan section 3.8), and
 	// ChangeProposal is the provider's opaque reference of that Change
-	// Proposal, resolved when the action was queued, so every try acts on
-	// the same one. An action queued while the Work Item had none has no
-	// reference and is SKIPPED at once, never run, retried, or escalated.
-	// Neither changes once queued.
+	// Proposal, so every try acts on the same one. An action queued while the
+	// Work Item had none has no reference until the action comes next, which
+	// resolves it once. If there is none then either, or the Work Item has no
+	// Linked Issue, the action is SKIPPED, never run, retried, or escalated.
+	// Neither changes otherwise.
 	OnChangeProposal bool
 	ChangeProposal   json.RawMessage
 }
@@ -733,15 +809,40 @@ func (projection Projection) Due(now time.Time) bool {
 
 // WorkItems stores Work Item aggregates under optimistic revisions.
 type WorkItems interface {
-	// Create stores a new Work Item at revision 1 and returns it. A Work
-	// Item with the same ID is ErrExists, returned unchanged, so a second
-	// binding never replaces the first (Q9).
+	// Create stores a new Work Item at revision 1 under the next number of
+	// the installation, linked to its Issue, and returns it. A Work Item
+	// with the same ID, or one with the same Linked Issue, is ErrExists,
+	// returned unchanged, so a second binding never replaces the first (Q9)
+	// and an Issue belongs to one Work Item (UI-Q27).
 	Create(ctx context.Context, item WorkItem) (WorkItem, error)
+	// CreateFrom stores the Work Item of creation, its link, and the entry of
+	// its source, all in one write or nothing (UI-Q31), and returns it with
+	// true. A source that holds a link of the same key already, or a Work Item
+	// of the same ID, is a repeated creation, also when both came at once: it
+	// stores nothing and returns the first Work Item with false. A new link
+	// over the creation's limit is ErrStartLimit, an unknown source ErrNotFound,
+	// and one that the creation's Admit refuses its error.
+	CreateFrom(ctx context.Context, creation Creation) (item WorkItem, created bool, err error)
 	// Get returns the Work Item, or ErrNotFound.
 	Get(ctx context.Context, id string) (WorkItem, error)
+	// Linked returns the ID of the Work Item that the Issue of the identity
+	// issue (LinkedIssue.ID) belongs to, or ErrNotFound.
+	Linked(ctx context.Context, issue int64) (string, error)
+	// Numbered returns the ID of the Work Item of number, or ErrNotFound.
+	Numbered(ctx context.Context, number int64) (string, error)
+	// WithChangeProposal returns the ID of the Work Item of the repository
+	// of the identity repository whose ChangeProposal has every member of
+	// the JSON object members, or ErrNotFound.
+	WithChangeProposal(ctx context.Context, repository int64, members json.RawMessage) (string, error)
+	// List returns the Work Items that filter leaves, the newest first.
+	List(ctx context.Context, filter ListFilter) ([]ListedWorkItem, error)
+	// Needs returns the needs of each of workItems, by their IDs, each with
+	// those of one Work Item in the order of its conversation.
+	Needs(ctx context.Context, workItems []string) (map[string][]Need, error)
 	// Save stores item when its Revision is the stored revision and returns
 	// it at the next revision; a stale revision is ErrStale and a change
-	// that breaks an invariant of the aggregate is ErrInvalid.
+	// that breaks an invariant of the aggregate is ErrInvalid. Linking an
+	// Issue that belongs to another Work Item is ErrExists.
 	Save(ctx context.Context, item WorkItem) (WorkItem, error)
 	// SaveFenced is Save while fence, a live Turn execution's authority,
 	// still holds, so an execution that lost its authority records nothing.
@@ -777,6 +878,16 @@ const EffectKindStopTurn = "stop_turn"
 // EffectKindSubmitTurn is the kind of the effect that submits the Turn
 // request of an activation.
 const EffectKindSubmitTurn = "submit_turn"
+
+// EffectKindCompleteAttempt is the kind of the effect that completes the
+// Attempt of an outcome that ends it, after the outcome's actions.
+const EffectKindCompleteAttempt = "complete_attempt"
+
+// EffectKindKeepOpen is the kind of the effect that keeps the subject of a Work
+// Item open after the merge of the Change Proposal that its Attempt continues
+// (integration.ActionKeepOpen). No evaluated Stage of the Attempt, which may
+// merge it, is polled before that effect ended (ChecksDue).
+const EffectKindKeepOpen = "keep_open"
 
 // NextEffect returns the index of the first effect of the queue that has
 // not ended, if any: the first PENDING effect, or a FAILED one that blocks
@@ -877,10 +988,20 @@ func (item WorkItem) ActiveAttempt() (*Attempt, bool) {
 // the retirement in the ordered effect queue. An answer to any round is
 // then refused as if the round were retired already
 // (collaboration.Admission.RoundsRetired).
+//
+// Gone are the Participants that are not current, so they never run again
+// (collaboration.Admission.Gone).
+//
+// Ended is why no agent reads any input any more, or "" (collaboration.Admission.Ended):
+// after the merge no Turn starts, and input reaches a running agent only with its next
+// one, which would hand the Attempt off in place of the outcome that the agent could
+// still declare (UI-Q55).
 type HumanInputRoute struct {
 	Running       string
 	Refusal       string
+	Ended         string
 	RoundsRetired bool
+	Gone          []string
 }
 
 // EffectRetireRounds is the kind of the effect that retires the
@@ -895,6 +1016,7 @@ const (
 	refusalCannotPause        = "Not queued: the current Stage cannot pause for human input, so its agent would finish without reading this. Please send it again once a Stage that can wait for input runs."
 	refusalDeclared           = "Not queued: the current Stage already declared its outcome, so its agent will not read this. Please send it again once the next Stage starts."
 	refusalSettling           = "Not queued: the current Stage's agent already ended its Turn and the Stage is finishing, so its agent will not read this. Please send it again once work resumes."
+	inputEnded                = "Not queued: the Change Proposal of the Work Item was merged, so no agent would read this. Further work needs a new Work Item."
 	refusalWaitingForCI       = "Not queued: the current Stage waits for the CI checks of the Change Proposal and runs no agent, so no agent would read this. Please send it again once the next Stage starts."
 )
 
@@ -902,7 +1024,21 @@ const (
 // input, with restored the Definition of that Attempt. Without an ACTIVE
 // activation, nothing runs.
 func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputRoute {
+	route := item.humanInputRoute(restored)
+	if item.ChangeProposalEnd.State == ChangeProposalMerged {
+		route.Ended = inputEnded
+	}
+	return route
+}
+
+func (item WorkItem) humanInputRoute(restored definition.Definition) HumanInputRoute {
 	var activations []Activation
+	var gone []string
+	for _, participant := range item.Participants {
+		if !participant.Current() {
+			gone = append(gone, participant.ID)
+		}
+	}
 	retiring := false
 	if attempt, active := item.ActiveAttempt(); active {
 		activations = attempt.Activations
@@ -914,7 +1050,7 @@ func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputR
 		if activation.State != ActivationActive {
 			continue
 		}
-		route := HumanInputRoute{Running: activation.Participant, RoundsRetired: retiring}
+		route := HumanInputRoute{Running: activation.Participant, RoundsRetired: retiring, Gone: gone}
 		if _, waiting := item.Waiting(activation.ID); waiting {
 			return route
 		}
@@ -933,7 +1069,7 @@ func (item WorkItem) HumanInputRoute(restored definition.Definition) HumanInputR
 		}
 		return route
 	}
-	return HumanInputRoute{Refusal: refusalBetweenActivations, RoundsRetired: retiring}
+	return HumanInputRoute{Refusal: refusalBetweenActivations, RoundsRetired: retiring, Gone: gone}
 }
 
 // CannotPause reports whether the ACTIVE activation of participant runs a
@@ -1040,10 +1176,14 @@ func (item WorkItem) ActiveChecks() (*Activation, bool) {
 }
 
 // ChecksDue returns the evaluation of the active github_checks activation of
-// the Work Item's active Attempt when its poll is due at now.
+// the Work Item's active Attempt when its poll is due at now. It is not due while
+// the Attempt still has to keep the subject open (EffectKindKeepOpen), since the
+// poll may merge the Change Proposal; the wait counts towards the deadline.
 func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
 	activation, found := item.ActiveChecks()
-	if !found || !activation.Checks.PollDue(now) {
+	if !found || !activation.Checks.PollDue(now) || slices.ContainsFunc(item.Effects, func(effect Effect) bool {
+		return effect.Kind == EffectKindKeepOpen && effect.State == EffectPending && effect.Attempt == len(item.Attempts)
+	}) {
 		return ChecksEvaluation{}, false
 	}
 	return *activation.Checks, true
@@ -1051,8 +1191,12 @@ func (item WorkItem) ChecksDue(now time.Time) (ChecksEvaluation, bool) {
 
 // Clone returns a deep copy of item.
 func (item WorkItem) Clone() WorkItem {
-	item.Subject = bytes.Clone(item.Subject)
+	item.Texts = slices.Clone(item.Texts)
+	item.IssueLabels = slices.Clone(item.IssueLabels)
+	item.Entries = slices.Clone(item.Entries)
 	item.ChangeProposal = bytes.Clone(item.ChangeProposal)
+	item.LastChecks.ChangeProposal = bytes.Clone(item.LastChecks.ChangeProposal)
+	item.ChangeProposalEnd.ChangeProposal = bytes.Clone(item.ChangeProposalEnd.ChangeProposal)
 	item.Events = slices.Clone(item.Events)
 	for index := range item.Events {
 		item.Events[index].Payload = bytes.Clone(item.Events[index].Payload)
@@ -1072,7 +1216,6 @@ func (item WorkItem) Clone() WorkItem {
 		for position := range attempt.Activations {
 			activation := &attempt.Activations[position]
 			activation.Capabilities = slices.Clone(activation.Capabilities)
-			activation.EvidenceState = bytes.Clone(activation.EvidenceState)
 			activation.TriggerInput = bytes.Clone(activation.TriggerInput)
 			if activation.Checks != nil {
 				checks := *activation.Checks
@@ -1095,23 +1238,37 @@ func (item WorkItem) Clone() WorkItem {
 // whether a Definition snapshot hash is stored. Every failure wraps
 // ErrInvalid.
 func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) bool) error {
-	if next.ID == "" || next.Workflow == "" {
-		return invalid("a Work Item needs an ID and a Workflow")
+	if next.ID == "" {
+		return invalid("a Work Item needs an ID")
 	}
-	if !jsonObject(next.Subject) {
-		return invalid("the Work Item Subject is not a JSON object")
+	if next.Workflow == "" && len(next.Attempts) != 0 {
+		return invalid("only a Work Item that nobody started has no Workflow")
 	}
-	if stored != nil && !sameJSON(next.Subject, stored.Subject) {
-		return invalid("the Subject of a Work Item never changes")
+	if err := validateIdentity(stored, next); err != nil {
+		return err
 	}
-	// A binding ends with its Workflow when the Issue closes (Q9, Q12): only
-	// a dormant Work Item is bound again, to any Workflow, in the write that
-	// starts its next Attempt.
-	if stored != nil && next.Workflow != stored.Workflow && (!stored.Dormant || next.Dormant || len(next.Attempts) <= len(stored.Attempts)) {
-		return invalid("the Workflow binding of a Work Item changes only when a dormant Work Item starts its next Attempt")
+	for _, entry := range next.Entries {
+		if err := ValidateEntry(entry); err != nil {
+			return err
+		}
+	}
+	// Another Workflow starts on a Work Item without an ACTIVE Attempt
+	// (UI-Q28), in the write that starts its Attempt.
+	if stored != nil && next.Workflow != stored.Workflow {
+		if _, active := stored.ActiveAttempt(); active || stored.Closed || len(next.Attempts) <= len(stored.Attempts) {
+			return invalid("the Workflow of a Work Item changes only when its next Attempt starts, while none is active")
+		}
 	}
 	if len(next.ChangeProposal) != 0 && !jsonObject(next.ChangeProposal) {
 		return invalid("the Change Proposal association is not a JSON object")
+	}
+	if last := next.LastChecks; last.Outcome == "" && len(last.ChangeProposal) != 0 ||
+		last.Outcome != "" && (!slices.Contains(ChecksOutcomes, last.Outcome) || !jsonObject(last.ChangeProposal)) {
+		return invalid("the last checks have an outcome of checks and the Change Proposal that they were for, or neither")
+	}
+	if end := next.ChangeProposalEnd; end.State == "" && len(end.ChangeProposal) != 0 ||
+		end.State != "" && (!slices.Contains(ChangeProposalEnds, end.State) || !jsonObject(end.ChangeProposal)) {
+		return invalid("the end of a Change Proposal says merged or closed and which Change Proposal ended, or neither")
 	}
 	if next.Closed && next.Dormant {
 		return invalid("a Work Item is closed or dormant, never both")
@@ -1141,6 +1298,50 @@ func Validate(stored *WorkItem, next WorkItem, snapshotStored func(hash string) 
 		return err
 	}
 	return validateProjection(stored, next)
+}
+
+// validateIdentity checks what a Work Item is, which never changes once it
+// is stored: its number, repository, the Linked Issue once it has one
+// (UI-Q15), and the revisions of its texts, to which an edit only appends
+// (UI-Q5); and what is known of its mirror.
+func validateIdentity(stored *WorkItem, next WorkItem) error {
+	if next.Repository.ID <= 0 || next.Repository.Owner == "" || next.Repository.Name == "" {
+		return invalid("a Work Item belongs to one repository, with its ID, owner, and name")
+	}
+	if next.Issue != (LinkedIssue{}) && !next.Issue.valid() {
+		return invalid("the Linked Issue of a Work Item has an ID and a number")
+	}
+	if len(next.Texts) == 0 {
+		return invalid("a Work Item has a first revision of its title and description")
+	}
+	for _, text := range next.Texts {
+		if text.Title == "" || !slices.Contains(personKinds, text.Author.Kind) || text.Author.Name == "" || text.At.IsZero() {
+			return invalid("a revision of a title and description has a title, an author with a known kind and a name, and a time")
+		}
+	}
+	if min(next.Mirror.Title.Revision, next.Mirror.Description.Revision) < 0 || max(next.Mirror.Title.Revision, next.Mirror.Description.Revision) > len(next.Texts) || next.Mirror.Changes < 0 {
+		return invalid("the Linked Issue holds a recorded revision of the title and description, or none")
+	}
+	if (next.Mirror.NestWaits || len(next.IssueLabels) != 0) && !next.Mirror.Parent.valid() {
+		return invalid("an Issue is nested, and has labels, only when the source has a Linked Issue")
+	}
+	if stored == nil {
+		if next.Number != 0 {
+			return invalid("the repository numbers a new Work Item")
+		}
+		return nil
+	}
+	if next.Mirror.Changes < stored.Mirror.Changes || !stored.Mirror.Asked.IsZero() && !next.Mirror.Asked.Equal(stored.Mirror.Asked) {
+		return invalid("the changes to mirror only grow, and the time a new Issue was asked for never changes")
+	}
+	if next.Mirror.Parent != stored.Mirror.Parent || next.Mirror.NestWaits && !stored.Mirror.NestWaits || !slices.Equal(next.IssueLabels, stored.IssueLabels) {
+		return invalid("the parent and the labels of the Issue of a Work Item never change, and it is nested once")
+	}
+	if next.Number != stored.Number || next.Repository.ID != stored.Repository.ID || stored.Issue != (LinkedIssue{}) && next.Issue != stored.Issue ||
+		len(next.Texts) < len(stored.Texts) || !slices.EqualFunc(next.Texts[:len(stored.Texts)], stored.Texts, sameText) {
+		return invalid("the number, repository, Linked Issue, and recorded texts of a Work Item never change")
+	}
+	return nil
 }
 
 func validateParticipants(stored *WorkItem, next WorkItem) error {
@@ -1198,6 +1399,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		default:
 			return invalid("unknown Attempt state")
 		}
+		if !attempt.Ended.IsZero() && attempt.State != AttemptCompleted && attempt.State != AttemptCancelled {
+			return invalid("only a completed or cancelled Attempt records when it ended")
+		}
 		if (attempt.State == AttemptHumanHandoff) != (attempt.Handoff != nil) {
 			return invalid("an Attempt in Human Handoff, and only one, records its Handoff")
 		}
@@ -1212,6 +1416,9 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 		for _, activation := range attempt.Activations {
 			if activation.ID == "" || activation.Stage == "" || activation.Trigger == "" {
 				return invalid("an activation needs an ID, a Stage, and a trigger")
+			}
+			if !activation.Started.IsZero() && (activation.State == ActivationPending || activation.Dropped != "") {
+				return invalid("only an activation that was active records when it started")
 			}
 			if !activation.Ended.IsZero() && activation.State != ActivationEnded {
 				return invalid("only an ended activation records when it ended")
@@ -1271,17 +1478,14 @@ func validateAttempts(stored *WorkItem, next WorkItem, snapshotStored func(hash 
 			if err := validateChecks(activation); err != nil {
 				return err
 			}
-			if activation.EvidenceState != nil && !json.Valid(activation.EvidenceState) {
-				return invalid("an activation's evidence state is JSON")
-			}
 			if activation.TriggerInput != nil && !json.Valid(activation.TriggerInput) {
 				return invalid("an activation's trigger input is JSON")
 			}
 			if activation.OnChangeProposal && activation.Occurrence == "" {
 				return invalid("only an activation that a trigger occurrence requested was requested on the Change Proposal")
 			}
-			if activation.Capabilities == nil && (activation.EvidenceState != nil || activation.Head != "" || activation.HeadRequest != "") {
-				return invalid("an activation records its evidence state and head with its Turn grant")
+			if activation.Capabilities == nil && (activation.Head != "" || activation.HeadRequest != "") {
+				return invalid("an activation records its head with its Turn grant")
 			}
 			if activation.Settling && (activation.State == ActivationPending || activation.Outcome != "") {
 				return invalid("a settling activation was active and has no declaration")
@@ -1328,11 +1532,14 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 	if after.Definition != before.Definition || after.SourceCommit != before.SourceCommit {
 		return invalid("an Attempt never changes its Definition snapshot")
 	}
+	if !after.Started.Equal(before.Started) {
+		return invalid("when an Attempt started never changes")
+	}
 	if !maps.Equal(after.StageRoles, before.StageRoles) {
 		return invalid("an Attempt never changes the Roles of its Stages")
 	}
-	if before.final() && after.State != before.State {
-		return invalid("a final Attempt keeps its state")
+	if before.final() && (after.State != before.State || !after.Ended.Equal(before.Ended)) {
+		return invalid("a final Attempt keeps its state and when it ended")
 	}
 	if before.Handoff != nil && (after.Handoff == nil || !sameHandoff(*after.Handoff, *before.Handoff)) {
 		return invalid("a recorded Handoff never changes")
@@ -1392,12 +1599,14 @@ func validateAttemptChange(before, after Attempt, waits []Wait) error {
 		if previous.State == ActivationActive && current.State == ActivationPending {
 			return invalid("an active activation never becomes pending again")
 		}
+		if previous.State == ActivationActive && !current.Started.Equal(previous.Started) {
+			return invalid("when an activation started never changes")
+		}
 		if previous.Outcome != "" && declaration(current) != declaration(previous) && (current.Outcome != "" || !began) {
 			return invalid("a recorded declaration never changes but by moving to the wait it began")
 		}
-		if previous.Capabilities != nil && (!slices.Equal(current.Capabilities, previous.Capabilities) ||
-			!sameState(current.EvidenceState, previous.EvidenceState)) {
-			return invalid("a recorded Turn grant and evidence state never change")
+		if previous.Capabilities != nil && !slices.Equal(current.Capabilities, previous.Capabilities) {
+			return invalid("a recorded Turn grant never changes")
 		}
 		if (current.Head != previous.Head || current.HeadRequest != previous.HeadRequest) &&
 			(previous.HeadRequest != "" && (current.HeadRequest == previous.HeadRequest || current.HeadRequest != current.TurnRequestID)) {
@@ -1415,10 +1624,10 @@ func sameActivation(left, right Activation) bool {
 	return left.ID == right.ID && left.Stage == right.Stage && left.Trigger == right.Trigger && left.State == right.State &&
 		left.Participant == right.Participant && left.TurnRequestID == right.TurnRequestID && declaration(left) == declaration(right) &&
 		(left.Capabilities == nil) == (right.Capabilities == nil) && slices.Equal(left.Capabilities, right.Capabilities) &&
-		sameState(left.EvidenceState, right.EvidenceState) &&
 		sameChecks(left.Checks, right.Checks) && left.Settling == right.Settling && left.Revision == right.Revision && left.Head == right.Head &&
 		left.HeadRequest == right.HeadRequest && left.Occurrence == right.Occurrence && left.Dropped == right.Dropped &&
-		sameState(left.TriggerInput, right.TriggerInput) && left.OnChangeProposal == right.OnChangeProposal && left.Ended.Equal(right.Ended)
+		sameState(left.TriggerInput, right.TriggerInput) && left.OnChangeProposal == right.OnChangeProposal &&
+		left.Started.Equal(right.Started) && left.Ended.Equal(right.Ended)
 }
 
 // sameState reports whether two opaque provider states are equal, byte for
@@ -1468,7 +1677,7 @@ func validateHandoffs(next WorkItem) error {
 		if handoff == nil {
 			continue
 		}
-		if !slices.Contains(handoffCauses, handoff.Cause) {
+		if handoff.Cause.Explained() == "" {
 			return invalid("unknown Handoff cause")
 		}
 		if !slices.ContainsFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == handoff.Activation }) {
@@ -1646,11 +1855,12 @@ func validateWaits(stored *WorkItem, next WorkItem) error {
 // validateEffects checks the effect queue: unique IDs, known states, strict
 // order, so no effect ends after one that is PENDING or blocks the queue
 // (Blocking), the effects SKIPPED only right after the FAILED effect of a
-// Human Handoff, in an Attempt that the closure of its Issue cancelled, or
-// as an action on a Change Proposal that the Work Item did not have when it
-// was queued, every other action on the Change Proposal with its
-// reference, and append-only effects of which an ended one never changes. Stops keep
-// the order of their own lane and are never SKIPPED (Effect).
+// Human Handoff, in an Attempt that the closure of its Issue cancelled, as a
+// Turn submission whose activation ended before its turn in the order, or as an
+// action on a Change Proposal that the Work Item did not have when it was
+// queued, every other action on the Change Proposal with its reference, and
+// append-only effects of which an ended one never changes. Stops keep the order
+// of their own lane and are never SKIPPED (Effect).
 func validateEffects(stored *WorkItem, next WorkItem) error {
 	ids := map[string]bool{}
 	// open is an earlier effect that has not ended or blocks the queue;
@@ -1661,8 +1871,12 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 			return invalid("an effect needs a unique ID and a kind")
 		}
 		ids[effect.ID] = true
-		if effect.Attempt < 1 || effect.Attempt > len(next.Attempts) || effect.Tries < 0 ||
-			!slices.ContainsFunc(next.Attempts[effect.Attempt-1].Activations, func(activation Activation) bool { return activation.ID == effect.Activation }) {
+		if effect.Attempt < 1 || effect.Attempt > len(next.Attempts) || effect.Tries < 0 {
+			return invalid("an effect names an activation of an Attempt of the Work Item")
+		}
+		attempt := next.Attempts[effect.Attempt-1]
+		index := slices.IndexFunc(attempt.Activations, func(activation Activation) bool { return activation.ID == effect.Activation })
+		if index < 0 {
 			return invalid("an effect names an activation of an Attempt of the Work Item")
 		}
 		if effect.Options != "" && !jsonObject(json.RawMessage(effect.Options)) {
@@ -1671,8 +1885,8 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		if len(effect.ChangeProposal) != 0 && (!effect.OnChangeProposal || !json.Valid(effect.ChangeProposal)) {
 			return invalid("only an action on the Change Proposal names one, in JSON")
 		}
-		if effect.OnChangeProposal && len(effect.ChangeProposal) == 0 && effect.State != EffectSkipped {
-			return invalid("an action on the Change Proposal names the one it acts on, or is SKIPPED")
+		if effect.OnChangeProposal && len(effect.ChangeProposal) == 0 && effect.State == EffectDone {
+			return invalid("an action on the Change Proposal that is DONE names the one it acted on")
 		}
 		if effect.Kind == EffectKindStopTurn {
 			// The stop lane keeps its own order, and no stop is skipped.
@@ -1690,8 +1904,9 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 		}
 		switch effect.State {
 		case EffectSkipped:
-			if !skippable && next.Attempts[effect.Attempt-1].State != AttemptCancelled && (!effect.OnChangeProposal || len(effect.ChangeProposal) != 0) {
-				return invalid("only the effects right after the FAILED effect of a Human Handoff, of a cancelled Attempt, or on a missing Change Proposal are skipped")
+			ended := effect.Kind == EffectKindSubmitTurn && attempt.Activations[index].State == ActivationEnded && !open
+			if !skippable && !ended && attempt.State != AttemptCancelled && (!effect.OnChangeProposal || len(effect.ChangeProposal) != 0) {
+				return invalid("only the effects right after the FAILED effect of a Human Handoff, of a cancelled Attempt, or on a missing Change Proposal, and the Turn submission of an ended activation are skipped")
 			}
 		case EffectDone, EffectFailed:
 			if open {
@@ -1713,11 +1928,9 @@ func validateEffects(stored *WorkItem, next WorkItem) error {
 	for index, before := range stored.Effects {
 		after := next.Effects[index]
 		if after.ID != before.ID || after.Attempt != before.Attempt || after.Activation != before.Activation || after.Kind != before.Kind || after.Value != before.Value ||
-			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || after.Options != before.Options || !sameTarget(after, before) {
+			after.IgnoreFailure != before.IgnoreFailure || effectOptions(after) != effectOptions(before) || after.Options != before.Options ||
+			!sameTarget(after, before) && (!after.OnChangeProposal || !before.OnChangeProposal || len(before.ChangeProposal) != 0) {
 			return invalid("an effect's identity and order never change")
-		}
-		if !before.FirstTry.IsZero() && !after.FirstTry.Equal(before.FirstTry) {
-			return invalid("an effect's first try never changes once recorded")
 		}
 		if before.State != EffectPending && !sameEffect(after, before) {
 			return invalid("an ended effect never changes")
@@ -1747,8 +1960,7 @@ func sameEffect(left, right Effect) bool {
 	return left.ID == right.ID && left.Attempt == right.Attempt && left.Activation == right.Activation && left.Kind == right.Kind &&
 		left.Value == right.Value && left.IgnoreFailure == right.IgnoreFailure && effectOptions(left) == effectOptions(right) && left.Options == right.Options && sameTarget(left, right) &&
 		left.State == right.State && left.Tries == right.Tries && left.NotBefore.Equal(right.NotBefore) &&
-		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt) &&
-		left.FirstTry.Equal(right.FirstTry)
+		left.ClaimedUntil.Equal(right.ClaimedUntil) && left.LastError == right.LastError && left.FinishedAt.Equal(right.FinishedAt)
 }
 
 // sameTarget reports whether two effects act on the same target.

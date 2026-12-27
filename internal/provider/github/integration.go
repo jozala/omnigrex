@@ -32,13 +32,18 @@ type GitHub interface {
 	// UpdateIssueBody replaces the body of an Issue with the body and the
 	// marker of description (M6-Q4).
 	UpdateIssueBody(ctx context.Context, credential, owner, repository string, issue int, description githubapi.CommentRequest) (githubapi.Issue, error)
-	// CreateIssue and VisitNewestIssues create an Issue and find the one a
-	// github_issue_create action created (createIssue).
+	// UpdateIssue writes the title, description, and state of a Work Item to
+	// its Linked Issue (WriteIssue).
+	UpdateIssue(ctx context.Context, credential, owner, repository string, issue int, update githubapi.IssueUpdate) (githubapi.Issue, error)
+	// CreateIssue and VisitNewestIssues create an Issue and find the one that
+	// an earlier try created (createdIssue).
 	CreateIssue(ctx context.Context, credential, owner, repository string, issue githubapi.CreateIssueRequest) (githubapi.Issue, error)
 	VisitNewestIssues(ctx context.Context, credential, owner, repository string, visit func(githubapi.Issue) bool) error
 	// AddSubIssue adds the Issue of ID subIssue as a sub-issue of the Issue
-	// number, which shows a Started Work Item under its source (M7-Q64).
+	// number, which shows a Work Item under the one it was created from
+	// (M7-Q64), and HasSubIssue reports whether it is one.
 	AddSubIssue(ctx context.Context, credential, owner, repository string, number int, subIssue int64) error
+	HasSubIssue(ctx context.Context, credential, owner, repository string, number int, subIssue int64) (bool, error)
 	// MergePullRequest and DeleteBranch merge a Change Proposal at its
 	// approved head and delete its head branch (M7-Q26).
 	MergePullRequest(ctx context.Context, credential, owner, repository string, pullRequest int, head, method string) (string, error)
@@ -58,10 +63,10 @@ type GitHub interface {
 }
 
 // Reader is the part of GitHub that the provider reads for the core
-// (Reads, Evaluate, ObserveReview, TurnContent, and Repository): the
-// repository content of the Definitions and Agent Profiles, the checks, the
-// Issue state, the Change Proposal, branch, and review reads, and the
-// default branch a Turn starts from.
+// (Reads, Evaluate, IngestReview, and Repository): the repository content of
+// the Definitions and Agent Profiles, the checks, the Issue state, the Change
+// Proposal, branch, and review reads, and the default branch a Turn starts
+// from.
 type Reader interface {
 	CIObserver
 	ResolveDefaultBranchCommit(ctx context.Context, credential, owner, repository string) (string, error)
@@ -79,10 +84,9 @@ type Reader interface {
 	GetIssue(ctx context.Context, credential, owner, repository string, issue int) (githubapi.Issue, error)
 	ListPullRequests(ctx context.Context, credential, owner, repository string, input githubapi.ListPullRequestsRequest) ([]githubapi.PullRequest, error)
 	GetPullRequest(ctx context.Context, credential, owner, repository string, pullRequest int) (githubapi.PullRequest, error)
-	ListPullRequestReviews(ctx context.Context, credential, owner, repository string, pullRequest int) ([]githubapi.Review, error)
 	// GetPullRequestReview and ListPullRequestReviewComments read a review
-	// that triggered a Stage, with its inline comments, for the review
-	// input of its Turn's prompt (Q17).
+	// that its webhook delivered, with its inline comments, for the record of
+	// it (UI-Q25).
 	GetPullRequestReview(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) (githubapi.Review, error)
 	ListPullRequestReviewComments(ctx context.Context, credential, owner, repository string, pullRequest int, review int64) ([]githubapi.ReviewComment, error)
 }
@@ -107,14 +111,13 @@ type Deliveries interface {
 // Config holds what the GitHub provider owns.
 type Config struct {
 	GitHub GitHub
-	// Credential returns the Developer App's installation credential for a
-	// repository.
-	Credential func(ctx context.Context, owner, repository string) (string, error)
-	// ReviewerCredential returns the Reviewer App's installation credential
-	// for a repository, through which the core observes the review evidence
-	// of a review outcome (Q5). Without it no review outcome can be
-	// declared.
-	ReviewerCredential func(ctx context.Context, owner, repository string) (string, error)
+	// Credential returns the Developer App's installation credential for the
+	// repository owner/repository, which reaches only the one with
+	// repositoryID.
+	Credential func(ctx context.Context, owner, repository string, repositoryID int64) (string, error)
+	// Installed lists the repositories that the Developer App is installed on,
+	// over all its installations.
+	Installed func(ctx context.Context) (githubapi.InstalledRepositories, error)
 	// Apps returns the bot logins of Omnigrex's own GitHub Apps, in no
 	// particular order. Their events never trigger (Q16). They are
 	// required: GitHub may report an App as a collaborator with write
@@ -123,25 +126,30 @@ type Config struct {
 	// App's login; no trigger is delivered without them.
 	Apps func(ctx context.Context) ([]string, error)
 	// DeveloperLogin returns the Developer App's bot login: only its
-	// comments are Omnigrex's own (Q14). ReviewerLogin returns the Reviewer
-	// App's bot login, the Reviewer authority of a native review (Q5). Both
-	// are required and resolved from each App's own identity, never from
-	// the order of Apps; no comment is deduplicated and no review evidence
-	// is observed without them.
+	// comments are Omnigrex's own (Q14). It is required and resolved from the
+	// App's own identity, never from the order of Apps; no comment is
+	// deduplicated without it.
 	DeveloperLogin func(ctx context.Context) (string, error)
-	ReviewerLogin  func(ctx context.Context) (string, error)
 	// Deliveries is the webhook inbox the intake completes.
 	Deliveries Deliveries
 	// RemoteBase is the Git remote of the repositories a Turn clones and
 	// publishes to.
 	RemoteBase gitremote.BaseURL
+	// UIAddress is the address of the Omnigrex UI, which what is mirrored to
+	// an Issue links to, or "" for no links (UI-Q43).
+	UIAddress string
+	// CollaborationOff turns GitHub collaboration off (UI-Q13): the
+	// intake takes nothing up from an Issue, its comments, or its labels but
+	// whether it is closed, which the core only records.
+	CollaborationOff bool
 }
 
 // Integration is the GitHub provider composed for the coordinator core: an
 // integration.Provider, whose Intake delivers the webhook events to the
 // core.
 type Integration struct {
-	config Config
+	config   Config
+	contents contentCache
 }
 
 var _ integration.Provider = (*Integration)(nil)
@@ -151,10 +159,12 @@ func New(config Config) (*Integration, error) {
 	switch {
 	case config.GitHub == nil || config.Credential == nil:
 		return nil, errors.New("github provider: GitHub and its credential are required")
+	case config.Installed == nil:
+		return nil, errors.New("github provider: the list of the installed repositories is required")
 	case config.Apps == nil:
 		return nil, errors.New("github provider: the bot logins of the Omnigrex Apps are required")
-	case config.DeveloperLogin == nil || config.ReviewerLogin == nil:
-		return nil, errors.New("github provider: the bot logins of the Developer and Reviewer Apps are required")
+	case config.DeveloperLogin == nil:
+		return nil, errors.New("github provider: the bot login of the Developer App is required")
 	case config.Deliveries == nil:
 		return nil, errors.New("github provider: the webhook deliveries are required")
 	case config.RemoteBase.String() == "":
@@ -167,10 +177,46 @@ func New(config Config) (*Integration, error) {
 // Definition loader validates Definitions for it (Provider).
 func (provider *Integration) DefinitionProvider() definition.Provider { return Provider() }
 
-// credential returns the Developer App's credential of a repository.
-func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {
-	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name)
+// InstalledRepositories implements integration.Provider: the repositories in
+// the installations of the Developer App. An installation serves the repositories
+// of one account, so those of an account whose installation fails stay.
+func (provider *Integration) InstalledRepositories(ctx context.Context, last []Repository) (integration.InstalledRepositories, error) {
+	installed, err := provider.config.Installed(ctx)
 	if err != nil {
+		return integration.InstalledRepositories{}, explained(err)
+	}
+	var found integration.InstalledRepositories
+	for _, listed := range installed.Repositories {
+		found.Repositories = append(found.Repositories, Repository(listed))
+	}
+	for _, unread := range installed.Unread {
+		found.Unread = append(found.Unread, integration.UnreadRepositories{Owner: unread.Account, Err: explained(unread.Err)})
+		for _, stored := range last {
+			if strings.EqualFold(stored.Owner, unread.Account) && !slices.ContainsFunc(found.Repositories, func(listed Repository) bool { return listed.ID == stored.ID }) {
+				found.Repositories = append(found.Repositories, stored)
+			}
+		}
+	}
+	return found, nil
+}
+
+// notInstalled is a failure that is integration.ErrNotInstalled, with the text and the
+// diagnostics of what GitHub answered.
+type notInstalled struct{ error }
+
+func (failure notInstalled) Unwrap() error { return failure.error }
+
+func (notInstalled) Is(target error) bool { return target == integration.ErrNotInstalled }
+
+// credential returns the Developer App's credential of a repository. For one that the
+// App is not installed on, GitHub finds no installation, or refuses a token of the
+// installation that reaches it (integration.ErrNotInstalled).
+func (provider *Integration) credential(ctx context.Context, repository Repository) (string, error) {
+	credential, err := provider.config.Credential(ctx, repository.Owner, repository.Name, repository.ID)
+	if err != nil {
+		if status := githubapi.SafeFailureDiagnostics(err).HTTPStatus; status == http.StatusNotFound || status == http.StatusUnprocessableEntity {
+			err = notInstalled{err}
+		}
 		return "", fmt.Errorf("acquire the Developer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
 	}
 	return credential, nil
@@ -241,26 +287,9 @@ func deliveredLabel(ctx context.Context, delivery string) (string, int64) {
 	return "", 0
 }
 
-// reviewerCredential returns the Reviewer App's credential of a repository.
-func (provider *Integration) reviewerCredential(ctx context.Context, repository Repository) (string, error) {
-	if provider.config.ReviewerCredential == nil {
-		return "", errors.New("no Reviewer App credential is configured")
-	}
-	credential, err := provider.config.ReviewerCredential(ctx, repository.Owner, repository.Name)
-	if err != nil {
-		return "", fmt.Errorf("acquire the Reviewer App credential of %s/%s: %w", repository.Owner, repository.Name, err)
-	}
-	return credential, nil
-}
-
 // developerLogin resolves the Developer App's bot login.
 func (provider *Integration) developerLogin(ctx context.Context) (string, error) {
 	return appLogin(ctx, "Developer", provider.config.DeveloperLogin)
-}
-
-// reviewerLogin resolves the Reviewer App's bot login.
-func (provider *Integration) reviewerLogin(ctx context.Context) (string, error) {
-	return appLogin(ctx, "Reviewer", provider.config.ReviewerLogin)
 }
 
 // apps resolves the bot logins of the Omnigrex Apps. No login, or a blank

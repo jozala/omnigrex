@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/turnexecution"
@@ -43,11 +44,13 @@ const (
 // effect FAILS at once, without its bounded retries.
 var errPermanent = errors.New("the failure is permanent")
 
+// errNothingSubmitted marks a Turn submission that submitted nothing, because
+// its activation ended first. That is no failure: its effect ends SKIPPED.
+var errNothingSubmitted = errors.New("the activation ended before its Turn was submitted")
+
 // ProcessEffects runs the effects and the projection job of at most one
 // Work Item that is due, then continues at most maxResumed Work Items
-// whose waiting activation was answered, and then completes the Started
-// Work Items that their create_work_item call left unbound, when that is
-// due (completeStarted), and reports whether it found any.
+// whose waiting activation was answered, and reports whether it found any.
 // Every call makes progress on both, and a Work Item whose continuation
 // fails never holds up another's effects or continuation: the failure is
 // reported after the others ran. An effect that fails is recorded with its
@@ -90,8 +93,7 @@ func (coordinator *Coordinator) ProcessEffects(ctx context.Context) (bool, error
 		}
 		failures = append(failures, coordinator.drain(ctx, workItem))
 	}
-	completed, err := coordinator.completeStarted(ctx)
-	return found || completed, errors.Join(append(failures, err)...)
+	return found, errors.Join(failures...)
 }
 
 // resumptionBackoff backs off, in the effect worker's memory, each Work
@@ -194,15 +196,20 @@ func (coordinator *Coordinator) drain(ctx context.Context, workItem string) erro
 // claimed effect is one coordinator.process_effect operation, which ends
 // with the failure of its try.
 func (coordinator *Coordinator) runNextEffect(ctx context.Context, workItem string) (bool, error) {
-	item, effect, claimed, err := coordinator.claimEffect(ctx, workItem)
+	item, effect, claimed, failure, err := coordinator.claimEffect(ctx, workItem)
 	if err != nil || !claimed {
 		return false, err
 	}
 	ctx, finish := coordinator.startOperation(ctx, operationProcessEffect)
-	failure := coordinator.tryClaimed(ctx, effect.ID, effect.ClaimedUntil, func(ctx context.Context) error {
-		return coordinator.runEffect(ctx, item, effect)
-	})
+	if failure == nil {
+		failure = coordinator.tryClaimed(ctx, effect.ID, effect.ClaimedUntil, func(ctx context.Context) error {
+			return coordinator.runEffect(ctx, item, effect)
+		})
+	}
 	err = coordinator.finishEffect(ctx, workItem, effect, failure)
+	if errors.Is(failure, errNothingSubmitted) {
+		failure = nil
+	}
 	finish(errors.Join(failure, err))
 	if err != nil {
 		return false, err
@@ -226,50 +233,63 @@ func (coordinator *Coordinator) tryClaimed(ctx context.Context, job string, clai
 
 // claimEffect claims the Work Item's next effect when it is due: its try
 // is counted and a lease holds it, so a concurrent drain never runs it at
-// the same time.
-func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string) (repository.WorkItem, repository.Effect, bool, error) {
+// the same time. When the effect acts on a Change Proposal that is not known
+// yet, that is resolved first, which may skip the effect (settleTargets). A
+// failure of that is the failure of the try, which then runs nothing.
+func (coordinator *Coordinator) claimEffect(ctx context.Context, workItem string) (claimedItem repository.WorkItem, claimed repository.Effect, found bool, failure, err error) {
+	var none repository.WorkItem
 	for range staleRetries {
 		item, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
 		if err != nil {
-			return repository.WorkItem{}, repository.Effect{}, false, fmt.Errorf("read Work Item %s: %w", workItem, err)
+			return none, repository.Effect{}, false, nil, fmt.Errorf("read Work Item %s: %w", workItem, err)
 		}
 		now := coordinator.config.Now()
 		index, due := item.NextDueEffect(now)
 		if !due {
-			return repository.WorkItem{}, repository.Effect{}, false, nil
+			return none, repository.Effect{}, false, nil, nil
 		}
-		effect := &item.Effects[index]
-		if effect.Tries == 0 {
-			effect.FirstTry = now
+		var skipped []repository.Effect
+		var failure error
+		if unsettled(item.Effects[index]) {
+			if skipped, failure = coordinator.settleTargets(ctx, &item); failure == nil {
+				index, due = item.NextDueEffect(now)
+			}
 		}
-		effect.Tries++
-		effect.ClaimedUntil = now.Add(effectLease)
+		if due {
+			effect := &item.Effects[index]
+			effect.Tries++
+			effect.ClaimedUntil = now.Add(effectLease)
+		}
 		saved, err := coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}
 		if err != nil {
-			return repository.WorkItem{}, repository.Effect{}, false, fmt.Errorf("claim effect %s: %w", effect.ID, err)
+			return none, repository.Effect{}, false, nil, fmt.Errorf("claim the next effect of Work Item %s: %w", workItem, err)
 		}
-		return saved, saved.Effects[index], true, nil
+		coordinator.logSkipped(ctx, item, skipped)
+		if !due {
+			return none, repository.Effect{}, false, nil, nil
+		}
+		return saved, saved.Effects[index], true, failure, nil
 	}
-	return repository.WorkItem{}, repository.Effect{}, false, nil
+	return none, repository.Effect{}, false, nil, nil
 }
 
-// finishEffect records the result of a claimed effect's try: DONE, a retry
-// with backoff, or FAILED once its tries are exhausted or its failure is
-// permanent (Q14). An effect that FAILED in an active Attempt moves the
-// Attempt to Human Handoff in the same write (Q12), unless its action
-// ignores its failure; in an Attempt that is already final, the escalation
-// already happened, so it causes no second handoff and the effects after it
-// still run in order, as they do after an ignored failure. A Participant
-// retention that a Turn of the Work Item keeps busy is retried after
-// firstEffectRetry for as long as it is busy: the Turn ends, so its retries
-// are never exhausted. Either way the
-// failure stays recorded and is logged. The
-// Attempt's completion completes the Attempt in the write that records it
-// DONE (Q28). A claim that another drain took over after its lease records
-// nothing.
+// finishEffect records the result of a claimed effect's try: DONE, SKIPPED for
+// a Turn submission that submitted nothing, a retry with backoff, or FAILED
+// once its tries are exhausted or its failure is permanent (Q14). An effect
+// that FAILED in an active Attempt moves the Attempt to Human Handoff in the
+// same write (Q12), unless its action ignores its failure; in an Attempt that
+// is already final, the escalation already happened, so it causes no second
+// handoff and the effects after it still run in order, as they do after an
+// ignored failure. A Participant retention that a Turn of the Work Item keeps
+// busy is retried after firstEffectRetry for as long as it is busy: the Turn
+// ends, so its retries are never exhausted. Either way the failure stays
+// recorded and is logged. The Attempt's completion completes the Attempt in the
+// write that records it DONE (Q28), and the closing after a merge closes the
+// Work Item in that write (effectCloseWorkItem). A claim that another drain took over after
+// its lease records nothing.
 func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem string, claimed repository.Effect, failure error) error {
 	for range staleRetries {
 		stored, err := coordinator.config.Repositories.WorkItems.Get(ctx, workItem)
@@ -289,9 +309,17 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 		case failure == nil:
 			effect.State, effect.FinishedAt = repository.EffectDone, now
 			if effect.Kind == effectCompleteAttempt && attempt.State == repository.AttemptActive {
-				attempt.State = repository.AttemptCompleted
+				(&engine{item: &item, attempt: effect.Attempt - 1, now: now}).endAttempt(repository.AttemptCompleted)
 				requestProjection(&item)
 			}
+			if stored.Effects[index].Kind == effectCloseWorkItem && !stored.Closed && ended(stored) {
+				if _, err := coordinator.close(ctx, &item, now, false, reasonMerged); err != nil {
+					return err
+				}
+				coordinator.requestStateWrite(&item)
+			}
+		case errors.Is(failure, errNothingSubmitted):
+			effect.State = repository.EffectSkipped
 		case errors.Is(failure, ErrRetentionBusy):
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry), recordedError(failure)
 		case effect.Tries >= maxEffectTries || errors.Is(failure, errPermanent):
@@ -307,7 +335,7 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 		default:
 			effect.NotBefore, effect.LastError = now.Add(firstEffectRetry<<(effect.Tries-1)), recordedError(failure)
 		}
-		_, err = coordinator.saveChange(ctx, item)
+		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}
@@ -320,6 +348,9 @@ func (coordinator *Coordinator) finishEffect(ctx context.Context, workItem strin
 				"error", failed.LastError, "attempt_state", string(stored.Attempts[failed.Attempt-1].State), "ignore_failure", failed.IgnoreFailure)
 		}
 		coordinator.logChange(ctx, stored, item)
+		if item.Closed && !stored.Closed {
+			coordinator.logMergeClosed(ctx, item)
+		}
 		return nil
 	}
 	return fmt.Errorf("record the result of effect %s: %w", claimed.ID, repository.ErrStale)
@@ -337,11 +368,12 @@ func recordedError(err error) string {
 // execution platform. Every effect is idempotent, so a try whose result was
 // lost is run again safely: the provider runs an action idempotently under
 // the effect's ID, its key (Q14), and a Turn request is submitted under its
-// fixed ID.
+// fixed ID. An action of the provider does nothing for a Work Item without a
+// Linked Issue, also one on its Change Proposal (UI-Q14).
 func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.WorkItem, effect repository.Effect) error {
 	switch effect.Kind {
-	case effectCompleteAttempt:
-		// The completion takes effect in the write that records it.
+	case effectCompleteAttempt, effectCloseWorkItem:
+		// It takes effect in the write that records it.
 		return nil
 	case effectStopTurn:
 		return coordinator.stopTurn(ctx, item.ID, effect)
@@ -354,7 +386,10 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	case effectDeliverEvent:
 		return coordinator.deliverToSource(ctx, item, effect)
 	case effectApplyIssueState:
-		_, err := coordinator.recordIssueState(ctx, referenceOf(item))
+		if coordinator.issueOf(item).ID == 0 {
+			return nil
+		}
+		_, err := coordinator.recordIssueState(ctx, coordinator.referenceOf(item), integration.Trigger{})
 		if errors.Is(err, integration.ErrPermanent) {
 			return fmt.Errorf("%w: %w", errPermanent, err)
 		}
@@ -363,24 +398,36 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 		return coordinator.reportOpenStarted(ctx, item, effect)
 	}
 	if effect.Kind != effectSubmitTurn {
+		own := effect.Kind == definition.ActionWorkItemCreate || effect.Kind == definition.ActionWorkItemDescriptionUpdate
+		if !own && coordinator.issueOf(item).ID == 0 {
+			coordinator.logSkipped(ctx, item, []repository.Effect{effect})
+			return nil
+		}
 		actionContext, err := coordinator.actionContext(ctx, item, effect)
 		if err != nil {
 			return err
 		}
-		return coordinator.config.Provider.Act(ctx, integration.ActionRequest{
-			Key: effect.ID, WorkItem: integration.WorkItemReference{ID: item.ID, Subject: item.Subject}, Kind: effect.Kind, Value: effect.Value,
+		request := integration.ActionRequest{
+			Key: effect.ID, WorkItem: coordinator.referenceOf(item), Kind: effect.Kind, Value: effect.Value,
 			IncludeAgentOutput: effect.IncludeAgentOutput, IncludeHandoffCause: effect.IncludeHandoffCause, Unredacted: effect.Unredacted,
 			Options: effect.Options, Context: actionContext, ChangeProposal: effect.ChangeProposal,
-			Try: effect.Tries, FirstTry: effect.FirstTry,
-		})
+		}
+		if own {
+			return coordinator.runWorkItemAction(ctx, item, request)
+		}
+		return coordinator.perform(ctx, request)
 	}
 	// The submission is one coordinator.submit_turn operation.
 	ctx, finish := coordinator.startOperation(ctx, operationSubmitTurn)
-	reads, err := coordinator.reads(ctx, "", referenceOf(item))
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
 	if err == nil {
 		err = coordinator.submit(ctx, reads, item, effect)
 	}
-	finish(err)
+	if errors.Is(err, errNothingSubmitted) {
+		finish(nil)
+	} else {
+		finish(err)
+	}
 	return err
 }
 

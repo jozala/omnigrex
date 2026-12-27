@@ -29,7 +29,9 @@ const (
 // a Pull Request that was replaced, closed, retargeted, or given another
 // head branch, or whose head moved since the approval, hands off with cause
 // CHANGE_PROPOSAL_CHANGED. A Pull Request that was merged at the approved
-// head, as an earlier poll whose result was lost merged it, is merged. It
+// head, as an earlier poll whose result was lost merged it, is merged, and one that
+// was merged at another head ends the Work Item without an outcome
+// (integration.Evaluation.Merged), unless the Workflow keeps it open. It
 // then waits, polling, until GitHub has computed the Pull Request's
 // mergeability; one that conflicts is conflicted, and so is one that the
 // comparison of its base branch with the approved head finds behind a base
@@ -57,16 +59,16 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 		}
 		return evaluation.wait(unread, nil)
 	}
-	subject, err := DecodeSubject(request.WorkItem.Subject)
+	subject, err := inRepository(request.WorkItem)
 	if err != nil {
-		return evaluation.handOff(repository.HandoffMergeRefused, "The Subject of the Work Item is not a GitHub Issue.")
+		return evaluation.handOff(repository.HandoffMergeRefused, "The Work Item has no GitHub repository.")
 	}
 	target := subject.Repository
 	credential, err := provider.credential(ctx, target)
 	if err != nil {
 		return evaluation.wait("the credential of the Developer App", err)
 	}
-	evaluation.closed, err = provider.issueClosed(ctx, credential, subject)
+	evaluation.closed, err = provider.issueClosed(ctx, credential, evaluation.request)
 	if err != nil {
 		return evaluation.wait(fmt.Sprintf("Issue #%d", subject.Issue.Number), err)
 	}
@@ -84,11 +86,16 @@ func (provider *Integration) evaluateMerge(ctx context.Context, request integrat
 	case !decided.NextPoll.IsZero():
 		return decided
 	}
-	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true}
+	return integration.Evaluation{Head: decided.Head, Started: decided.Started, State: decided.State, HeadRead: decided.HeadRead, Failure: decided.Failure, SubjectClosed: true, Merged: decided.Merged}
 }
 
-// issueClosed reads whether the Issue of subject is closed.
-func (provider *Integration) issueClosed(ctx context.Context, credential string, subject Subject) (bool, error) {
+// issueClosed reads whether the Linked Issue of the request's Work Item, if it
+// has one, is closed, unless that ends nothing (EvaluationRequest.StaysOpen).
+func (provider *Integration) issueClosed(ctx context.Context, credential string, request integration.EvaluationRequest) (bool, error) {
+	if request.StaysOpen || !linked(request.WorkItem) {
+		return false, nil
+	}
+	subject := request.WorkItem
 	target := subject.Repository
 	issue, err := provider.config.GitHub.GetIssue(ctx, credential, target.Owner, target.Name, int(subject.Issue.Number))
 	if err == nil && issue.ID != subject.Issue.ID {
@@ -102,7 +109,7 @@ func (provider *Integration) issueClosed(ctx context.Context, credential string,
 // Request already merged at the approved head, deleting its head branch.
 // It reads the Issue again right before it merges, and merges nothing for
 // an Issue that closed since (Evaluation.SubjectClosed).
-func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluation, subject Subject, credential string) integration.Evaluation {
+func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluation, subject integration.WorkItemReference, credential string) integration.Evaluation {
 	request, stage, target := evaluation.request, evaluation.stage, subject.Repository
 	if request.Approved == "" {
 		return evaluation.handOff(repository.HandoffMergeRefused,
@@ -134,6 +141,11 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 	unmerged.Merged, unmerged.State = false, "open"
 	if pullRequest.Merged && head == approved && changedProposal(association, unmerged) == "" {
 		return provider.deleteMerged(ctx, evaluation.at(approved), credential, target, association, false)
+	}
+	if pullRequest.Merged && request.Definition.ClosesOnMerge() {
+		ended := evaluation.base()
+		ended.Merged = true
+		return ended
 	}
 	if changed := changedProposal(association, *pullRequest); changed != "" {
 		return evaluation.handOff(repository.HandoffChangeProposalChanged, changed)
@@ -199,7 +211,7 @@ func (provider *Integration) merge(ctx context.Context, evaluation mergeEvaluati
 			return evaluation.waitOr(detail+".", errors.Join(failures...))
 		}
 	}
-	closed, err := provider.issueClosed(ctx, credential, subject)
+	closed, err := provider.issueClosed(ctx, credential, evaluation.request)
 	if err != nil {
 		return evaluation.wait(fmt.Sprintf("Issue #%d", subject.Issue.Number), err)
 	}

@@ -131,7 +131,7 @@ func TestPlannedTemplateStagesProfilesAndBudgets(t *testing.T) {
 }
 
 // The planning Stage (M6-Q2, Q16, Q17, section 3.7): workflow.started and
-// /omnigrex replan start it; its issue input reads the current Issue
+// /omnigrex replan start it; its work_item input reads the current Issue
 // (M6-Q9); its status is omnigrex:planning; its one plan_published outcome
 // replaces the description with the agent's output and then comments, with
 // the Definition's own text, how to continue; it emits no event and ends
@@ -147,12 +147,12 @@ func TestPlannedTemplatePlanningStage(t *testing.T) {
 	if status := member(t, planning, "status"); !reflect.DeepEqual(status, map[string]any{"github_label": "omnigrex:planning"}) {
 		t.Errorf("planning status = %v, want omnigrex:planning", status)
 	}
-	if inputs, _ := planning["inputs"].([]any); !slices.Contains(inputs, any("issue")) {
-		t.Errorf("planning inputs = %v, want the issue input", planning["inputs"])
+	if inputs, _ := planning["inputs"].([]any); !slices.Contains(inputs, any("work_item")) {
+		t.Errorf("planning inputs = %v, want the work_item input", planning["inputs"])
 	}
-	wantTriggers := []any{map[string]any{"omnigrex_event": "workflow.started"}, map[string]any{"github_command": "replan"}}
+	wantTriggers := []any{map[string]any{"omnigrex_event": "workflow.started"}, map[string]any{"omnigrex_action": "replan", "description": "Write a new plan that takes the feedback on this Work Item into account."}}
 	if triggers, _ := planning["triggers"].([]any); !reflect.DeepEqual(triggers, wantTriggers) {
-		t.Errorf("planning triggers = %v, want workflow.started and the replan command with the default actor policy", planning["triggers"])
+		t.Errorf("planning triggers = %v, want workflow.started and the replan action with its description", planning["triggers"])
 	}
 
 	kinds := map[string]string{}
@@ -177,9 +177,9 @@ func TestPlannedTemplatePlanningStage(t *testing.T) {
 	if len(actions) != 2 {
 		t.Fatalf("the plan outcome's actions = %v, want the description update and then the continue comment", actions)
 	}
-	update := member(t, actions[0], "github_issue_description_update")
+	update := member(t, actions[0], "work_item_description_update")
 	if update["include_agent_output"] != true {
-		t.Errorf("the plan outcome's first action = %v, want github_issue_description_update with include_agent_output: true", actions[0])
+		t.Errorf("the plan outcome's first action = %v, want work_item_description_update with include_agent_output: true", actions[0])
 	}
 	comment := member(t, actions[1], "github_comment")
 	text, _ := comment["text"].(string)
@@ -196,8 +196,8 @@ func TestPlannedTemplatePlanningStage(t *testing.T) {
 // development, ci, ci_fix, review, and review_fix run as in
 // development.yaml (M6-Q16), with its states and on_handoff: the template
 // differs only in its idle state, its planning Stage, and development's
-// trigger, the implement command with the default actor policy (M6-Q2),
-// and instructions that name the plan in the Issue description (M6-Q13).
+// trigger, the implement action with its description (M6-Q2),
+// and instructions that name the plan in the description (M6-Q13).
 // development.yaml stays the legacy-equivalent template, unchanged.
 func TestPlannedTemplateDevelopmentStagesAsInDevelopmentTemplate(t *testing.T) {
 	planned, development := templateDocument(t, plannedTemplatePath), templateDocument(t, templatePath)
@@ -207,12 +207,12 @@ func TestPlannedTemplateDevelopmentStagesAsInDevelopmentTemplate(t *testing.T) {
 		}
 	}
 	got, want := member(t, planned, "stages.development"), member(t, development, "stages.development")
-	if triggers, _ := got["triggers"].([]any); !reflect.DeepEqual(triggers, []any{map[string]any{"github_command": "implement"}}) {
-		t.Errorf("development triggers = %v, want only the implement command with the default actor policy", got["triggers"])
+	if triggers, _ := got["triggers"].([]any); !reflect.DeepEqual(triggers, []any{map[string]any{"omnigrex_action": "implement", "description": "Start the implementation of the plan."}}) {
+		t.Errorf("development triggers = %v, want only the implement action with its description", got["triggers"])
 	}
 	instructions, _ := got["instructions"].(string)
 	if !regexp.MustCompile(`(?i)\bplan\b`).MatchString(instructions) || !strings.Contains(strings.ToLower(instructions), "description") {
-		t.Errorf("development instructions %q, want them to name the plan in the Issue description as the requirement", instructions)
+		t.Errorf("development instructions %q, want them to name the plan in the description as the requirement", instructions)
 	}
 	for name, value := range want {
 		if name == "triggers" || name == "instructions" {
@@ -296,7 +296,8 @@ func yamlBlocks(content string) []string {
 // documented snippet shows the comment-only variant (M6-Q16, section 3.7):
 // a plan_published outcome whose github_comment includes the agent output
 // and no description update, and development instructions that point at
-// the plan comment.
+// get_plan, since the conversation's entry of the comment does not hold the
+// plan (decision 0107).
 func TestPlanningRepositoryOwnerDocumentation(t *testing.T) {
 	directory := filepath.Join("..", "..", "..", "docs", "repository-owners")
 	entries, err := os.ReadDir(directory)
@@ -320,9 +321,9 @@ func TestPlanningRepositoryOwnerDocumentation(t *testing.T) {
 				continue
 			}
 			commentOnly := strings.Contains(block, "plan_published") && strings.Contains(block, "github_comment") &&
-				strings.Contains(block, "include_agent_output: true") && !strings.Contains(block, "github_issue_description_update")
-			pointsAtComment := regexp.MustCompile(`(?im)^\s*instructions:.*\bplan\b.*\bcomment\b|^\s*instructions:.*\bcomment\b.*\bplan\b`).MatchString(block)
-			snippet = snippet || commentOnly && pointsAtComment
+				strings.Contains(block, "include_agent_output: true") && !strings.Contains(block, "work_item_description_update")
+			pointsAtPlan := regexp.MustCompile(`(?im)^\s*instructions:.*\bplan that get_plan returns\b`).MatchString(block)
+			snippet = snippet || commentOnly && pointsAtPlan
 		}
 	}
 	if !presented {
@@ -332,6 +333,6 @@ func TestPlanningRepositoryOwnerDocumentation(t *testing.T) {
 		t.Error("the repository owners' guide to planned-development.yaml does not advise replanning only before /omnigrex implement")
 	}
 	if !snippet {
-		t.Error("the repository owners' guide to planned-development.yaml has no YAML snippet of the comment-only variant: a plan_published outcome whose github_comment has include_agent_output: true, no github_issue_description_update, and development instructions that point at the plan comment")
+		t.Error("the repository owners' guide to planned-development.yaml has no YAML snippet of the comment-only variant: a plan_published outcome whose github_comment has include_agent_output: true, no work_item_description_update, and development instructions that point at the plan that get_plan returns")
 	}
 }

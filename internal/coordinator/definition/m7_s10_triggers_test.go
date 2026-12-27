@@ -15,7 +15,7 @@ func TestDefaultBranchChecksTakeOnlyAgentStagesEvents(t *testing.T) {
 	wantRefused(t, map[string]struct{ content, want string }{
 		"workflow.started":  {content: withTrigger("      - omnigrex_event: workflow.started\n"), want: "built-in trigger workflow.started"},
 		"a label trigger":   {content: withTrigger("      - github_label: work:verify\n"), want: "github_label trigger work:verify"},
-		"a command trigger": {content: withTrigger("      - github_command: verify\n"), want: "github_command trigger verify"},
+		"a command trigger": {content: withTrigger("      - omnigrex_action: verify\n        description: Runs it.\n"), want: "omnigrex_action trigger verify"},
 		"a push trigger":    {content: withTrigger("      - github_push: change_proposal\n"), want: "github_push trigger"},
 	})
 	wantAllAccepted(t, map[string]string{

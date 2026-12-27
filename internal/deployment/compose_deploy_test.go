@@ -1,6 +1,7 @@
 package deployment
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -36,6 +37,19 @@ func TestPiDeploymentArtifacts(t *testing.T) {
 	for _, name := range []string{"compose.yaml", "deploy/compose.pi.yaml"} {
 		document := load(name)
 		services := document["services"].(map[string]any)
+		// The UI is on a network that neither agents nor PostgreSQL join, and
+		// Docker forwards a published port to it.
+		for serviceName, value := range services {
+			networks := value.(map[string]any)["networks"]
+			attachment, _ := networks.(map[string]any)
+			if serviceName == "orchestrator" {
+				if want := (map[string]any{"aliases": []any{"omnigrex-ui"}, "gw_priority": 1}); !reflect.DeepEqual(attachment["ui"], want) {
+					t.Errorf("%s attaches the orchestrator to the network ui as %v, want %v", name, attachment["ui"], want)
+				}
+			} else if strings.Contains(fmt.Sprint(networks), "ui") {
+				t.Errorf("%s attaches %s to %v, want only the orchestrator on the network ui", name, serviceName, networks)
+			}
+		}
 		if len(services) != 3 {
 			t.Fatalf("%s has unexpected services: %v", name, services)
 		}

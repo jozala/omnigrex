@@ -60,7 +60,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -71,7 +71,7 @@ stages:
   quick_review:
     profile: quick-reviewer
     instructions: Skim the Change Proposal for obvious defects.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -84,7 +84,7 @@ stages:
   thorough_review:
     profile: thorough-reviewer
     instructions: Review the Change Proposal in depth.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: quick.approved
     outcomes:
@@ -331,5 +331,20 @@ func TestPreflightDoesNotCheckTheReviewPolicy(t *testing.T) {
 		if strings.Contains(path, "review-policy") {
 			t.Errorf("preflight requested %s; the review-policy check is removed", path)
 		}
+	}
+}
+
+// The actions of the hooks on_handoff and on_cancel count among the kinds that
+// have no effect while GitHub collaboration is off (UI-Q14).
+func TestKindsOfHooksWithoutEffectAreNamed(t *testing.T) {
+	state, _, _ := repositoryPreflight(t, map[string]string{
+		".omnigrex/team/developer.md": preflightProfile("developer", role.Developer, "openai/gpt-4o-mini"),
+		".omnigrex/workflows/hooked.yaml": settingDefinition("on_handoff:\n  - github_label_add: work:stuck\n"+
+			"on_cancel:\n  - github_comment: The work was cancelled.\n", "", ""),
+	})
+	state.settings.GitHubCollaborationOff = true
+	const want = "OMNIGREX_GITHUB_COLLABORATION is off, so these kinds in the Workflow Definitions have no effect: hooked (github_comment, github_label_add)"
+	if err := state.checkAgentProfiles(t.Context()); err == nil || err.Error() != want {
+		t.Errorf("the agent-profiles check = %v, want the notice %q", err, want)
 	}
 }

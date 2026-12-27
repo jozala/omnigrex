@@ -58,12 +58,12 @@ func (reconciler *Provider) reconcileMutation(ctx context.Context, invocation mc
 		return reconciler.reconcilePublication(ctx, reconciliation, mutation)
 	case mcp.ToolOpenPR:
 		return reconciler.reconcileOpenPullRequest(ctx, reconciliation, mutation, marker)
-	case mcp.ToolCommentOnIssue:
-		return reconciler.reconcileComment(ctx, reconciliation, mutation, marker, false)
+	case mcp.ToolPostMessage:
+		return reconcileMessage(ctx, invocation.Ports, reconciliation, mutation)
 	case mcp.ToolCommentOnPullRequest:
-		return reconciler.reconcileComment(ctx, reconciliation, mutation, marker, true)
+		return reconciler.reconcileComment(ctx, invocation.Ports, reconciliation, mutation, marker)
 	case mcp.ToolSubmitReview:
-		return reconciler.reconcileReview(ctx, reconciliation, mutation, marker)
+		return reconciler.reconcileReview(ctx, invocation.Ports, reconciliation, mutation)
 	default:
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
@@ -148,7 +148,9 @@ func (reconciler *Provider) reconcileOpenPullRequest(ctx context.Context, reconc
 	if err != nil {
 		return mcp.MutationReconciliation{}, dependencyError("list Pull Requests")
 	}
-	expectedBody := githubapi.JoinBodyParts(request.Body, fmt.Sprintf("Closes #%d", reconciliation.Issue.Number), marker)
+	expectedBody := githubapi.OpenPullRequestRequest{
+		Body: request.Body, WorkItem: reconciliation.WorkItem, IssueNumber: int(reconciliation.Issue.Number), Marker: marker,
+	}.PublishedBody()
 	matches := make([]githubapi.PullRequest, 0, 1)
 	conflict := false
 	for _, pullRequest := range pullRequests {
@@ -179,7 +181,25 @@ func (reconciler *Provider) reconcileOpenPullRequest(ctx context.Context, reconc
 	return unresolvedReconciliation(), nil
 }
 
-func (reconciler *Provider) reconcileComment(ctx context.Context, reconciliation reconciliationScope, mutation recoveredMutation, marker string, pullRequestComment bool) (mcp.MutationReconciliation, error) {
+// reconcileMessage records the message of the reservation, which its
+// operation records once, so the message is posted whether or not the
+// interrupted Turn recorded it.
+func reconcileMessage(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation) (mcp.MutationReconciliation, error) {
+	var request struct {
+		Body string `json:"body"`
+	}
+	conversation, ok := ports.(ConversationPorts)
+	resource := mcp.MutationMetadata{ExternalService: mutation.ExternalService, ExternalResourceID: mutation.ExternalResourceID, ExpectedSHA: mutation.ExpectedSHA}
+	if !ok || resource != conversationMetadata(reconciliation.WorkflowID) || !decodePersistedRequest(mutation.Request, &request) {
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
+	}
+	if err := conversation.RecordMessage(ctx, mutation.ID, request.Body, 0); err != nil {
+		return mcp.MutationReconciliation{}, dependencyError("record the message")
+	}
+	return foundReconciliation(postedMessage), nil
+}
+
+func (reconciler *Provider) reconcileComment(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation, marker string) (mcp.MutationReconciliation, error) {
 	var request struct {
 		Body      string `json:"body"`
 		Signature string `json:"signature"`
@@ -193,23 +213,22 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, reconciliation
 	if request.Signature != "" {
 		expectedBody = githubapi.JoinBodyParts(githubapi.AppendSignature(request.Body, request.Signature), marker)
 	}
-	number := int(reconciliation.Issue.Number)
-	expectedResourceID := reconciliation.Issue.ID
-	if pullRequestComment {
-		if reconciliation.ChangeProposal == nil || !exactTurnExpectedHead(reconciliation, mutation) {
-			return unresolvedReconciliation(), nil
-		}
-		number = int(reconciliation.ChangeProposal.PullRequestNumber)
-		expectedResourceID = reconciliation.ChangeProposal.PullRequestID
+	conversation, ok := ports.(ConversationPorts)
+	if !ok {
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
-	if !exactNumericResource(mutation.ExternalResourceID, reconciliation.Repository.ID, expectedResourceID) {
+	if reconciliation.ChangeProposal == nil || !exactTurnExpectedHead(reconciliation, mutation) {
+		return unresolvedReconciliation(), nil
+	}
+	number := reconciliation.ChangeProposal.PullRequestNumber
+	if !exactNumericResource(mutation.ExternalResourceID, reconciliation.Repository.ID, reconciliation.ChangeProposal.PullRequestID) {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	credential, err := reconciler.recoveryCredential(ctx, reconciliation.Role, mutation.ToolName, reconciliation.Repository)
 	if err != nil {
 		return mcp.MutationReconciliation{}, err
 	}
-	comments, err := reconciler.github.ListIssueComments(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, number)
+	comments, err := reconciler.github.ListIssueComments(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, int(number))
 	if err != nil {
 		return mcp.MutationReconciliation{}, dependencyError("list comments")
 	}
@@ -230,6 +249,9 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, reconciliation
 		if err != nil {
 			return unresolvedReconciliation(), nil
 		}
+		if err := conversation.RecordMessage(ctx, mutation.ID, request.Body, number); err != nil {
+			return mcp.MutationReconciliation{}, dependencyError("record the message")
+		}
 		return foundReconciliation(result), nil
 	}
 	if len(matches) == 0 && !conflict {
@@ -238,10 +260,14 @@ func (reconciler *Provider) reconcileComment(ctx context.Context, reconciliation
 	return unresolvedReconciliation(), nil
 }
 
-func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation reconciliationScope, mutation recoveredMutation, marker string) (mcp.MutationReconciliation, error) {
+func (reconciler *Provider) reconcileReview(ctx context.Context, ports mcp.TurnPorts, reconciliation reconciliationScope, mutation recoveredMutation) (mcp.MutationReconciliation, error) {
 	if reconciliation.ChangeProposal == nil || mutation.ExternalService != "github" ||
 		!exactNumericResource(mutation.ExternalResourceID, reconciliation.Repository.ID, reconciliation.ChangeProposal.PullRequestID) ||
 		!exactTurnExpectedHead(reconciliation, mutation) {
+		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
+	}
+	conversation, ok := ports.(ConversationPorts)
+	if !ok {
 		return mcp.MutationReconciliation{}, mcp.ErrInvalidMutationReconciliation
 	}
 	var request struct {
@@ -273,6 +299,10 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation 
 	if err != nil {
 		return mcp.MutationReconciliation{}, err
 	}
+	reviewer, err := reconciler.credentials.ReviewerLogin(ctx)
+	if err != nil {
+		return mcp.MutationReconciliation{}, dependencyError("resolve the Reviewer App")
+	}
 	reviews, err := reconciler.github.ListPullRequestReviews(ctx, credential, reconciliation.Repository.Owner, reconciliation.Repository.Name, int(reconciliation.ChangeProposal.PullRequestNumber))
 	if err != nil {
 		return mcp.MutationReconciliation{}, dependencyError("list Pull Request reviews")
@@ -287,11 +317,14 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation 
 			conflict = true
 			continue
 		}
-		if review.CommitID != mutation.ExpectedSHA || review.State != expectedState || review.User.ID <= 0 ||
-			reconciliation.ReviewerActorID != 0 && review.User.ID != reconciliation.ReviewerActorID {
+		// GitHub no longer tells the verdict of a dismissed review, which the
+		// reservation does (UI-Q53).
+		if review.CommitID != mutation.ExpectedSHA || review.State != expectedState && review.State != "DISMISSED" ||
+			review.User.ID <= 0 || !strings.EqualFold(review.User.Login, reviewer) {
 			conflict = true
 			continue
 		}
+		review.State = expectedState
 		matches = append(matches, review)
 	}
 	if len(matches) == 1 && !conflict {
@@ -307,6 +340,13 @@ func (reconciler *Provider) reconcileReview(ctx context.Context, reconciliation 
 		result, err := encodeReviewResult(matches[0])
 		if err != nil {
 			return unresolvedReconciliation(), nil
+		}
+		written := githubapi.ReviewRequest{Body: request.Body, CommitID: matches[0].CommitID, Event: request.Event}
+		for _, comment := range request.Comments {
+			written.Comments = append(written.Comments, githubapi.ReviewCommentRequest(comment))
+		}
+		if err := conversation.RecordNativeReview(ctx, mutation.ID, written, reconciliation.ChangeProposal.PullRequestNumber); err != nil {
+			return mcp.MutationReconciliation{}, dependencyError("record the review")
 		}
 		return foundReconciliation(result), nil
 	}
@@ -369,18 +409,14 @@ func inlineCommentMatches(got githubapi.ReviewComment, want reservedReviewCommen
 	if got.Body != expectedBody || got.Path != want.Path || got.Side != string(want.Side) {
 		return false
 	}
-	// GitHub nulls the current line once a thread is outdated while retaining
-	// the durable original location, so fall back to it when appropriate.
-	line := got.Line
+	// A push moves the current lines, or outdates the thread, which has none
+	// then. The original ones are those that the review named.
+	line, start := got.OriginalLine, got.OriginalStartLine
 	if line == nil {
-		line = got.OriginalLine
+		line, start = got.Line, got.StartLine
 	}
 	if line == nil || *line != want.Line {
 		return false
-	}
-	start := got.StartLine
-	if start == nil {
-		start = got.OriginalStartLine
 	}
 	if want.StartLine == 0 {
 		return want.StartSide == "" && start == nil && got.StartSide == ""
@@ -464,7 +500,7 @@ func validReconciliationScope(policies role.PolicyCatalog, reconciliation reconc
 	}
 	valid := reconciliation.WorkflowID != "" && granted &&
 		reconciliation.Repository.ID > 0 && validRepositoryPart(reconciliation.Repository.Owner) && validRepositoryPart(reconciliation.Repository.Name) &&
-		reconciliation.Issue.ID > 0 && reconciliation.Issue.Number > 0 && reconciliation.Turn.ID != "" && reconciliation.Turn.AgentParticipantID != "" && reconciliation.Turn.ExecutionEpoch > 0 &&
+		reconciliation.Issue.valid() && reconciliation.Turn.ID != "" && reconciliation.Turn.AgentParticipantID != "" && reconciliation.Turn.ExecutionEpoch > 0 &&
 		validArtifactOperationID(mutation.ID) && mutation.AgentTurnID == reconciliation.Turn.ID && mutation.ExecutionEpoch == reconciliation.Turn.ExecutionEpoch && mutation.InvocationNumber > 0 &&
 		(mutation.State == mcp.MutationUnknown || mutation.State == mcp.MutationReconciling || mutation.State == mcp.MutationSucceeded) &&
 		mutation.OperationID != "" && len(mutation.Request) != 0
@@ -486,7 +522,7 @@ var retiredRoleRecoveryAuthorities = map[string]role.CredentialAuthority{
 	mcp.ToolRefreshDefaultBranch: role.OrchestratorAuthority,
 	mcp.ToolPublishChanges:       role.OrchestratorAuthority,
 	mcp.ToolOpenPR:               role.OrchestratorAuthority,
-	mcp.ToolCommentOnIssue:       role.OrchestratorAuthority,
+	mcp.ToolPostMessage:          role.OrchestratorAuthority,
 	mcp.ToolCommentOnPullRequest: role.OrchestratorAuthority,
 }
 

@@ -89,7 +89,7 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 		switch {
 		case !bearer || call.app == nil:
 			answer = failure(http.StatusUnauthorized, "A JSON web token could not be decoded")
-		case raw.Method != http.MethodGet || call.segments[1] != server.owner || call.segments[2] != server.repository:
+		case raw.Method != http.MethodGet || call.segments[1] != server.owner || call.segments[2] != server.repository || !server.inInstallations():
 			answer = failure(http.StatusNotFound, "Not Found")
 		default:
 			status, result = http.StatusOK, map[string]any{
@@ -112,7 +112,14 @@ func (server *Server) serveAPI(response http.ResponseWriter, raw *http.Request) 
 			call.actor = call.app.bot
 			server.requests = append(server.requests, Request{Actor: call.actor.login, Method: raw.Method, Path: raw.URL.Path})
 			fault := server.matchFault(raw.Method, raw.URL.Path, call.actor.login, body)
-			if fault == nil || fault.AfterApply {
+			switch {
+			case (fault == nil || fault.AfterApply) && raw.Method == http.MethodGet && raw.URL.Path == "/installation/repositories":
+				status, result, answer = server.listInstallationRepositories(&call, credential)
+			case !server.reaches(credential) || server.uninstalled.Load():
+				// The repository is private, so GitHub does not tell that it
+				// exists.
+				answer = failure(http.StatusNotFound, "Not Found")
+			case fault == nil || fault.AfterApply:
 				status, result, answer = server.serveRepository(&call, raw.URL.Path)
 			}
 			if fault != nil && fault.Truncated {
@@ -178,6 +185,9 @@ func (server *Server) appOfJWT(credential string) *installation {
 }
 
 func (server *Server) appOfToken(credential string) *installation {
+	if server.first != nil {
+		return server.installationOf(credential)
+	}
 	minted := server.tokens[credential]
 	if minted == nil || !server.now().Before(minted.expiresAt) {
 		return nil
@@ -185,13 +195,42 @@ func (server *Server) appOfToken(credential string) *installation {
 	return minted.app
 }
 
+// reaches reports whether an installation token is for this repository, too.
+func (server *Server) reaches(credential string) bool {
+	minter := server
+	if server.first != nil {
+		minter = server.first
+		minter.mutex.Lock()
+		defer minter.mutex.Unlock()
+	}
+	minted := minter.tokens[credential]
+	return minted != nil && (len(minted.repositories) == 0 || slices.Contains(minted.repositories, server.repositoryID))
+}
+
 // serveApp answers the App JWT endpoints.
 func (server *Server) serveApp(call request) (int, any, *apiError) {
 	segments := call.segments
+	if call.method == http.MethodGet && len(segments) == 2 && segments[1] == "installations" {
+		return server.listInstallations(call)
+	}
 	if call.method == http.MethodPost && len(segments) == 4 && segments[1] == "installations" && segments[3] == "access_tokens" {
 		id, err := strconv.ParseInt(segments[2], 10, 64)
 		if err != nil || id != call.app.app.InstallationID {
 			return 0, nil, failure(http.StatusNotFound, "Not Found")
+		}
+		if missing := server.installationMissing(); missing != nil {
+			return 0, nil, missing
+		}
+		var limit struct {
+			RepositoryIDs []int64 `json:"repository_ids"`
+		}
+		if len(call.body) != 0 && json.Unmarshal(call.body, &limit) != nil {
+			return 0, nil, failure(http.StatusBadRequest, "Problems parsing JSON")
+		}
+		for _, id := range limit.RepositoryIDs {
+			if len(server.installedRepositories([]int64{id})) == 0 {
+				return 0, nil, failure(http.StatusUnprocessableEntity, "There is at least one repository that does not exist or is not accessible to the parent installation.")
+			}
 		}
 		expiresAt := server.now().Add(installationTokenLifetime)
 		permissions := call.app.app.Permissions
@@ -199,7 +238,7 @@ func (server *Server) serveApp(call request) (int, any, *apiError) {
 			permissions = defaultPermissions
 		}
 		minted := fmt.Sprintf("ghs_fake_%s_%d", strings.ReplaceAll(call.app.app.Slug, "-", "_"), server.newID(tokenIDs))
-		server.tokens[minted] = &token{app: call.app, expiresAt: expiresAt}
+		server.tokens[minted] = &token{app: call.app, expiresAt: expiresAt, repositories: limit.RepositoryIDs}
 		return http.StatusCreated, map[string]any{
 			"token": minted, "expires_at": expiresAt, "repository_selection": "selected",
 			"permissions": permissions,
@@ -338,17 +377,21 @@ func (server *Server) routeIssue(call *request, target *item, rest []string) (in
 	case len(rest) == 0 && call.method == http.MethodPatch:
 		var input struct {
 			State *string `json:"state"`
+			Title *string `json:"title"`
 			Body  *string `json:"body"`
 		}
 		decoder := json.NewDecoder(bytes.NewReader(call.body))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || input.State == nil && input.Body == nil ||
+		if err := decoder.Decode(&input); err != nil || input.State == nil && input.Title == nil && input.Body == nil ||
 			input.State != nil && *input.State != "open" && *input.State != "closed" {
-			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state and the body of an Issue update")
+			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub models only the state, the title, and the body of an Issue update")
+		}
+		if input.Title != nil && strings.TrimSpace(*input.Title) == "" {
+			return 0, nil, failure(http.StatusUnprocessableEntity, "Validation Failed: title can't be blank")
 		}
 		call.details = map[string]string{}
+		server.setTexts(call.actor, target, input.Title, input.Body)
 		if input.Body != nil {
-			server.setBody(call.actor, target, *input.Body)
 			call.details["class"] = string(classify(*input.Body))
 		}
 		if input.State != nil {
@@ -416,12 +459,7 @@ func (server *Server) routeComment(call *request, id string) (int, any, *apiErro
 	if err != nil {
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}
-	var target *item
-	index := -1
-	for number := 1; number <= server.nextNumber && index < 0; number++ {
-		target = server.items[number]
-		index = slices.IndexFunc(target.comments, func(posted *comment) bool { return posted.id == parsed })
-	}
+	target, index := server.commentOf(parsed)
 	if index < 0 {
 		return 0, nil, failure(http.StatusNotFound, "Not Found")
 	}
@@ -437,18 +475,10 @@ func (server *Server) routeComment(call *request, id string) (int, any, *apiErro
 		if err := json.Unmarshal(call.body, &input); err != nil || strings.TrimSpace(input.Body) == "" {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "Body cannot be blank")
 		}
-		previous := posted.body
-		posted.body, posted.updatedAt = input.Body, server.commentTime()
-		call.details = map[string]string{"class": string(classify(input.Body)), "number": strconv.Itoa(target.number)}
-		server.emit("issue_comment", "edited", call.actor, map[string]any{
-			"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted),
-			"changes": map[string]any{"body": map[string]any{"from": previous}},
-		})
+		call.details = server.editComment(call.actor, target, posted, input.Body)
 		return ok(server.commentPayload(target, posted))
 	case http.MethodDelete:
-		target.comments = slices.Delete(target.comments, index, index+1)
-		call.details = map[string]string{"class": string(classify(posted.body)), "number": strconv.Itoa(target.number)}
-		server.emit("issue_comment", "deleted", call.actor, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
+		call.details = server.deleteComment(call.actor, target, index)
 		return http.StatusNoContent, nil, nil
 	}
 	return 0, nil, failure(http.StatusNotFound, "Not Found")
@@ -498,7 +528,13 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 		}
 		comments := make([]any, 0, len(submitted.comments))
 		for _, comment := range submitted.comments {
-			comments = append(comments, server.reviewCommentPayload(target, submitted, comment))
+			// GitHub tells the lines and sides only in the list of all inline
+			// comments of the Pull Request.
+			payload := server.reviewCommentPayload(target, submitted, comment)
+			for _, omitted := range []string{"line", "original_line", "start_line", "original_start_line", "side", "start_side", "subject_type"} {
+				delete(payload, omitted)
+			}
+			comments = append(comments, payload)
 		}
 		return ok(comments)
 	case len(rest) == 1 && rest[0] == "comments" && call.method == http.MethodGet:
@@ -514,18 +550,19 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 			Body     string                `json:"body"`
 			CommitID string                `json:"commit_id"`
 			Event    githubapi.ReviewEvent `json:"event"`
-			Comments []json.RawMessage     `json:"comments"`
+			Comments []ReviewComment       `json:"comments"`
 		}
 		if err := json.Unmarshal(call.body, &input); err != nil {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "Invalid request")
 		}
-		if len(input.Comments) != 0 {
-			return 0, nil, failure(http.StatusUnprocessableEntity, "fakegithub does not model inline review comments")
+		inline, err := inlineComments(input.Comments)
+		if err != nil {
+			return 0, nil, failure(http.StatusUnprocessableEntity, "%v", err)
 		}
 		if input.CommitID == "" {
 			input.CommitID = target.pull.headSHA
 		}
-		submitted, err := server.submitReview(call.actor, target, input.Event, input.Body, input.CommitID)
+		submitted, err := server.submitReview(call.actor, target, input.Event, input.Body, input.CommitID, inline...)
 		if err != nil {
 			return 0, nil, failure(http.StatusUnprocessableEntity, "%v", err)
 		}

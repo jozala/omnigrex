@@ -20,7 +20,7 @@ func init() {
 		factory, probe := postgrestarget.NewProbed(t, observed)
 		return factory, func(ctx context.Context, number int) (repository.WorkItem, error) {
 			var id string
-			if err := probe.Pool().QueryRow(ctx, `SELECT id FROM coordinator_work_items WHERE (subject->'issue'->>'number')::bigint = $1`, number).Scan(&id); err != nil {
+			if err := probe.Pool().QueryRow(ctx, `SELECT work_item_id FROM work_item_linked_issues WHERE issue_number = $1`, number).Scan(&id); err != nil {
 				return repository.WorkItem{}, err
 			}
 			return probe.Database().CoordinatorRepositories().WorkItems.Get(ctx, id)

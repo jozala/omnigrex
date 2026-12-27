@@ -504,11 +504,19 @@ func (f *piWorkflowFixture) testConcurrentTurns(t *testing.T) {
 	if err := second.handle.Cleanup(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	// A Stage prompt names its Issue, not its Turn: each retained Session
+	// A Stage prompt names its Work Item, not its Turn: each retained Session
 	// holds its own Work Item's Stage prompt and never the neighbor's.
+	named := map[string]string{}
+	for _, turn := range []piLaunchedTurn{first, second} {
+		item, err := f.database.CoordinatorRepositories().WorkItems.Get(f.ctx, turn.workItem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		named[turn.turnID] = fmt.Sprintf(" for Work Item %s of ", repository.WorkItemName(item.Number))
+	}
 	for _, pair := range []struct{ own, other piLaunchedTurn }{{first, second}, {second, first}} {
 		content := string(f.history(t, pair.own.participant))
-		own, other := fmt.Sprintf(" for Issue #%d of ", issues[pair.own.turnID]), fmt.Sprintf(" for Issue #%d of ", issues[pair.other.turnID])
+		own, other := named[pair.own.turnID], named[pair.other.turnID]
 		if !strings.Contains(content, own) || strings.Contains(content, other) {
 			t.Fatal("concurrent retained Session isolation failed")
 		}
@@ -541,7 +549,7 @@ func (f *piWorkflowFixture) assertRecoveryBarrier(t *testing.T, turn piGateTurn)
 	}
 	if acceptance, err := f.database.TurnRequests().Submit(f.ctx, turnexecution.TurnRequest{
 		ID: uuid.NewString(), SessionID: turn.participant.SessionID, Intent: json.RawMessage(`{"gate":"recovery-barrier"}`),
-		Capabilities: []string{"get_issue"}, Route: coordinator.ResultRoute,
+		Capabilities: []string{"get_work_item"}, Route: coordinator.ResultRoute,
 	}); !errors.Is(err, turnexecution.ErrSessionBusy) {
 		t.Fatalf("Session admitted %#v beside an unresolved execution: %v", acceptance, err)
 	}

@@ -230,7 +230,7 @@ func TestSameTurnMutationsCanShareCallerOperationIDAndUseLatestPublishedHead(t *
 	if firstProposed != firstHead || secondProposed != secondHead {
 		t.Fatalf("durable proposed publication tips = (%q, %q), want (%q, %q)", firstProposed, secondProposed, firstHead, secondHead)
 	}
-	if specs[3].Metadata.ExternalService != "github" || specs[3].Metadata.ExternalResourceID != "9123:omnigrex/issue-12:main" {
+	if specs[3].Metadata.ExternalService != "github" || specs[3].Metadata.ExternalResourceID != "9123:omnigrex/w-7:main" {
 		t.Fatalf("open_pr reservation metadata = %#v", specs[3])
 	}
 	for index, spec := range specs {
@@ -270,7 +270,7 @@ func TestOversizedCommentBodyReturnsExplicitLengthError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"comment_on_issue","arguments":%s}}`, oversized)
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"post_message","arguments":%s}}`, oversized)
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, body))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"isError":true`) ||
@@ -289,7 +289,7 @@ func TestPublicationHeadConflictHasDurableAndSafeDiagnosis(t *testing.T) {
 		Policies: role.BuiltinPolicyCatalog(),
 		GitHub:   &mcptest.GitHub{}, Credentials: &mcptest.Credentials{Developer: "developer-secret"},
 		Publisher: &mcptest.Publisher{Err: fmt.Errorf("%w: credential-bearing git output", &workspace.UnexpectedHeadError{
-			Expected: mcptest.HeadSHA, Actual: mcptest.AdvancedHeadSHA, Branch: "refs/heads/omnigrex/issue-12",
+			Expected: mcptest.HeadSHA, Actual: mcptest.AdvancedHeadSHA, Branch: "refs/heads/omnigrex/w-7",
 		})},
 		Publications: &mcptest.ReconciliationPublications{},
 	})
@@ -461,7 +461,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			mcptest.Initialize(t, gateway, registration)
-			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads} {
+			for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListReviewThreads} {
 				response := httptest.NewRecorder()
 				gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":%q,"arguments":{}}}`, name)))
 				body := response.Body.String()
@@ -469,7 +469,7 @@ func TestPRAbsenceIsRecordedAndRecordingFailureFailsClosed(t *testing.T) {
 					t.Fatal(body)
 				}
 			}
-			if ledger.Count() != 3 {
+			if ledger.Count() != 2 {
 				t.Fatal("missing read records")
 			}
 			for _, record := range ledger.Records {
@@ -503,7 +503,7 @@ func TestMissingPublicationEvidenceNeverBecomesAbsence(t *testing.T) {
 		t.Fatal(err)
 	}
 	mcptest.Initialize(t, gateway, registration)
-	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads} {
+	for _, name := range []string{mcp.ToolGetPullRequest, mcp.ToolListReviewThreads} {
 		response := httptest.NewRecorder()
 		gateway.ServeHTTP(response, mcptest.RPCRequest(t, registration, mcp.ProtocolVersion, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":%q,"arguments":{}}}`, name)))
 		if !strings.Contains(response.Body.String(), `"isError":true`) || strings.Contains(response.Body.String(), "no_pr_target") {

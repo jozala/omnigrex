@@ -68,6 +68,24 @@ jobs:
       - name: Run pinned dead-code gate
         run: sh scripts/deadcode.sh go run golang.org/x/tools/cmd/deadcode@v0.50.0
 
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.2'
+
+      - name: Check the UI
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+
+      - name: Run the UI's browser suite
+        working-directory: ui
+        run: |
+          npm run build
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:browser
+
       - name: Build test timing tool
         run: go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings
 

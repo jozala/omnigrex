@@ -126,7 +126,7 @@ func TestOperationalLogAdaptersExposeSafeAgentTurnEvidence(t *testing.T) {
 	if err := sink.Emit(context.Background(), agentevent.AgentEvent{
 		AssignmentID: "assignment-1", AgentSessionID: "session-1", TurnID: "turn-1",
 		Kind: "tool_call_update", Metadata: agentevent.OperationalMetadata{
-			ToolCallID: "successful-call", ToolName: "omnigrex_get_issue", Status: "completed",
+			ToolCallID: "successful-call", ToolName: "omnigrex_get_work_item", Status: "completed",
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -150,8 +150,8 @@ func TestOperationalLogAdaptersExposeSafeAgentTurnEvidence(t *testing.T) {
 
 func TestAgentEventLogFallbackDoesNotChangeMetadataOrSuccessfulUpdates(t *testing.T) {
 	for _, test := range []struct{ status, tool, want string }{
-		{"failed", "omnigrex_get_issue", "unclassified"},
-		{"completed", "omnigrex_get_issue", ""},
+		{"failed", "omnigrex_get_work_item", "unclassified"},
+		{"completed", "omnigrex_get_work_item", ""},
 		{"failed", "local_tool", ""},
 	} {
 		t.Run(test.status+test.tool, func(t *testing.T) {

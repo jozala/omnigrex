@@ -123,8 +123,8 @@ func indicatorNamed(indicators []indicatorLabel, label string) (indicatorLabel, 
 	return indicators[index], true
 }
 
-// validateActionLabels checks the labels of a list of actions, those of its
-// new Issues included: none is a label that Omnigrex owns, such as a
+// validateActionLabels checks the labels of a list of actions, those of the
+// Issues of new Work Items included: none is a label that Omnigrex owns, such as a
 // binding label, which Omnigrex cannot add itself since the events it
 // authors are ignored (M6-Q10), or an indicator label, in any case.
 func validateActionLabels(owner string, actions []definition.Action, indicators []indicatorLabel) error {
@@ -150,16 +150,17 @@ func actionLists(stage definition.Stage) [][]definition.Action {
 }
 
 // actionLabels returns the labels of the label actions of a list and the
-// labels of its github_issue_create actions' new Issues.
+// labels of the Issues of the Work Items that its work_item_create actions
+// create.
 func actionLabels(actions []definition.Action) []string {
 	var labels []string
 	for _, action := range actions {
 		switch action.Kind {
 		case ActionLabelAdd, ActionLabelRemove:
 			labels = append(labels, action.Value)
-		case ActionIssueCreate:
+		case definition.ActionWorkItemCreate:
 			// The Definition's schema validated the options.
-			options, _ := decodeIssueCreateOptions(action.Options)
+			options, _ := definition.DecodeCreationOptions(action.Options)
 			labels = append(labels, options.Labels...)
 		}
 	}
@@ -187,4 +188,33 @@ func Labels(parsed definition.Definition) []string {
 	}
 	slices.Sort(labels)
 	return slices.Compact(labels)
+}
+
+// CollaborationKinds returns the kinds of GitHub collaboration that a
+// Definition uses, sorted and without duplicates: github_label as an indicator
+// or a trigger, and the actions that comment and label. They have an effect only
+// for a Work Item with a Linked Issue (UI-Q14).
+func CollaborationKinds(parsed definition.Definition) []string {
+	var kinds []string
+	if len(indicatorLabels(parsed)) != 0 {
+		kinds = append(kinds, IndicatorLabel)
+	}
+	lists := [][]definition.Action{parsed.OnHandoff(), parsed.OnCancel()}
+	for _, stageName := range parsed.StageNames() {
+		stage, _ := parsed.Stage(stageName)
+		for _, trigger := range stage.Triggers() {
+			if trigger.Kind == TriggerLabel {
+				kinds = append(kinds, TriggerLabel)
+			}
+		}
+		lists = append(lists, actionLists(stage)...)
+	}
+	for _, action := range slices.Concat(lists...) {
+		switch action.Kind {
+		case ActionComment, ActionLabelAdd, ActionLabelRemove:
+			kinds = append(kinds, action.Kind)
+		}
+	}
+	slices.Sort(kinds)
+	return slices.Compact(kinds)
 }

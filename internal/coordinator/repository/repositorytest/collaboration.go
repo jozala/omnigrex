@@ -11,6 +11,8 @@ package repositorytest
 //     has an ACTIVE Attempt; otherwise AdmitHumanInput ignores it silently:
 //     it returns the zero Receipt and no error, and records neither an input
 //     nor a receipt, so the intake publishes nothing.
+//   - Repeatable input (M8 slice S4): a refusal of it leaves no receipt, so
+//     the same source may submit it again.
 //   - Routing (C3): a steering message is accepted for the Participant of
 //     the ACTIVE activation of the ACTIVE Attempt, whichever Participant's
 //     Turn was created or prepared last; an answer is accepted for the
@@ -112,7 +114,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -125,7 +127,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it when it is right.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -260,7 +262,7 @@ func (c collaborating) ask(t *testing.T, turn Turn, question string) collaborati
 	t.Helper()
 	questions := []collaboration.Question{{ID: "question-1", Body: question}}
 	operation := turn.Reserve(t, "request_clarification", map[string]any{"questions": []any{map[string]any{"id": "question-1", "body": question}}})
-	round, err := c.repositories.Collaboration.Request(t.Context(), turn.Fence, collaborationWorkItem, operation, questions, nil)
+	round, err := c.repositories.Collaboration.Request(t.Context(), turn.Fence, collaborationWorkItem, operation, "", questions, nil)
 	if err != nil {
 		t.Fatalf("Request() error = %v", err)
 	}
@@ -322,6 +324,45 @@ func RunCollaboration(t *testing.T, binding Binding) {
 		}
 		if state := c.state(t); len(state.Inputs) != 0 || len(state.Receipts) != 0 {
 			t.Errorf("collaboration = %d inputs and %d receipts (%+v), want none", len(state.Inputs), len(state.Receipts), state.Receipts)
+		}
+	})
+	t.Run("ARefusedRepeatableInputLeavesNoReceipt", func(t *testing.T) {
+		// The same source answers R1 before and after it is asked. Only a
+		// refusal of input that is not repeatable is stored, and returned
+		// again.
+		for _, repeatable := range []bool{true, false} {
+			c := collaborate(t, binding, repository.AttemptActive, "development", true)
+			input := collaboration.HumanInput{
+				WorkItemID: collaborationWorkItem, Command: collaboration.Command{Kind: "answer", Target: "R1", Body: "Use Polish."}, At: time.Now(),
+				Actor:      collaboration.Actor{ID: "alice", Name: "alice"},
+				Source:     collaboration.Source{Channel: "omnigrex", ID: fmt.Sprint(4000 + humanSources.Add(1))},
+				Repeatable: repeatable,
+			}
+			admit := func() collaboration.Receipt {
+				t.Helper()
+				receipt, err := c.repositories.Collaboration.AdmitHumanInput(t.Context(), input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return receipt
+			}
+			if refused := admit(); refused.ResponseID != "" || refused.Feedback == "" {
+				t.Fatalf("an answer to no round = %+v, want it refused with feedback", refused)
+			}
+			want := 1
+			if repeatable {
+				want = 0
+			}
+			if receipts := c.state(t).Receipts; len(receipts) != want {
+				t.Errorf("repeatable %t: receipts after the refusal = %+v, want %d", repeatable, receipts, want)
+			}
+			c.ask(t, c.developer, "Which language?")
+			if accepted := admit().ResponseID != ""; accepted != repeatable {
+				t.Errorf("repeatable %t: the same source answered the round: %t", repeatable, accepted)
+			}
+			if inputs := c.state(t).Inputs; len(inputs) != 1-want {
+				t.Errorf("repeatable %t: inputs = %+v, want %d", repeatable, inputs, 1-want)
+			}
 		}
 	})
 	t.Run("SteeringGoesToTheParticipantOfTheActiveActivation", func(t *testing.T) {
@@ -464,4 +505,5 @@ func RunCollaboration(t *testing.T, binding Binding) {
 	runCollaborationIntegrityRound3(t, binding)
 	runCollaborationIntegrityRound4(t, binding)
 	runCollaborationChannels(t, binding)
+	runCollaborationOptions(t, binding)
 }

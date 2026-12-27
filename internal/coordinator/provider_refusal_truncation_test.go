@@ -10,6 +10,7 @@ package coordinator_test
 // b06c474 with the same harness and is recorded here.
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,15 +35,15 @@ func TestALongRefusalReasonIsCutAsTodays(t *testing.T) {
 		}
 		// The reason's 145 runes before the name, and 1855 of its runes:
 		// the reason is cut after its 2000th rune, and "..." follows.
-		wantComments(t, h.developerComments(issue)[before:], []string{published("Omnigrex did not bind this Issue to Workflow `x` and removed the label `omnigrex:workflow:x`: "+
-			"the Workflow Definitions of the default branch do not load: invalid Workflow Definition .omnigrex/workflows/x.yaml: stages.development.profile: \""+
-			strings.Repeat("ż", 1855)+"...", "binding-rejected-d0000000-0000-4000-8000-000000000003")})
+		wantComments(t, h.developerComments(issue)[before:], []string{comment{"Omnigrex did not bind this Issue to Workflow `x` and removed the label `omnigrex:workflow:x`: " +
+			"the Workflow Definitions of the default branch do not load: invalid Workflow Definition .omnigrex/workflows/x.yaml: stages.development.profile: \"" +
+			strings.Repeat("ż", 1855) + "...", "binding-rejected-d0000000-0000-4000-8000-000000000003"}.of("")})
 	})
 }
 
 func wantComments(t *testing.T, got, want []string) {
 	t.Helper()
-	if strings.Join(got, "\x00") != strings.Join(want, "\x00") || len(got) != len(want) {
+	if !slices.Equal(got, want) {
 		t.Errorf("published comments:\n  %s\nwant exactly b06c474's:\n  %s", strings.Join(quoted(got), "\n  "), strings.Join(quoted(want), "\n  "))
 	}
 }

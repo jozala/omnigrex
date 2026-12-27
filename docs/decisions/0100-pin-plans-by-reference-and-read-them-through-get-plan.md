@@ -33,6 +33,8 @@ A general retention policy for closed Work Items, if storage ever matters, would
 2026-12-21: review of the first implementation (M7 slice S6) found that pins taken when `create_work_item` reserves a key narrowed "at creation" (M7-Q34, Q42), since a call that failed before GitHub created the Issue could be called again after a replan; on the orchestrator's direction, this records the rule as built, an elaboration of "at creation" rather than a change.
 A Started Work Item pins the source's chain as it stands for the latest `create_work_item` call that may create its Issue: each such call records the pins before it creates anything, and they are frozen once Omnigrex records the Started Work Item.
 The effect worker that completes a Started Work Item never changes its pins, and a call again that finds an Issue an earlier cut-off call created records its own pins first, since which call created the Issue is not known.
+2026-12-24: a Started Work Item is stored with its pins in one write ([decision 0097](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md)), so the pins are the source's chain at the creation, and the clarification of 2026-12-21 about calls that were cut off no longer applies.
+`get_plan` names Work Items as `W-<n>` instead of their Issues.
 
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0097](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md).

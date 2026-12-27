@@ -131,7 +131,7 @@ func TestALostResponseAtEitherStepOfTheWritePublishesOnce(t *testing.T) {
 func TestPublishRetriesALostWriteOntoItsOpenSidePullRequest(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		milestone := strings.Replace(s7Milestone(""), "path: docs/plans/milestone-{issue}.md", "path: docs/plans/milestone-{issue}-{revision}.md", 1)
+		milestone := strings.Replace(s7Milestone(""), "path: docs/plans/milestone-{work_item}.md", "path: docs/plans/milestone-{work_item}-{revision}.md", 1)
 		run, maintainer, read := s7Run(t, target, milestone, milestonePlanOne)
 		run.Script(dispatcher, scriptedagent.Finish("dispatched", dispatchedSum))
 		publishCommand(run, maintainer)
@@ -155,8 +155,8 @@ func TestPublishRetriesALostWriteOntoItsOpenSidePullRequest(t *testing.T) {
 			t.Errorf("%s outcomes = %q, want P1 and P2 published", publishStage, outcomes)
 		}
 		head := pushedHead(t, run)
-		if got := fileAt(t, run, head, "docs/plans/milestone-1-2.md"); got != milestonePlanTwo {
-			t.Errorf("milestone-1-2.md on the Side Pull Request = %q, want P2", got)
+		if got := fileAt(t, run, head, "docs/plans/milestone-w-1-2.md"); got != milestonePlanTwo {
+			t.Errorf("milestone-w-1-2.md on the Side Pull Request = %q, want P2", got)
 		}
 		if pulls := wantSidePulls(t, run, 1); pulls[0].Number != side.Number || pulls[0].HeadSHA != head {
 			t.Errorf("Side Pull Requests = %+v, want #%d at %s", pulls, side.Number, head)
@@ -321,9 +321,9 @@ func TestAWriteAimedByAStaleListIsBuiltAgainOnTheRecordedHead(t *testing.T) {
 // (M7-Q54).
 func TestAWriteOfANewFileOnAnotherPushedHeadIsTheStagesOwn(t *testing.T) {
 	t.Parallel()
-	const pathThree = "docs/plans/milestone-1-r3.md"
+	const pathThree = "docs/plans/milestone-w-1-r3.md"
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		milestone := strings.Replace(s7Milestone(""), "path: docs/plans/milestone-{issue}.md", "path: docs/plans/milestone-{issue}-r{revision}.md", 1)
+		milestone := strings.Replace(s7Milestone(""), "path: docs/plans/milestone-{work_item}.md", "path: docs/plans/milestone-{work_item}-r{revision}.md", 1)
 		run, read := publishThree(t, target, milestone)
 		wantThreePublished(t, run, read, pathThree)
 	})

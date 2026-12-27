@@ -36,7 +36,7 @@ func (record *PublicationRecord) PublishedReservation() mcp.MutationReservation 
 // by admission, replay, and backend validation.
 func WithoutReservationSignature(toolName string, request json.RawMessage) json.RawMessage {
 	switch toolName {
-	case mcp.ToolRequestClarification, mcp.ToolCommentOnIssue, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview:
+	case mcp.ToolRequestClarification, mcp.ToolPostMessage, mcp.ToolCommentOnPullRequest, mcp.ToolSubmitReview:
 	default:
 		return request
 	}

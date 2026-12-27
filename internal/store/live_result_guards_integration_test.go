@@ -39,7 +39,7 @@ func TestReconcilingAgentTurnNeverPublishes(t *testing.T) {
 	defer cancel()
 	lease := acquireGatewayTurn(t, database, pool, seedAgentSession(t, pool, 1693), "reconciling-owner").Lease
 	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "resolved-after-close", ToolName: "comment_on_issue",
+		OperationID: "resolved-after-close", ToolName: "post_message",
 		Request: json.RawMessage(`{"body":"ambiguous"}`),
 	})
 	if err != nil {

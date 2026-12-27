@@ -31,7 +31,7 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 		t.Fatalf("prepare Agent Turn: %v", err)
 	}
 	executionJob := agentTurnExecutionJob(t, pool, ctx, turn)
-	turnLease, err := acquireFixtureAgentTurn(t, database, pool, ctx, executionJob, turn.ControlRevision, "runtime", 5*time.Second, 1)
+	turnLease, err := acquireFixtureAgentTurn(t, database, pool, ctx, executionJob, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -49,7 +49,7 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 		t.Fatalf("StartMutation() UNKNOWN candidate error = %v", err)
 	}
 	reconciling, err := database.ReserveMutation(ctx, turnLease, store.MutationSpec{
-		OperationID: "github:issue-comment:recovery-context", ToolName: "comment_on_issue",
+		OperationID: "github:issue-comment:recovery-context", ToolName: "post_message",
 		Request: json.RawMessage(`{"body":"status"}`), ExternalService: "github",
 	})
 	if err != nil {
@@ -70,11 +70,11 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RecoverExpiredAgentTurn() error = %v", err)
 	}
-	stopLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "stop-worker", time.Second)
+	stopLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "stop-worker", time.Minute)
 	if err != nil || stopLease == nil {
 		t.Fatalf("ClaimJobKind() stop = (%#v, %v), want lease", stopLease, err)
 	}
-	reconcileLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Second)
+	reconcileLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Minute)
 	if err != nil || reconcileLease == nil {
 		t.Fatalf("ClaimJobKind() reconciliation = (%#v, %v), want lease", reconcileLease, err)
 	}
@@ -93,7 +93,7 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 	if _, err := database.AcknowledgeAgentTurnMutationReconciliationFailure(ctx, *reconcileLease, errors.New("premature reconciliation"), 0); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
 		t.Errorf("AcknowledgeAgentTurnMutationReconciliationFailure() before stop error = %v, want ErrAgentTurnRecoveryUnsettled", err)
 	}
-	if err := database.HeartbeatJob(ctx, *reconcileLease, 2*time.Second); err != nil {
+	if err := database.HeartbeatJob(ctx, *reconcileLease, time.Minute); err != nil {
 		t.Fatalf("HeartbeatJob() while waiting for runtime stop error = %v", err)
 	}
 	stale := *reconcileLease
@@ -148,7 +148,7 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 	}
 
 	time.Sleep(25 * time.Millisecond)
-	second, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Second)
+	second, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Minute)
 	if err != nil || second == nil {
 		t.Fatalf("ClaimJobKind() second reconciliation = (%#v, %v), want lease", second, err)
 	}
@@ -158,7 +158,7 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 	}
 
 	time.Sleep(25 * time.Millisecond)
-	finalLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Second)
+	finalLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Minute)
 	if err != nil || finalLease == nil {
 		t.Fatalf("ClaimJobKind() final reconciliation = (%#v, %v), want lease", finalLease, err)
 	}
@@ -220,7 +220,7 @@ func TestRecoveredSubmitReviewBindsReviewerActor(t *testing.T) {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	executionJob := agentTurnExecutionJob(t, pool, ctx, turn)
-	turnLease, err := acquireFixtureAgentTurn(t, database, pool, ctx, executionJob, turn.ControlRevision, "review-runtime", 5*time.Second, 1)
+	turnLease, err := acquireFixtureAgentTurn(t, database, pool, ctx, executionJob, turn.ControlRevision, "review-runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -250,11 +250,11 @@ func TestRecoveredSubmitReviewBindsReviewerActor(t *testing.T) {
 	if _, err := database.RecoverExpiredAgentTurn(ctx, turn.ID, turn.ExecutionEpoch); err != nil {
 		t.Fatalf("RecoverExpiredAgentTurn() error = %v", err)
 	}
-	stopLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "stop-worker", 5*time.Second)
+	stopLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.StopStaleRuntimeJobKind, "stop-worker", time.Minute)
 	if err != nil || stopLease == nil {
 		t.Fatalf("ClaimJobKind() stop = (%#v, %v), want lease", stopLease, err)
 	}
-	reconcileLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Second)
+	reconcileLease, err := database.ClaimJobKind(ctx, store.AgentTurnRecoveryQueue, store.ReconcileAgentTurnMutationsJobKind, "reconcile-worker", time.Minute)
 	if err != nil || reconcileLease == nil {
 		t.Fatalf("ClaimJobKind() reconciliation = (%#v, %v), want lease", reconcileLease, err)
 	}
@@ -327,7 +327,7 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 	defer cancel()
 	lease := openLiveTurn(t, database, pool, ctx, 341)
 	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "verify-succeeded-missing", ToolName: mcp.ToolCommentOnIssue,
+		OperationID: "verify-succeeded-missing", ToolName: mcp.ToolPostMessage,
 		Request:         json.RawMessage(`{"operation_id":"verify-succeeded-missing","body":"durable"}`),
 		ExternalService: "github", ExternalResourceID: "341:341",
 	})
@@ -360,7 +360,7 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 		t.Fatal(err)
 	}
 	worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(fixtureRecoveries{}), unresolvedMutationReconciler{}, turnexecution.MutationRecoveryWorkerConfig{
-		ClaimOwner: "missing-verification-worker", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
+		ClaimOwner: "missing-verification-worker", LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
 	if err != nil {
@@ -407,7 +407,7 @@ func TestMutationReconciliationIsClaimableOnlyOnceTheRuntimeStopIsDurable(t *tes
 	jobs := database.MutationReconciliationJobs(fixtureRecoveries{})
 	unclaimable := func(when string) {
 		t.Helper()
-		job, claimed, err := jobs.ClaimMutationReconciliation(ctx, "reconcile-worker", time.Second)
+		job, claimed, err := jobs.ClaimMutationReconciliation(ctx, "reconcile-worker", time.Minute)
 		if err != nil || claimed || job != nil {
 			t.Fatalf("ClaimMutationReconciliation() %s = (%v, %t, %v), want nothing claimable", when, job, claimed, err)
 		}
@@ -427,7 +427,7 @@ func TestMutationReconciliationIsClaimableOnlyOnceTheRuntimeStopIsDurable(t *tes
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() error = %v", err)
 	}
-	job, claimed, err := jobs.ClaimMutationReconciliation(ctx, "reconcile-worker", time.Second)
+	job, claimed, err := jobs.ClaimMutationReconciliation(ctx, "reconcile-worker", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("ClaimMutationReconciliation() after the stop = (%t, %v), want the job claimed", claimed, err)
 	}
@@ -445,7 +445,7 @@ func recoveredWithSucceededMutation(t *testing.T, database *store.Store, pool *p
 	lease := openLiveTurn(t, database, pool, ctx, number)
 	operation := fmt.Sprintf("reconcile-after-stop-%d", number)
 	mutation, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: operation, ToolName: mcp.ToolCommentOnIssue,
+		OperationID: operation, ToolName: mcp.ToolPostMessage,
 		Request:         json.RawMessage(fmt.Sprintf(`{"operation_id":%q,"body":"durable"}`, operation)),
 		ExternalService: "github", ExternalResourceID: fmt.Sprintf("%d:%d", number, number),
 	})
@@ -530,7 +530,7 @@ func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
 	defer cancel()
 	lease := openLiveTurn(t, databases[0], pool, ctx, 342)
 	mutation, err := databases[0].ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "verify-succeeded-concurrently", ToolName: mcp.ToolCommentOnIssue,
+		OperationID: "verify-succeeded-concurrently", ToolName: mcp.ToolPostMessage,
 		Request:         json.RawMessage(`{"operation_id":"verify-succeeded-concurrently","body":"durable"}`),
 		ExternalService: "github", ExternalResourceID: "342:342",
 	})
@@ -562,7 +562,7 @@ func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
 	var wait sync.WaitGroup
 	for index, database := range databases {
 		worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(fixtureRecoveries{}), reconciler, turnexecution.MutationRecoveryWorkerConfig{
-			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
+			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
 			IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 		})
 		if err != nil {

@@ -212,7 +212,7 @@ func TestARebindAfterTheReopenAdoptsTheBranchsOpenChangeProposal(t *testing.T) {
 func TestARebindAfterTheReopenOfAMergedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(keptOpen(walkingSkeleton)))
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
@@ -471,7 +471,7 @@ func TestHumanTriggersOnAClosedIssueAreRefusedWithAComment(t *testing.T) {
 var v7ClarifyingRedo = clarifyingWorkflow + `  redo:
     profile: developer
     instructions: Redo the Change Proposal from scratch.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:redo
         reactivates: true
@@ -684,7 +684,7 @@ func TestTheClosureStopsTheRunningActivationsTurn(t *testing.T) {
 // M3: an infrastructure retry is the same Turn request as the one it
 // retries: it works on the head that request froze. Development publishes
 // Pull Request #2; review's Turn crashes after a maintainer pushed to
-// omnigrex/issue-1 while it ran. Its retry checks out the head the crashed
+// omnigrex/w-1 while it ran. Its retry checks out the head the crashed
 // Turn checked out, not the pushed one.
 func TestARetryKeepsTheHeadItsRequestFroze(t *testing.T) {
 	t.Parallel()

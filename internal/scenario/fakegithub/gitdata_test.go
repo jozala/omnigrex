@@ -113,7 +113,7 @@ func TestAnAppUpdatesABranchOnlyAsAFastForward(t *testing.T) {
 	ctx := context.Background()
 	bob := fixture.fake.AddUser("bob", fakegithub.Write)
 	base := fixture.fake.DefaultBranchHead()
-	const branch = "omnigrex/publish/issue-1/publish_plan"
+	const branch = "omnigrex/publish/w-1/publish_plan"
 	create := func(parent, content string) string {
 		commit, err := fixture.client.CreateFileCommit(ctx, fixture.token, owner, repository, githubapi.CommitFileRequest{
 			Parent: parent, Path: "docs/plan.md", Message: "Add the plan", Content: []byte(content),

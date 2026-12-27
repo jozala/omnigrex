@@ -75,6 +75,10 @@ func TestPostgresTurnExecutionConformance(t *testing.T) {
 	runTurnExecutionConformance(t, newPostgresPlatformHarness)
 }
 
+func TestPostgresPublishedHeadConformance(t *testing.T) {
+	runPublishedHeadConformance(t, func(t *testing.T) publishingHarness { return newPostgresPlatformHarness(t).(*postgresPlatformHarness) })
+}
+
 func TestPostgresResultDeliveryConformance(t *testing.T) {
 	runResultDeliveryConformance(t, newPostgresPlatformHarness)
 }
@@ -129,11 +133,16 @@ func newPostgresPlatformHarness(t *testing.T) platformHarness {
 
 func (harness *postgresPlatformHarness) NewSession(t *testing.T) platformSession {
 	t.Helper()
+	return harness.NewSessionOf(t, uuid.NewString())
+}
+
+func (harness *postgresPlatformHarness) NewSessionOf(t *testing.T, owner string) platformSession {
+	t.Helper()
 	sessionID := uuid.NewString()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	if err := harness.database.ProvisionAgentSession(ctx, store.AgentSessionProvision{
-		Owner:         store.Owner{Kind: platformOwnerKind, ID: uuid.NewString()},
+		Owner:         store.Owner{Kind: platformOwnerKind, ID: owner},
 		ParticipantID: uuid.NewString(), SessionID: sessionID, Runtime: platformRuntimeBinding(),
 	}); err != nil {
 		t.Fatalf("ProvisionAgentSession() error = %v", err)
@@ -147,6 +156,16 @@ func (harness *postgresPlatformHarness) Claim(ctx context.Context, owner string,
 		return nil, false, err
 	}
 	return claim.Turn, true, nil
+}
+
+func (harness *postgresPlatformHarness) ClaimBound(t *testing.T) boundExecution {
+	t.Helper()
+	applications := &boundStoreApplications{}
+	claim, claimed, err := harness.database.TurnSource(applications).Claim(t.Context(), "bound-worker", time.Minute, 8)
+	if err != nil || !claimed {
+		t.Fatalf("Claim() = %t, %v, want a runnable Turn", claimed, err)
+	}
+	return boundExecution{Turn: claim.Turn, ledger: applications.Ledger, ports: applications.Ports}
 }
 
 func (harness *postgresPlatformHarness) Deliveries() turnexecution.ResultDeliveries {
@@ -185,6 +204,15 @@ WHERE session.id = $1`, session.ID).Scan(&owner.Kind, &owner.ID); err != nil {
 type inertStoreApplications struct{}
 
 func (inertStoreApplications) Bind(store.TurnExecution) (turnexecution.TurnApplication, error) {
+	return inertApplication{}, nil
+}
+
+// boundStoreApplications is inertStoreApplications that keeps the execution it
+// was bound to.
+type boundStoreApplications struct{ store.TurnExecution }
+
+func (applications *boundStoreApplications) Bind(bound store.TurnExecution) (turnexecution.TurnApplication, error) {
+	applications.TurnExecution = bound
 	return inertApplication{}, nil
 }
 

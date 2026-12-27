@@ -34,7 +34,7 @@ func TestALaggedPullRequestHeadIsReportedForTheReadsAfterAPush(t *testing.T) {
 	if got := read(); got != head {
 		t.Errorf("a read before the head moved = %s, want the head %s", got, head)
 	}
-	moved, err := fixture.fake.PushBranch(bob, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets // moved\n"})
+	moved, err := fixture.fake.PushBranch(bob, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets // moved\n"})
 	fixture.must(err)
 	for index := range 2 {
 		if got := read(); got != head {
@@ -55,7 +55,7 @@ func TestALaggedPullRequestListReportsTheStaleHead(t *testing.T) {
 	bob := fixture.fake.AddUser("bob", fakegithub.Write)
 	list := func() string {
 		var answer []pullHead
-		fixture.call(http.MethodGet, path("/pulls?head="+owner+":omnigrex/issue-1"), nil, &answer)
+		fixture.call(http.MethodGet, path("/pulls?head="+owner+":omnigrex/w-1"), nil, &answer)
 		if len(answer) != 1 {
 			t.Fatalf("listed %d Pull Requests, want one", len(answer))
 		}
@@ -73,7 +73,7 @@ func TestALaggedPullRequestListReportsTheStaleHead(t *testing.T) {
 	if got := list(); got != head {
 		t.Errorf("a list before the head moved = %s, want the head %s", got, head)
 	}
-	moved, err := fixture.fake.PushBranch(bob, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets // moved\n"})
+	moved, err := fixture.fake.PushBranch(bob, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets // moved\n"})
 	fixture.must(err)
 	if got := single(); got != moved {
 		t.Errorf("the single Pull Request after the push = %s, want the moved head %s", got, moved)

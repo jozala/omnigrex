@@ -20,7 +20,7 @@ func (provider appJWTProviderFunc) AppJWT(ctx context.Context) (string, error) {
 
 type installationTokenRequesterFunc func(context.Context, string, int64) (githubapi.InstallationToken, error)
 
-func (requester installationTokenRequesterFunc) CreateInstallationToken(ctx context.Context, jwt string, installationID int64) (githubapi.InstallationToken, error) {
+func (requester installationTokenRequesterFunc) CreateInstallationToken(ctx context.Context, jwt string, installationID int64, _ ...int64) (githubapi.InstallationToken, error) {
 	return requester(ctx, jwt, installationID)
 }
 
@@ -75,15 +75,15 @@ func TestInstallationTokenCacheCachesByInstallationAndRefreshesBeforeExpiry(t *t
 		clock,
 	)
 
-	first, err := cache.Token(context.Background(), 41)
+	first, err := cache.RepositoryToken(context.Background(), 41, 0)
 	if err != nil {
 		t.Fatalf("Token() error = %v", err)
 	}
-	again, err := cache.Token(context.Background(), 41)
+	again, err := cache.RepositoryToken(context.Background(), 41, 0)
 	if err != nil {
 		t.Fatalf("cached Token() error = %v", err)
 	}
-	other, err := cache.Token(context.Background(), 42)
+	other, err := cache.RepositoryToken(context.Background(), 42, 0)
 	if err != nil {
 		t.Fatalf("other installation Token() error = %v", err)
 	}
@@ -95,7 +95,7 @@ func TestInstallationTokenCacheCachesByInstallationAndRefreshesBeforeExpiry(t *t
 	}
 
 	clock.Set(now.Add(9*time.Minute + time.Second))
-	refreshed, err := cache.Token(context.Background(), 41)
+	refreshed, err := cache.RepositoryToken(context.Background(), 41, 0)
 	if err != nil {
 		t.Fatalf("refresh Token() error = %v", err)
 	}
@@ -105,6 +105,38 @@ func TestInstallationTokenCacheCachesByInstallationAndRefreshesBeforeExpiry(t *t
 	if requestCalls != 3 || jwtCalls != 3 {
 		t.Errorf("calls after refresh = requester %d, JWT %d; want 3 each", requestCalls, jwtCalls)
 	}
+}
+
+// A token for one repository serves no other one, and neither does the token for
+// all repositories of the installation serve a caller that wants a limited one.
+func TestInstallationTokensAreCachedPerRepository(t *testing.T) {
+	clock := &mutableClock{now: time.Date(2026, time.September, 2, 12, 0, 0, 0, time.UTC)}
+	var requested []string
+	cache := githubapi.NewInstallationTokenCache(
+		appJWTProviderFunc(func(context.Context) (string, error) { return "app-jwt", nil }),
+		limitedTokenRequesterFunc(func(installationID int64, repositoryIDs []int64) (githubapi.InstallationToken, error) {
+			token := fmt.Sprintf("%d%v", installationID, repositoryIDs)
+			requested = append(requested, token)
+			return githubapi.InstallationToken{Token: token, ExpiresAt: clock.Now().Add(time.Hour)}, nil
+		}),
+		clock,
+	)
+	for range 2 {
+		for repositoryID, want := range map[int64]string{0: "41[]", 7: "41[7]", 8: "41[8]"} {
+			if token, err := cache.RepositoryToken(t.Context(), 41, repositoryID); err != nil || token != want {
+				t.Errorf("RepositoryToken(41, %d) = %q, %v, want %q", repositoryID, token, err, want)
+			}
+		}
+	}
+	if len(requested) != 3 {
+		t.Errorf("requested %q, want each token once", requested)
+	}
+}
+
+type limitedTokenRequesterFunc func(installationID int64, repositoryIDs []int64) (githubapi.InstallationToken, error)
+
+func (requester limitedTokenRequesterFunc) CreateInstallationToken(_ context.Context, _ string, installationID int64, repositoryIDs ...int64) (githubapi.InstallationToken, error) {
+	return requester(installationID, repositoryIDs)
 }
 
 func TestInstallationTokenCacheCollapsesConcurrentRequests(t *testing.T) {
@@ -129,7 +161,7 @@ func TestInstallationTokenCacheCollapsesConcurrentRequests(t *testing.T) {
 	errorsFound := make(chan error, callers)
 	for range callers {
 		go func() {
-			token, err := cache.Token(context.Background(), 91)
+			token, err := cache.RepositoryToken(context.Background(), 91, 0)
 			results <- token
 			errorsFound <- err
 		}()
@@ -164,7 +196,7 @@ func TestInstallationTokenCacheWaitCanBeCanceled(t *testing.T) {
 	)
 	first := make(chan error, 1)
 	go func() {
-		_, err := cache.Token(context.Background(), 91)
+		_, err := cache.RepositoryToken(context.Background(), 91, 0)
 		first <- err
 	}()
 	<-started
@@ -173,7 +205,7 @@ func TestInstallationTokenCacheWaitCanBeCanceled(t *testing.T) {
 	waitingContext := &observedContext{Context: baseContext, checked: make(chan struct{})}
 	waiting := make(chan error, 1)
 	go func() {
-		_, err := cache.Token(waitingContext, 91)
+		_, err := cache.RepositoryToken(waitingContext, 91, 0)
 		waiting <- err
 	}()
 	<-waitingContext.checked
@@ -209,10 +241,10 @@ func TestInstallationTokenCacheDoesNotCacheErrors(t *testing.T) {
 		fixedClock{now: now},
 	)
 
-	if _, err := cache.Token(context.Background(), 91); err == nil {
+	if _, err := cache.RepositoryToken(context.Background(), 91, 0); err == nil {
 		t.Fatal("first Token() error = nil, want temporary failure")
 	}
-	token, err := cache.Token(context.Background(), 91)
+	token, err := cache.RepositoryToken(context.Background(), 91, 0)
 	if err != nil {
 		t.Fatalf("second Token() error = %v", err)
 	}
@@ -236,10 +268,10 @@ func TestInstallationTokenCacheRejectsAndDoesNotCacheInvalidTokens(t *testing.T)
 		fixedClock{now: now},
 	)
 
-	if _, err := cache.Token(context.Background(), 91); !errors.Is(err, githubapi.ErrInvalidInstallationToken) {
+	if _, err := cache.RepositoryToken(context.Background(), 91, 0); !errors.Is(err, githubapi.ErrInvalidInstallationToken) {
 		t.Fatalf("first Token() error = %v, want ErrInvalidInstallationToken", err)
 	}
-	token, err := cache.Token(context.Background(), 91)
+	token, err := cache.RepositoryToken(context.Background(), 91, 0)
 	if err != nil {
 		t.Fatalf("second Token() error = %v", err)
 	}
@@ -264,11 +296,11 @@ func TestInstallationTokenCachesKeepDeveloperAndReviewerCredentialsSeparate(t *t
 		fixedClock{now: now},
 	)
 
-	developerToken, err := developer.Token(context.Background(), 91)
+	developerToken, err := developer.RepositoryToken(context.Background(), 91, 0)
 	if err != nil {
 		t.Fatalf("developer Token() error = %v", err)
 	}
-	reviewerToken, err := reviewer.Token(context.Background(), 91)
+	reviewerToken, err := reviewer.RepositoryToken(context.Background(), 91, 0)
 	if err != nil {
 		t.Fatalf("reviewer Token() error = %v", err)
 	}

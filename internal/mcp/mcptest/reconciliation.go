@@ -25,13 +25,13 @@ const (
 // recovery binding reads. OwnerID is the opaque owner correlation that
 // operation markers carry.
 type RecoveredTurn struct {
-	OwnerID         string
-	Role            role.ID
-	Repository      mcpgithub.RepositoryScope
-	Issue           mcpgithub.IssueScope
-	ChangeProposal  *RecoveredChangeProposal
-	ReviewerActorID int64
-	Turn            RecoveredTurnPin
+	OwnerID        string
+	Role           role.ID
+	Repository     mcpgithub.RepositoryScope
+	WorkItem       string
+	Issue          mcpgithub.IssueScope
+	ChangeProposal *RecoveredChangeProposal
+	Turn           RecoveredTurnPin
 }
 
 // RecoveredChangeProposal is the current Change Proposal of a recovered Turn.
@@ -73,6 +73,9 @@ type Reconciler struct {
 	gateway  *mcp.Gateway
 	policies role.PolicyCatalog
 	ledger   clarification.RecoveryLedger
+	// Conversation takes the messages of the comments and the reviews it
+	// finds, or nil to keep none.
+	Conversation mcpgithub.ConversationPorts
 }
 
 // NewRecoveryReconciler composes the GitHub and clarification groups behind
@@ -119,8 +122,8 @@ func NewReconciler(t *testing.T, api mcpgithub.GitHubAPI, publications mcpgithub
 // through the gateway. It returns every gateway error unchanged.
 func (reconciler *Reconciler) Reconcile(ctx context.Context, turn RecoveredTurn, record mcpgithub.PublicationRecord) (mcp.MutationReconciliation, error) {
 	recovered := mcpgithub.Recovery{
-		WorkflowID: turn.OwnerID, Role: turn.Role, Repository: turn.Repository, Issue: turn.Issue,
-		TurnChangeProposalID: turn.Turn.ChangeProposalID, ExpectedHeadSHA: turn.Turn.ExpectedHeadSHA, ReviewerActorID: turn.ReviewerActorID,
+		WorkflowID: turn.OwnerID, Role: turn.Role, Repository: turn.Repository, WorkItem: turn.WorkItem, Issue: turn.Issue,
+		TurnChangeProposalID: turn.Turn.ChangeProposalID, ExpectedHeadSHA: turn.Turn.ExpectedHeadSHA,
 	}
 	if proposal := turn.ChangeProposal; proposal != nil {
 		recovered.ChangeProposal = &mcpgithub.RecoveredChangeProposal{
@@ -138,7 +141,7 @@ func (reconciler *Reconciler) Reconcile(ctx context.Context, turn RecoveredTurn,
 			AgentParticipantID: key.AssignmentID, AgentSessionID: key.AgentSessionID, AgentTurnID: key.AgentTurnID, ExecutionEpoch: key.ExecutionEpoch,
 			Correlation: Correlation(turn.OwnerID, turn.Role), Context: RecoveryContext{GitHub: recovered},
 		},
-		Ports:        recoveryPorts{authority: execution.TurnAuthority{Key: key}, ledger: reconciler.ledger, record: record},
+		Ports:        recoveryPorts{authority: execution.TurnAuthority{Key: key}, ledger: reconciler.ledger, record: record, conversation: reconciler.Conversation},
 		AllowedTools: mcpgithub.RecoveryGrant(reconciler.policies, turn.Role),
 	}, record.MutationReservation)
 }
@@ -168,14 +171,31 @@ type recoveryPorts struct {
 	authority execution.TurnAuthority
 	ledger    clarification.RecoveryLedger
 	record    mcpgithub.PublicationRecord
+	// conversation is Reconciler.Conversation.
+	conversation mcpgithub.ConversationPorts
 }
 
 var (
 	_ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
 	_ clarification.RecoveryPorts      = recoveryPorts{}
+	_ mcpgithub.ConversationPorts      = recoveryPorts{}
 )
 
 func (ports recoveryPorts) Authority() execution.TurnAuthority { return ports.authority }
+
+func (ports recoveryPorts) RecordMessage(ctx context.Context, operation, text string, pullRequest int64) error {
+	if ports.conversation == nil {
+		return nil
+	}
+	return ports.conversation.RecordMessage(ctx, operation, text, pullRequest)
+}
+
+func (ports recoveryPorts) RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	if ports.conversation == nil {
+		return nil
+	}
+	return ports.conversation.RecordNativeReview(ctx, operation, review, pullRequest)
+}
 
 func (ports recoveryPorts) CollaborationLedger() clarification.RecoveryLedger { return ports.ledger }
 
@@ -188,10 +208,11 @@ func ReconciliationContext() RecoveredTurn {
 	return RecoveredTurn{
 		OwnerID: "workflow-1", Role: role.Developer,
 		Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+		WorkItem:   "W-7",
 		Issue:      mcpgithub.IssueScope{ID: 456, Number: 12},
 		ChangeProposal: &RecoveredChangeProposal{
 			ID: "proposal-1", PullRequestID: 654, PullRequestNumber: 23, BaseRef: "main",
-			BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/issue-12", HeadSHA: HeadSHA,
+			BaseSHA: "1123456789abcdef0123456789abcdef01234567", HeadRef: "omnigrex/w-7", HeadSHA: HeadSHA,
 		},
 		Turn: RecoveredTurnPin{
 			ID: "turn-1", AgentParticipantID: "assignment-1", ExecutionEpoch: 4, ChangeProposalID: "proposal-1", ExpectedHeadSHA: HeadSHA,
@@ -287,10 +308,6 @@ func (api *ReconciliationGitHub) GetCheckRuns(ctx context.Context, credential, o
 
 func (api *ReconciliationGitHub) OpenPullRequest(ctx context.Context, credential, owner, repository string, request githubapi.OpenPullRequestRequest) (githubapi.PullRequest, error) {
 	return api.Backend().OpenPullRequest(ctx, credential, owner, repository, request)
-}
-
-func (api *ReconciliationGitHub) CreateIssueComment(ctx context.Context, credential, owner, repository string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {
-	return api.Backend().CreateIssueComment(ctx, credential, owner, repository, number, request)
 }
 
 func (api *ReconciliationGitHub) CreatePullRequestComment(ctx context.Context, credential, owner, repository string, number int, request githubapi.CommentRequest) (githubapi.IssueComment, error) {

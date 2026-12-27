@@ -47,7 +47,7 @@ for (const file of files) {
 const errors = [];
 const homepage = html.get('/');
 if (homepage?.roles.join(',') !== 'Planner,Developer,Reviewer,Your call') errors.push('Homepage must present Planner, Developer, Reviewer, and human decision in order');
-if (!homepage?.preview.includes('omnigrex:run') || !/questions/i.test(homepage.preview)) errors.push('Homepage flow must start planning and questions from omnigrex:run');
+if (!/work item/i.test(homepage?.preview ?? '') || !homepage.preview.includes('planned-development') || !/questions/i.test(homepage.preview)) errors.push('Homepage flow must lead from a Work Item through the questions of planned-development');
 if (/font license/i.test(homepage?.footer ?? '')) errors.push('Font attribution must not be a homepage footer navigation item');
 if (/GitHub Apps|PostgreSQL|Pi Runtime Process|Linux\/KVM/i.test(homepage?.main ?? '')) errors.push('Homepage contains low-level implementation details');
 for (const [route, page] of html) {

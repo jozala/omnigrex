@@ -240,7 +240,7 @@ func TestRecoveredNeverStartedProofRejectsConflictingEvidence(t *testing.T) {
 				if err := database.OpenMutationAdmission(ctx, lease); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "comment_on_issue", OperationID: "never-started-conflict", Request: json.RawMessage(`{}`)}); err != nil {
+				if _, err := database.ReserveMutation(ctx, lease, store.MutationSpec{ToolName: "post_message", OperationID: "never-started-conflict", Request: json.RawMessage(`{}`)}); err != nil {
 					t.Fatal(err)
 				}
 				// Isolate the durable invocation check from the counter check.

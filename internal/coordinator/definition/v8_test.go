@@ -336,39 +336,41 @@ func TestTheSnapshotHoldsTheDescriptionsAndTheActionOptions(t *testing.T) {
 	}
 }
 
-// The legacy-equivalent template (plan section 6.4, V8 brief): every agent
-// outcome describes when to declare it, and the on_handoff comment explains
-// every Human Handoff with its cause and the agent's output.
-func TestTheTemplateDescribesItsOutcomesAndExplainsItsHandoffs(t *testing.T) {
-	var document struct {
-		OnHandoff []map[string]any `yaml:"on_handoff"`
-		Stages    map[string]struct {
-			Kind     string                    `yaml:"kind"`
-			Outcomes map[string]map[string]any `yaml:"outcomes"`
-		} `yaml:"stages"`
-	}
-	if err := yaml.Unmarshal(repositoryFile(t, templatePath), &document); err != nil {
-		t.Fatal(err)
-	}
-	for stageName, stage := range document.Stages {
-		if stage.Kind != "" && stage.Kind != "agent" {
-			continue
+// The shipped templates (plan section 6.4, V8 brief): every agent outcome
+// describes when to declare it, and none comments on a Human Handoff itself,
+// since Omnigrex mirrors the notice with the cause and the agent's output
+// (UI-Q33).
+func TestTheTemplatesDescribeTheirOutcomesAndLeaveTheHandoffNoticeToOmnigrex(t *testing.T) {
+	for _, name := range []string{"development", "planning", "planned-development", "milestone", "slice"} {
+		path := ".omnigrex/workflows/" + name + ".yaml"
+		var document struct {
+			OnHandoff []map[string]any `yaml:"on_handoff"`
+			Stages    map[string]struct {
+				Kind     string                    `yaml:"kind"`
+				Outcomes map[string]map[string]any `yaml:"outcomes"`
+			} `yaml:"stages"`
 		}
-		for outcomeName, outcome := range stage.Outcomes {
-			if description, _ := outcome["description"].(string); strings.TrimSpace(description) == "" {
-				t.Errorf("the template's outcome %s of Stage %s has no description", outcomeName, stageName)
+		if err := yaml.Unmarshal(repositoryFile(t, path), &document); err != nil {
+			t.Fatal(err)
+		}
+		for stageName, stage := range document.Stages {
+			if stage.Kind != "" && stage.Kind != "agent" {
+				continue
+			}
+			for outcomeName, outcome := range stage.Outcomes {
+				if description, _ := outcome["description"].(string); strings.TrimSpace(description) == "" {
+					t.Errorf("%s: the outcome %s of Stage %s has no description", name, outcomeName, stageName)
+				}
 			}
 		}
-	}
-	explained := false
-	for _, action := range document.OnHandoff {
-		comment, _ := action["github_comment"].(map[string]any)
-		if comment["include_handoff_cause"] == true && comment["include_agent_output"] == true {
-			explained = true
+		for _, action := range document.OnHandoff {
+			if _, comments := action["github_comment"]; comments {
+				t.Errorf("%s: on_handoff %v comments beside the mirrored notice", name, document.OnHandoff)
+			}
 		}
+		if got, want := len(document.OnHandoff), map[string]int{"slice": 1}[name]; got != want {
+			t.Errorf("%s: on_handoff has %d actions, want %d", name, got, want)
+		}
+		mustParse(t, path, string(repositoryFile(t, path)))
 	}
-	if !explained {
-		t.Errorf("the template's on_handoff %v has no github_comment with include_handoff_cause and include_agent_output", document.OnHandoff)
-	}
-	mustParse(t, templatePath, string(repositoryFile(t, templatePath)))
 }

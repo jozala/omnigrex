@@ -17,13 +17,13 @@ import (
 func runDueEffectsInRecordingOrder(t *testing.T, binding Binding) {
 	t.Run("DueEffectsTakesEffectsDueAtOnceInRecordingOrder", func(t *testing.T) {
 		repositories := binding.Open(t)
-		projected := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-a-projection", 1), repository.AttemptActive)
+		projected := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-a-projection", 1), repository.AttemptActive)
 		projected.Projection = repository.Projection{Requested: 1}
 		saved(t, repositories, projected)
 		// Recorded in the reverse of ID order: c, then b, then a.
 		var items []repository.WorkItem
 		for index, id := range []string{"work-item-c", "work-item-b", "work-item-a"} {
-			item := activeAttempt(repositories, t, createWithSubject(t, repositories, id, index+2))
+			item := activeAttempt(repositories, t, createWithIssue(t, repositories, id, index+2))
 			item.Effects = append(item.Effects, effect(id+"-submit", "submit_turn", "", repository.EffectPending))
 			items = append(items, saved(t, repositories, item))
 		}

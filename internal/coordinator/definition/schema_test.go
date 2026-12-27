@@ -98,12 +98,12 @@ func schemaCorpus() map[string]schemaCase {
 		"invalid profile name":    {content: replace("profile: developer", "profile: \"Developer Profile\"")},
 		"non-string instructions": {content: replace("instructions: Implement the Issue and open one Change Proposal.", "instructions: 7")},
 		// V9 (Q17) registers review as an input source, which only a
-		// github_pull_request_review trigger supplies: from the built-in
+		// review trigger supplies: from the built-in
 		// start it is a semantic error, and an unregistered name stays a
 		// schema error.
-		"unknown input source":      {content: replace("inputs: [issue]", "inputs: [pull_request]")},
-		"unsupplied input source":   {content: replace("inputs: [issue]", "inputs: [review]"), semantic: true},
-		"duplicate input":           {content: replace("inputs: [issue]", "inputs: [issue, issue]")},
+		"unknown input source":      {content: replace("inputs: [work_item]", "inputs: [pull_request]")},
+		"unsupplied input source":   {content: replace("inputs: [work_item]", "inputs: [review]"), semantic: true},
+		"duplicate input":           {content: replace("inputs: [work_item]", "inputs: [work_item, work_item]")},
 		"no triggers":               {content: replace("    triggers:\n      - omnigrex_event: workflow.started\n", "")},
 		"empty triggers":            {content: replace("    triggers:\n      - omnigrex_event: workflow.started\n", "    triggers: []\n")},
 		"unregistered trigger":      {content: replace("omnigrex_event: workflow.started", "github_issue_assigned: alice")},
@@ -121,7 +121,7 @@ func schemaCorpus() map[string]schemaCase {
 		// workflow.started provides no Change Proposal; V2 offers the input
 		// source to Stages whose trigger provides one (Q17), so only the
 		// semantic rule rejects it here.
-		"change_proposal input": {content: replace("inputs: [issue]", "inputs: [change_proposal]"), semantic: true},
+		"change_proposal input": {content: replace("inputs: [work_item]", "inputs: [change_proposal]"), semantic: true},
 		// V2 (v2_test.go): the review chain, hooks, Stage status labels, and
 		// actions, and what V2 still rejects.
 		"review chain":           {content: reviewChain, valid: true},
@@ -148,7 +148,7 @@ func schemaCorpus() map[string]schemaCase {
 		"empty Workflow on_handoff hook": {content: replace("version: 1\n", "version: 1\non_handoff: []\n")},
 		"on_handoff event":               {content: replace("version: 1\n", "version: 1\non_handoff: [{ omnigrex_event: work.handed-off }]\n"), semantic: true},
 		"changes requested outcome":      {content: replace("kind: change_proposal_published", "kind: review_changes_requested"), valid: true},
-		"event input of an event":        {content: strings.Replace(reviewChain, "inputs: [issue, change_proposal, event]", "inputs: [event]", 1), valid: true},
+		"event input of an event":        {content: strings.Replace(reviewChain, "inputs: [work_item, change_proposal, event]", "inputs: [event]", 1), valid: true},
 		"review subscribed to nothing":   {content: strings.Replace(reviewChain, "omnigrex_event: proposal.published\n    outcomes", "omnigrex_event: proposal.ready\n    outcomes", 1), semantic: true},
 		// V4 (v4_test.go): the github_checks Stage kind.
 		"CI gate":                          {content: ciGate, valid: true},
@@ -289,7 +289,7 @@ func TestSchemaNamesExactlyTheRegisteredTriggersAndActions(t *testing.T) {
 			t.Errorf("registered kind %s is not in the schema", name)
 		}
 	}
-	for _, name := range []string{"github_label", "github_command", "github_pull_request_review", "github_push", "omnigrex_event", "github_label_add", "github_label_remove", "github_comment"} {
+	for _, name := range []string{"github_label", "omnigrex_action", "review", "github_push", "omnigrex_event", "github_label_add", "github_label_remove", "github_comment"} {
 		if members[name] && !slices.Contains(kinds, name) {
 			t.Errorf("the schema names %s, which no registry holds", name)
 		}

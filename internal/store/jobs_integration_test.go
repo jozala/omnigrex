@@ -31,7 +31,7 @@ func TestJobClaimsAreDistinctAndPriorityOrderedUnderConcurrency(t *testing.T) {
 		})
 	}
 
-	first, err := databases[0].ClaimJobKind(ctx, "workers", "TEST", "priority-worker", time.Second)
+	first, err := databases[0].ClaimJobKind(ctx, "workers", "TEST", "priority-worker", time.Minute)
 	if err != nil || first == nil {
 		t.Fatalf("first ClaimJobKind() = (%#v, %v), want highest-priority job", first, err)
 	}
@@ -48,7 +48,7 @@ func TestJobClaimsAreDistinctAndPriorityOrderedUnderConcurrency(t *testing.T) {
 		go func(index int) {
 			defer wait.Done()
 			<-start
-			claim, err := databases[index%len(databases)].ClaimJobKind(ctx, "workers", "TEST", "worker", time.Second)
+			claim, err := databases[index%len(databases)].ClaimJobKind(ctx, "workers", "TEST", "worker", time.Minute)
 			claims <- claim
 			errs <- err
 		}(index)
@@ -88,11 +88,11 @@ func TestClaimJobKindLeavesOtherQueueKindsAvailable(t *testing.T) {
 		insertJob(t, pool, ctx, seed)
 	}
 
-	target, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "target-worker", time.Second)
+	target, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "target-worker", time.Minute)
 	if err != nil || target == nil || target.Kind != "TARGET_ACTION" {
 		t.Fatalf("ClaimJobKind() = (%#v, %v), want TARGET_ACTION", target, err)
 	}
-	other, err := database[0].ClaimJobKind(ctx, "workflow", "OTHER_ACTION", "other-worker", time.Second)
+	other, err := database[0].ClaimJobKind(ctx, "workflow", "OTHER_ACTION", "other-worker", time.Minute)
 	if err != nil || other == nil || other.Kind != "OTHER_ACTION" {
 		t.Fatalf("ClaimJobKind() after filtered claim = (%#v, %v), want OTHER_ACTION", other, err)
 	}
@@ -117,7 +117,7 @@ func TestClaimJobKindOnlyReclaimsMatchingExpiredKinds(t *testing.T) {
 	}
 	time.Sleep(75 * time.Millisecond)
 
-	reclaimed, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "replacement", time.Second)
+	reclaimed, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "replacement", time.Minute)
 	if err != nil || reclaimed == nil || reclaimed.ID != first.ID || reclaimed.Attempt != 2 {
 		t.Fatalf("replacement ClaimJobKind() = (%#v, %v), want TARGET_ACTION attempt 2", reclaimed, err)
 	}
@@ -134,14 +134,14 @@ func TestJobFailureRetriesThenExhaustsAttempts(t *testing.T) {
 	jobID := insertJob(t, pool, ctx, jobSeed{
 		Queue: "retry", Kind: "TEST", Payload: json.RawMessage(`{}`), MaxAttempts: 2, IdempotencyKey: "retry-exhaustion",
 	})
-	first, err := database[0].ClaimJobKind(ctx, "retry", "TEST", "worker-a", time.Second)
+	first, err := database[0].ClaimJobKind(ctx, "retry", "TEST", "worker-a", time.Minute)
 	if err != nil || first == nil {
 		t.Fatalf("first ClaimJobKind() = (%#v, %v), want lease", first, err)
 	}
 	if err := database[0].FailJob(ctx, *first, errors.New("temporary"), true, 0); err != nil {
 		t.Fatalf("first FailJob() error = %v", err)
 	}
-	second, err := database[0].ClaimJobKind(ctx, "retry", "TEST", "worker-b", time.Second)
+	second, err := database[0].ClaimJobKind(ctx, "retry", "TEST", "worker-b", time.Minute)
 	if err != nil || second == nil {
 		t.Fatalf("second ClaimJobKind() = (%#v, %v), want retry lease", second, err)
 	}
@@ -151,7 +151,7 @@ func TestJobFailureRetriesThenExhaustsAttempts(t *testing.T) {
 	if err := database[0].FailJob(ctx, *second, errors.New("still broken"), true, 0); err != nil {
 		t.Fatalf("second FailJob() error = %v", err)
 	}
-	if claim, err := database[0].ClaimJobKind(ctx, "retry", "TEST", "worker-c", time.Second); err != nil || claim != nil {
+	if claim, err := database[0].ClaimJobKind(ctx, "retry", "TEST", "worker-c", time.Minute); err != nil || claim != nil {
 		t.Errorf("ClaimJobKind() after exhaustion = (%#v, %v), want (nil, nil)", claim, err)
 	}
 	got := readStoredJob(t, pool, ctx, jobID)
@@ -172,7 +172,7 @@ func TestJobExpiredWorkerIsRecoveredAndFenced(t *testing.T) {
 		t.Fatalf("first ClaimJobKind() = (%#v, %v), want lease", deadWorker, err)
 	}
 	time.Sleep(90 * time.Millisecond)
-	recovered, err := database[0].ClaimJobKind(ctx, "recovery", "TEST", "replacement", time.Second)
+	recovered, err := database[0].ClaimJobKind(ctx, "recovery", "TEST", "replacement", time.Minute)
 	if err != nil || recovered == nil {
 		t.Fatalf("recovery ClaimJobKind() = (%#v, %v), want lease", recovered, err)
 	}
@@ -194,20 +194,19 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	jobID := insertJob(t, pool, ctx, jobSeed{
 		Queue: "heartbeat", Kind: "TEST", Payload: json.RawMessage(`{}`), MaxAttempts: 1, IdempotencyKey: "heartbeat-fence",
 	})
-	lease, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "worker", 80*time.Millisecond)
+	lease, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "worker", time.Minute)
 	if err != nil || lease == nil {
 		t.Fatalf("ClaimJobKind() = (%#v, %v), want lease", lease, err)
 	}
-	time.Sleep(40 * time.Millisecond)
-	if err := database[0].HeartbeatJob(ctx, *lease, 180*time.Millisecond); err != nil {
+	if err := database[0].HeartbeatJob(ctx, *lease, time.Hour); err != nil {
 		t.Fatalf("HeartbeatJob() error = %v", err)
 	}
-	time.Sleep(70 * time.Millisecond)
-	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Second); err != nil || reclaimed != nil {
+	passLeaseTime(t, pool, ctx, *lease, 2*time.Minute)
+	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Minute); err != nil || reclaimed != nil {
 		t.Errorf("ClaimJobKind() during renewed lease = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
-	time.Sleep(130 * time.Millisecond)
-	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Second); err != nil || reclaimed != nil {
+	passLeaseTime(t, pool, ctx, *lease, time.Hour)
+	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Minute); err != nil || reclaimed != nil {
 		t.Fatalf("ClaimJobKind() after final expiry = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
 	got := readStoredJob(t, pool, ctx, jobID)
@@ -216,6 +215,20 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	}
 	if err := database[0].HeartbeatJob(ctx, *lease, time.Second); !errors.Is(err, store.ErrJobLeaseLost) {
 		t.Errorf("HeartbeatJob() after reclaim error = %v, want ErrJobLeaseLost", err)
+	}
+}
+
+// passLeaseTime makes elapsed pass for the lease of a Job, so that no test depends on
+// how fast it runs.
+func passLeaseTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease store.JobLease, elapsed time.Duration) {
+	t.Helper()
+	for _, query := range []string{
+		`UPDATE jobs SET lease_expires_at = lease_expires_at - $2 * interval '1 second' WHERE id = $1`,
+		`UPDATE job_attempts SET lease_expires_at = lease_expires_at - $2 * interval '1 second' WHERE job_id = $1 AND status = 'LEASED'`,
+	} {
+		if _, err := pool.Exec(ctx, query, lease.ID, elapsed.Seconds()); err != nil {
+			t.Fatalf("pass the time of a Job lease: %v", err)
+		}
 	}
 }
 

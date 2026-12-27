@@ -42,10 +42,6 @@ func (coordinator *Coordinator) ConsumeResult(ctx context.Context) (bool, error)
 	if err != nil || !consumed {
 		return true, err
 	}
-	// The Turn ended, so a create_work_item call of it that left its
-	// Started Work Item unbound is completed at the effect worker's next
-	// run rather than at its next periodic look.
-	coordinator.completion.expedite()
 	if err := coordinator.expedite(ctx, workItem); err != nil {
 		coordinator.config.Logger.WarnContext(ctx, "the Turn submissions of a consumed Turn result were not expedited; the effect worker retries them",
 			"turn_request", requestID, "work_item", workItem, "error", err)
@@ -176,7 +172,7 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 		// a request, so only it reads the head.
 		var head string
 		if declaration != nil && !declaration.Waits() && !declaration.EndsAttempt {
-			if head, err = coordinator.queueHead(ctx, state.item, declaration.Head != ""); err != nil {
+			if head, err = coordinator.queueHead(ctx, coordinator.readsWhenNeeded(ctx, state.item), state.item, declaration.Head != ""); err != nil {
 				return "", err
 			}
 		}
@@ -190,7 +186,7 @@ func (coordinator *Coordinator) settle(ctx context.Context, result turnexecution
 		} else {
 			changed.end(index, declaration, classifyEnding(result.Technical))
 		}
-		_, err = coordinator.saveChange(ctx, item)
+		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			stale++
 			continue

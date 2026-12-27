@@ -66,126 +66,6 @@
         },
         {
           "additionalProperties": false,
-          "description": "A github_issue_create action.",
-          "properties": {
-            "github_issue_create": {
-              "description": "A new Issue created from the Work Item's Issue, linked from it both ways: its body text, or its body text and what of the action context it appends, its title prefix, and its labels (M6-Q10).",
-              "oneOf": [
-                {
-                  "description": "The body text of the new Issue.",
-                  "maxLength": 4096,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "additionalProperties": false,
-                  "description": "The new Issue's body text, what of the action context it appends, the literal prefix of its title, and its labels.",
-                  "minProperties": 1,
-                  "properties": {
-                    "include_agent_output": {
-                      "description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
-                      "type": "boolean"
-                    },
-                    "include_handoff_cause": {
-                      "description": "Whether the comment appends, in on_handoff, the explanation of the Human Handoff's cause with its detail.",
-                      "type": "boolean"
-                    },
-                    "labels": {
-                      "description": "The labels of the new Issue. No binding label omnigrex:workflow:\u003cname\u003e: Omnigrex starts no Workflow itself; a human binds the new Issue.",
-                      "items": {
-                        "description": "A label of the new Issue.",
-                        "maxLength": 50,
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "minItems": 1,
-                      "type": "array",
-                      "uniqueItems": true
-                    },
-                    "redact": {
-                      "description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
-                      "type": "boolean"
-                    },
-                    "text": {
-                      "description": "The body text of the new Issue.",
-                      "maxLength": 4096,
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "title_prefix": {
-                      "description": "The literal text before the Work Item Issue's title in the new Issue's title.",
-                      "maxLength": 64,
-                      "minLength": 1,
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              ]
-            },
-            "ignore_failure": {
-              "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "github_issue_create"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "A github_issue_description_update action.",
-          "properties": {
-            "github_issue_description_update": {
-              "description": "The new description of the Work Item's Issue, which replaces the whole body: its text, or its text, if any, with what of the action context it appends (M6-Q4, Q20).",
-              "oneOf": [
-                {
-                  "description": "The text of the description.",
-                  "maxLength": 4096,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "additionalProperties": false,
-                  "description": "The text of the description, if any, and what of the action context it appends; it must write something.",
-                  "minProperties": 1,
-                  "properties": {
-                    "include_agent_output": {
-                      "description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
-                      "type": "boolean"
-                    },
-                    "include_handoff_cause": {
-                      "description": "Whether the comment appends, in on_handoff, the explanation of the Human Handoff's cause with its detail.",
-                      "type": "boolean"
-                    },
-                    "redact": {
-                      "description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
-                      "type": "boolean"
-                    },
-                    "text": {
-                      "description": "The text of the description.",
-                      "maxLength": 4096,
-                      "minLength": 1,
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                }
-              ]
-            },
-            "ignore_failure": {
-              "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "github_issue_description_update"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
           "description": "A github_label_add action.",
           "properties": {
             "github_label_add": {
@@ -266,6 +146,126 @@
             "omnigrex_event"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A work_item_create action.",
+          "properties": {
+            "ignore_failure": {
+              "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
+              "type": "boolean"
+            },
+            "work_item_create": {
+              "description": "A new Work Item in the same repository, on which nothing runs until somebody starts a Workflow there: its description, or its description, title prefix, and labels (UI-Q29, Q37).",
+              "oneOf": [
+                {
+                  "description": "The text of the new Work Item's description.",
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "The text of the new Work Item's description, if any, what of the action context it appends, the literal prefix of its title, and the labels of its Issue.",
+                  "minProperties": 1,
+                  "properties": {
+                    "include_agent_output": {
+                      "description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
+                      "type": "boolean"
+                    },
+                    "include_handoff_cause": {
+                      "description": "Whether the comment appends, in on_handoff, the explanation of the Human Handoff's cause with its detail.",
+                      "type": "boolean"
+                    },
+                    "labels": {
+                      "description": "The labels of the new Work Item's Issue, which it gets when this Work Item has a Linked Issue. No binding label omnigrex:workflow:\u003cname\u003e: a person starts the Workflow.",
+                      "items": {
+                        "description": "A label of the new Work Item's Issue.",
+                        "maxLength": 50,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    },
+                    "redact": {
+                      "description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "description": "The text of the new Work Item's description.",
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "title_prefix": {
+                      "description": "The literal text before this Work Item's title in the title of the new one.",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "work_item_create"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A work_item_description_update action.",
+          "properties": {
+            "ignore_failure": {
+              "description": "Whether the exhaustion of the action's retries is only recorded, without moving the Work Item to Human Handoff (Q14).",
+              "type": "boolean"
+            },
+            "work_item_description_update": {
+              "description": "The new description of the Work Item, which replaces the whole description: its text, or its text, if any, with what of the action context it appends (UI-Q37).",
+              "oneOf": [
+                {
+                  "description": "The text of the description.",
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "The text of the description, if any, and what of the action context it appends; it must write something.",
+                  "minProperties": 1,
+                  "properties": {
+                    "include_agent_output": {
+                      "description": "Whether the comment appends the agent's output: the declared outcome's Stage output as Markdown when it has one, and otherwise its summary, or in on_handoff those of the blocked outcome that caused the Human Handoff (Q14, M6-Q20).",
+                      "type": "boolean"
+                    },
+                    "include_handoff_cause": {
+                      "description": "Whether the comment appends, in on_handoff, the explanation of the Human Handoff's cause with its detail.",
+                      "type": "boolean"
+                    },
+                    "redact": {
+                      "description": "Whether the appended agent text leaves out the deployment's credentials, which it does unless false (LL3).",
+                      "type": "boolean"
+                    },
+                    "text": {
+                      "description": "The text of the description.",
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "work_item_description_update"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -299,8 +299,8 @@
             "change_proposal",
             "comment",
             "event",
-            "issue",
-            "review"
+            "review",
+            "work_item"
           ],
           "type": "string"
         },
@@ -325,12 +325,12 @@
             },
             {
               "required": [
-                "issue"
+                "review"
               ]
             },
             {
               "required": [
-                "review"
+                "work_item"
               ]
             }
           ],
@@ -344,10 +344,10 @@
             "event": {
               "$ref": "#/$defs/input_options"
             },
-            "issue": {
+            "review": {
               "$ref": "#/$defs/input_options"
             },
-            "review": {
+            "work_item": {
               "$ref": "#/$defs/input_options"
             }
           },
@@ -843,7 +843,7 @@
           "type": "object"
         },
         "message": {
-          "description": "The commit message and Side Pull Request title, with the placeholders {issue}, {source_issue}, and {revision}.",
+          "description": "The commit message and Side Pull Request title, with the placeholders {work_item}, {source_work_item}, and {revision}.",
           "maxLength": 1024,
           "minLength": 1,
           "type": "string"
@@ -886,7 +886,7 @@
           "type": "object"
         },
         "path": {
-          "description": "The repository file the plan is written to, such as docs/plans/milestone-{issue}.md, with the placeholders {issue}, {source_issue}, and {revision}.",
+          "description": "The repository file the plan is written to, such as docs/plans/milestone-{work_item}.md, with the placeholders {work_item}, {source_work_item}, and {revision}.",
           "maxLength": 1024,
           "minLength": 1,
           "type": "string"
@@ -911,21 +911,11 @@
     },
     "trigger": {
       "additionalProperties": false,
-      "description": "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers, or for an omnigrex_event trigger, from.",
+      "description": "One trigger: a single member named after its trigger kind and, for a human trigger, its modifiers, for an omnigrex_event trigger, from, or for an omnigrex_action trigger, description and input.",
       "oneOf": [
         {
           "required": [
-            "github_command"
-          ]
-        },
-        {
-          "required": [
             "github_label"
-          ]
-        },
-        {
-          "required": [
-            "github_pull_request_review"
           ]
         },
         {
@@ -935,18 +925,34 @@
         },
         {
           "required": [
+            "omnigrex_action"
+          ]
+        },
+        {
+          "required": [
             "omnigrex_event"
+          ]
+        },
+        {
+          "required": [
+            "review"
           ]
         }
       ],
       "properties": {
         "actor": {
-          "description": "The lowest repository role that may fire the human trigger (Q16); write without it.",
+          "description": "The lowest repository role with which a person may fire the human trigger on GitHub (Q16); write without it. A Review that a person gives in Omnigrex needs no role: everybody whom its authentication proxy lets in can give one.",
           "enum": [
             "write",
             "maintain",
             "admin"
           ],
+          "type": "string"
+        },
+        "description": {
+          "description": "What the omnigrex_action trigger's action does, for the person who chooses it (UI-Q11); every action needs one.",
+          "maxLength": 300,
+          "minLength": 1,
           "type": "string"
         },
         "from": {
@@ -956,24 +962,10 @@
           ],
           "type": "string"
         },
-        "github_command": {
-          "description": "The command whose comment /omnigrex \u003cname\u003e on the Issue, or on its Change Proposal with on: change_proposal, activates the Stage: a lowercase word of letters, digits, and inner hyphens.",
-          "maxLength": 32,
-          "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
-          "type": "string"
-        },
         "github_label": {
           "description": "The label whose addition to the Issue, or to its Change Proposal with on: change_proposal, activates the Stage.",
           "maxLength": 50,
           "minLength": 1,
-          "type": "string"
-        },
-        "github_pull_request_review": {
-          "description": "The review state whose submission on the Change Proposal activates the Stage.",
-          "enum": [
-            "approved",
-            "changes_requested"
-          ],
           "type": "string"
         },
         "github_push": {
@@ -983,6 +975,21 @@
           ],
           "type": "string"
         },
+        "input": {
+          "description": "Whether the omnigrex_action trigger's action takes a text from the person who runs it (UI-Q11); optional without it.",
+          "enum": [
+            "none",
+            "optional",
+            "required"
+          ],
+          "type": "string"
+        },
+        "omnigrex_action": {
+          "description": "The name of the action with which a person activates the Stage, also as /omnigrex \u003cname\u003e on GitHub: a lowercase word of letters, digits, and inner hyphens.",
+          "maxLength": 32,
+          "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+          "type": "string"
+        },
         "omnigrex_event": {
           "description": "The event that activates the Stage, such as the built-in workflow.started.",
           "maxLength": 128,
@@ -990,7 +997,7 @@
           "type": "string"
         },
         "on": {
-          "description": "Where a github_label or github_command trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal.",
+          "description": "Where a github_label trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal.",
           "enum": [
             "issue",
             "change_proposal"
@@ -1018,6 +1025,14 @@
               "uniqueItems": true
             }
           ]
+        },
+        "review": {
+          "description": "The verdict of a person's Review of the Change Proposal that activates the Stage, given on GitHub, or in Omnigrex, where it needs no repository role.",
+          "enum": [
+            "approved",
+            "changes_requested"
+          ],
+          "type": "string"
         }
       },
       "type": "object"
@@ -1036,8 +1051,12 @@
   "additionalProperties": false,
   "description": "One Workflow of .omnigrex/workflows/\u003cname\u003e.yaml; the file name is the Workflow name.",
   "properties": {
+    "close_on_merge": {
+      "description": "Whether Omnigrex closes the Work Item after its Change Proposal was merged, by a Stage or by a person (UI-Q30); true without it.",
+      "type": "boolean"
+    },
     "on_cancel": {
-      "description": "The actions run in order once when the closure of the Work Item's Issue cancels an active Attempt of the Workflow (Q12, Q19).",
+      "description": "The actions run in order once when an active Attempt of the Workflow is cancelled by closing the Work Item or its Issue, or by the merge of its Change Proposal (Q12, Q19, UI-Q30).",
       "items": {
         "$ref": "#/$defs/action"
       },
@@ -1066,7 +1085,7 @@
       "type": "object"
     },
     "started_by": {
-      "description": "What may start the Workflow (M7-Q23): a human binding entry of the integration provider, such as its binding label, admits a human's binding, and a workflow entry admits the Work Items that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. Without started_by, only a human's binding starts the Workflow.",
+      "description": "What may start the Workflow (M7-Q23): human admits a person, who starts it with its binding label or in the Omnigrex UI (UI-Q38), and a workflow entry admits the Work Items that a Dispatcher of that Workflow starts through create_work_item, at most max_per_source from one Source Work Item. Without started_by, only a person starts the Workflow.",
       "items": {
         "oneOf": [
           {
@@ -1092,9 +1111,9 @@
             "type": "object"
           },
           {
-            "description": "A human's binding starts the Workflow, such as a binding label.",
+            "description": "A person starts the Workflow with its binding label or in the Omnigrex UI.",
             "enum": [
-              "github_label"
+              "human"
             ],
             "type": "string"
           }

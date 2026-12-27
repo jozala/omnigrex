@@ -42,7 +42,7 @@ func (s *State) Records(participant, turn, collection string) []json.RawMessage 
 			// Delivery bookkeeping must not change chunk contents/fingerprints when
 			// the final read commits or when a completed read is retried.
 			in.DeliveryPending = false
-			raw, _ := json.Marshal(in)
+			raw, _ := json.Marshal(s.shown(in))
 			records = append(records, raw)
 		}
 	case "assessment_history":

@@ -27,10 +27,10 @@ package configurabletarget_test
 //     activation starts, or its queued request is dropped, the Developer App
 //     removes the label (consumed), so adding it again fires again (V5
 //     review fix round 1, D9).
-//   - github_command fires on a new Issue comment whose first line is
+//   - the command of an omnigrex_action fires on a new comment whose first line is
 //     "/omnigrex <name>"; it gets no receipt comment (a receipt is the
 //     clarification adapter's, D8).
-//   - github_pull_request_review and github_push fire on the Work Item's
+//   - review and github_push fire on the Work Item's
 //     Change Proposal only, and their request carries the reviewed commit or
 //     the pushed head as its revision, which is the change_proposal input.
 //   - The queue (Q15): at most one activation is active; a request while one
@@ -98,7 +98,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -113,14 +113,14 @@ stages:
 // publication and ends the Attempt; human_fix addresses a human's requested
 // changes; notes and polish run on commands (notes also on the label
 // work:notes) and publish; redo runs on the label work:redo, also from Human
-// Handoff or COMPLETED, or on a maintainer's command, and ends the Attempt.
+// Handoff or COMPLETED, or on a command, and ends the Attempt.
 const v5Triggers = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
 stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -134,7 +134,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
@@ -147,9 +147,9 @@ stages:
   human_fix:
     profile: developer
     instructions: Address the changes a maintainer requested.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published
@@ -158,9 +158,10 @@ stages:
   notes:
     profile: developer
     instructions: Add release notes to the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs notes.
       - github_label: work:notes
     outcomes:
       published:
@@ -170,9 +171,10 @@ stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
-      - github_command: polish
+      - omnigrex_action: polish
+        description: Runs polish.
     outcomes:
       published:
         kind: change_proposal_published
@@ -181,12 +183,12 @@ stages:
   redo:
     profile: developer
     instructions: Redo the Change Proposal from scratch.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:redo
         reactivates: true
-      - github_command: redo
-        actor: maintain
+      - omnigrex_action: redo
+        description: Runs redo.
     outcomes:
       published:
         kind: change_proposal_published
@@ -209,7 +211,7 @@ func v5Setup(definition string) baseline.Setup {
 		Files: map[string]string{
 			".omnigrex/team/developer.md": developerProfile,
 			".omnigrex/team/reviewer.md":  reviewerProfile,
-			".omnigrex/workflows/x.yaml":  withStates(definition, legacyStates),
+			".omnigrex/workflows/x.yaml":  withStates(noticeOnly(definition), legacyStates),
 		},
 	}
 }
@@ -381,10 +383,10 @@ func TestRedirectReactivation(t *testing.T) {
 }
 
 // unauthorized-command-ignored: a trigger command fires only for a User with
-// the trigger's actor policy (Q16). A read-only collaborator's command, a
-// third-party App's, an Omnigrex App's, and a write collaborator's command of
-// a maintain-policy trigger are ignored with no receipt and no Turn; the
-// maintainer's notes command and a maintain collaborator's redo command run.
+// write permission (Q16; an action has no actor policy, UI-Q11). A read-only
+// collaborator's command, a third-party App's, and an Omnigrex App's are
+// ignored with no receipt and no Turn; the maintainer's notes command and a
+// maintain collaborator's redo command run.
 func TestUnauthorizedCommandIgnored(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -395,7 +397,7 @@ func TestUnauthorizedCommandIgnored(t *testing.T) {
 			run.BotComment(scenario.ThirdPartyApp, issue, "/omnigrex notes")
 			run.BotComment(scenario.DeveloperApp, issue, "/omnigrex notes")
 			run.BotComment(scenario.ReviewerApp, issue, "/omnigrex polish")
-			run.Comment(maintainer, issue, "/omnigrex redo")
+			run.Comment(reader, issue, "/omnigrex redo")
 		}))
 		scriptApproval(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)

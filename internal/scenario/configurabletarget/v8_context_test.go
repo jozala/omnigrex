@@ -74,7 +74,7 @@ type actionSpy struct {
 	requests []integration.ActionRequest
 }
 
-func (spy *actionSpy) Act(ctx context.Context, request integration.ActionRequest) error {
+func (spy *actionSpy) Act(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
 	spy.mutex.Lock()
 	spy.requests = append(spy.requests, request)
 	spy.mutex.Unlock()
@@ -238,7 +238,7 @@ func providerRun(t *testing.T) (*scenario.Run, integration.Provider, integration
 	run.Step()
 	settle(run)
 	item := composed.items.workItem(t)
-	return run, provider, integration.WorkItemReference{ID: item.ID, Subject: item.Subject}
+	return run, provider, integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: item.Issue}
 }
 
 // commentRequest builds a github_comment request under key with text and
@@ -268,7 +268,7 @@ func commentRequest(t *testing.T, reference integration.WorkItemReference, key, 
 // of the Developer App comment it posted, the only one with text.
 func actedComment(t *testing.T, run *scenario.Run, provider integration.Provider, request integration.ActionRequest) string {
 	t.Helper()
-	if err := provider.Act(t.Context(), request); err != nil {
+	if _, err := provider.Act(t.Context(), request); err != nil {
 		t.Fatalf("Act(%s) error = %v", request.Key, err)
 	}
 	return onlyComment(t, run, request.Value)

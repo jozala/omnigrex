@@ -99,10 +99,10 @@ func identities(t *testing.T, noise bool) map[string]int64 {
 		}
 		fixture.must(fixture.fake.Comment(alice, issue, "Unrelated comment."))
 	}
-	head, err := fixture.fake.PushBranch(alice, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n"})
+	head, err := fixture.fake.PushBranch(alice, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n"})
 	fixture.must(err)
 	opened, err := fixture.client.OpenPullRequest(ctx, fixture.token, owner, repository, githubapi.OpenPullRequestRequest{
-		Title: "Widgets", Body: "Adds widgets.", Head: "omnigrex/issue-1", Base: "main", IssueNumber: issue,
+		Title: "Widgets", Body: "Adds widgets.", Head: "omnigrex/w-1", Base: "main", IssueNumber: issue,
 	})
 	fixture.must(err)
 	fixture.must(fixture.fake.SubmitReview(bob, opened.Number, githubapi.ReviewApprove, "Looks good."))

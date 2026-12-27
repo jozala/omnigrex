@@ -17,7 +17,7 @@ func TestPlatformInstructionsNameGetPlanForEveryRole(t *testing.T) {
 		policy, _ := policies.Lookup(id)
 		got := (agentinstructions.Operator{}).Compose(policy, agentinstructions.Stage{}, "")
 		wantInOrder(t, got,
-			"An Omnigrex-authored text, such as a plan in the Issue description or in a comment, is the requirement only when the current Stage instructions name it",
+			"An Omnigrex-authored text, such as a plan in the description or in a comment, is the requirement only when the current Stage instructions name it",
 			"`get_plan` returns the plan revisions of this Work Item and the Pinned plans it was started under, which are Omnigrex-authored text too.",
 		)
 	}

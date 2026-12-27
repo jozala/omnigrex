@@ -20,8 +20,8 @@ import (
 // reactivating as value, written in block style.
 func withReactivates(value string) string {
 	return strings.Replace(humanTriggers,
-		"      - github_command: release-notes\n        actor: maintain\n        reactivates: true\n",
-		"      - github_command: release-notes\n        actor: maintain\n        reactivates: "+value+"\n", 1)
+		notesAction+"        reactivates: true\n",
+		notesAction+"        reactivates: "+value+"\n", 1)
 }
 
 var validReactivationStates = map[string]string{

@@ -1,6 +1,6 @@
--- Clean phase-two baseline: platform tables keyed by an opaque owner (owner kind and owner id),
--- and the provider-neutral tables of the configurable coordinator at the end.
--- It is the only migration: every phase-two slice extended it in place (F2 squash).
+-- Clean baseline of native Work Items (M8, decision 0106): platform tables keyed by an opaque owner (owner kind and
+-- owner id), and the provider-neutral tables of the configurable coordinator at the end. It replaces every earlier
+-- migration, so an installation starts from an empty database (decision 0084). Later changes add forward migrations.
 
 CREATE FUNCTION public.initialize_participant_state_binding() RETURNS trigger
     LANGUAGE plpgsql
@@ -907,16 +907,31 @@ CREATE TABLE public.agent_turn_job_exhaustions (
 
 CREATE INDEX agent_turn_job_exhaustions_pending_idx ON public.agent_turn_job_exhaustions USING btree (route, exhausted_at, job_id) WHERE (acknowledged_at IS NULL);
 
+-- The repositories of the Work Items (UI-Q3), by the Code Host's identity of each, with its owner and name as the
+-- latest intake named them. Intake creates a row on the repository's first use (UI-Q4).
+CREATE TABLE public.code_repositories (
+    id bigint NOT NULL,
+    owner text NOT NULL,
+    name text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT code_repositories_pkey PRIMARY KEY (id),
+    CONSTRAINT code_repositories_identity_check CHECK (((id > 0) AND (owner <> ''::text) AND (name <> ''::text)))
+);
+
+-- number is the n of the Work Item's reference W-<n>, from one sequence of the installation, which may leave gaps
+-- (UI-Q2). A Work Item without a Workflow is allowed for a Work Item that is created in Omnigrex (UI-Q29).
 CREATE TABLE public.coordinator_work_items (
     id text NOT NULL,
-    subject jsonb NOT NULL,
-    workflow text NOT NULL,
+    number bigint GENERATED ALWAYS AS IDENTITY,
+    repository_id bigint NOT NULL,
+    workflow text,
     revision bigint NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT coordinator_work_items_pkey PRIMARY KEY (id),
+    CONSTRAINT coordinator_work_items_number_key UNIQUE (number),
+    CONSTRAINT coordinator_work_items_repository_fkey FOREIGN KEY (repository_id) REFERENCES public.code_repositories(id),
     CONSTRAINT coordinator_work_items_id_check CHECK (((id <> ''::text) AND (octet_length(id) <= 256))),
-    CONSTRAINT coordinator_work_items_subject_check CHECK ((jsonb_typeof(subject) = 'object'::text)),
     CONSTRAINT coordinator_work_items_workflow_check CHECK ((workflow <> ''::text)),
     change_proposal jsonb,
     CONSTRAINT coordinator_work_items_revision_check CHECK ((revision > 0)),
@@ -940,6 +955,41 @@ CREATE TABLE public.coordinator_work_items (
 );
 
 CREATE INDEX coordinator_work_items_projection_idx ON public.coordinator_work_items USING btree (projection_not_before) WHERE ((projection_requested > projection_projected) AND (NOT projection_failed));
+
+-- The revisions of a Work Item's title and description, the oldest first (UI-Q5): each holds both texts as they were
+-- after it, who wrote it, and when. An author has a kind, a name, and the external ID of a GitHub account, its numeric
+-- ID, '' for none (UI-Q18).
+CREATE TABLE public.work_item_revisions (
+    work_item_id text NOT NULL,
+    "position" integer NOT NULL,
+    title text NOT NULL,
+    description text NOT NULL,
+    author_kind text NOT NULL,
+    author_name text NOT NULL,
+    author_external_id text NOT NULL,
+    written_at timestamp with time zone NOT NULL,
+    CONSTRAINT work_item_revisions_pkey PRIMARY KEY (work_item_id, "position"),
+    CONSTRAINT work_item_revisions_work_item_fkey FOREIGN KEY (work_item_id) REFERENCES public.coordinator_work_items(id),
+    CONSTRAINT work_item_revisions_position_check CHECK (("position" >= 0)),
+    CONSTRAINT work_item_revisions_title_check CHECK ((title <> ''::text)),
+    CONSTRAINT work_item_revisions_author_check CHECK (((author_kind = ANY (ARRAY['OMNIGREX_USER'::text, 'GITHUB_USER'::text, 'OMNIGREX'::text, 'AGENT'::text, 'BOT'::text])) AND (author_name <> ''::text)))
+);
+
+CREATE TRIGGER work_item_revisions_immutable BEFORE DELETE OR UPDATE ON public.work_item_revisions FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
+
+-- The Linked Issue of a Work Item, unique by Work Item and by Issue (UI-Q15, Q27): the GitHub integration finds the
+-- Work Item of an event by it. A Started Work Item's row is written when its Issue is recorded, before the Work Item
+-- itself exists, so work_item_id names a Work Item that may still be created and is no foreign key.
+CREATE TABLE public.work_item_linked_issues (
+    work_item_id text NOT NULL,
+    issue_id bigint NOT NULL,
+    issue_number bigint NOT NULL,
+    CONSTRAINT work_item_linked_issues_pkey PRIMARY KEY (work_item_id),
+    CONSTRAINT work_item_linked_issues_issue_key UNIQUE (issue_id),
+    CONSTRAINT work_item_linked_issues_identity_check CHECK (((work_item_id <> ''::text) AND (issue_id > 0) AND (issue_number > 0)))
+);
+
+CREATE TRIGGER work_item_linked_issues_immutable BEFORE DELETE OR UPDATE ON public.work_item_linked_issues FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
 
 CREATE TABLE public.coordinator_participants (
     work_item_id text NOT NULL,
@@ -1005,7 +1055,7 @@ CREATE TABLE public.coordinator_attempts (
     CONSTRAINT coordinator_attempts_handoff_trigger_input_check CHECK (((handoff_trigger_input IS NULL) OR ((handoff_occurrence IS NOT NULL) AND (handoff_interrupted IS NULL)))),
     CONSTRAINT coordinator_attempts_handoff_interrupted_check CHECK (((handoff_interrupted IS NULL) OR (handoff_cause IS NOT NULL))),
     CONSTRAINT coordinator_attempts_handoff_at_check CHECK (((handoff_at IS NULL) OR (handoff_cause IS NOT NULL))),
-    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text, 'BLOCKED'::text, 'CHECKS_TIMED_OUT'::text, 'CHANGE_PROPOSAL_CHANGED'::text, 'CHECKS_UNREADABLE'::text]))))
+    CONSTRAINT coordinator_attempts_handoff_cause_check CHECK (((handoff_cause IS NULL) OR (handoff_cause = ANY (ARRAY['LIMIT_EXHAUSTED'::text, 'EFFECT_FAILED'::text, 'NO_OUTCOME'::text, 'STEP_BUDGET_EXHAUSTED'::text, 'PROMPT_FAILED'::text, 'TURN_FAILED'::text, 'MUTATIONS_UNRECONCILED'::text, 'BLOCKED'::text, 'CHECKS_TIMED_OUT'::text, 'CHANGE_PROPOSAL_CHANGED'::text, 'CHECKS_UNREADABLE'::text, 'MERGE_REFUSED'::text, 'MERGE_TIMED_OUT'::text, 'PUBLISH_REFUSED'::text, 'PUBLISH_TIMED_OUT'::text]))))
 );
 
 CREATE TABLE public.coordinator_activations (
@@ -1025,6 +1075,20 @@ CREATE TABLE public.coordinator_activations (
     -- The declared summary without the deployment's credentials, computed when the declaration was
     -- accepted; outcome_summary keeps it as written (phase-two V8, LL3).
     outcome_summary_redacted text,
+    -- The declared Stage output as written, NULL for none, and its copy without the deployment's credentials, NULL
+    -- when the output held none (decision 0092).
+    outcome_output text,
+    outcome_output_redacted text,
+    -- The plan revision number of a plan_published declaration in the Work Item, counted from 1, and the
+    -- default-branch commit its Turn investigated (M6-Q6).
+    plan_revision integer,
+    investigated_commit text,
+    -- The number of the Work Item's own plan revision that a repository_publish activation published with its decided
+    -- outcome, NULL for every other activation (decision 0101, M7-Q68). The coordinator checks that it names one of
+    -- the Work Item's plan revisions.
+    published_revision integer,
+    -- When the activation ended (M7 slice S9).
+    ended_at timestamp with time zone,
     -- The tool grant and the provider's opaque evidence state, frozen before the Turn's first submission (phase-two V3, F2e-3a).
     -- The evidence state is stored byte for byte as the provider wrote it, NULL when the provider recorded none.
     capabilities text[],
@@ -1059,6 +1123,9 @@ CREATE TABLE public.coordinator_activations (
     checks_next_poll timestamp with time zone,
     checks_claimed_until timestamp with time zone,
     checks_state bytea,
+    -- The evaluation is on the default branch's head that the provider reads once the activation started, so checks_head
+    -- is empty until that read (M7-Q66).
+    checks_provider_head boolean DEFAULT false NOT NULL,
     CONSTRAINT coordinator_activations_pkey PRIMARY KEY (work_item_id, attempt_number, "position"),
     CONSTRAINT coordinator_activations_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_activations_turn_request_key UNIQUE (work_item_id, turn_request_id),
@@ -1068,12 +1135,29 @@ CREATE TABLE public.coordinator_activations (
     CONSTRAINT coordinator_activations_position_check CHECK (("position" >= 0)),
     CONSTRAINT coordinator_activations_identity_check CHECK (((id <> ''::text) AND (stage <> ''::text) AND (trigger <> ''::text))),
     CONSTRAINT coordinator_activations_state_check CHECK ((state = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'ENDED'::text]))),
-    CONSTRAINT coordinator_activations_declaration_check CHECK ((((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_summary_redacted IS NULL) AND (outcome_operation IS NULL)) OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)))),
+    CONSTRAINT coordinator_activations_declaration_check CHECK (
+        ((outcome IS NULL) AND (outcome_head IS NULL) AND (outcome_summary IS NULL) AND (outcome_summary_redacted IS NULL)
+            AND (outcome_output IS NULL) AND (outcome_output_redacted IS NULL) AND (plan_revision IS NULL) AND (investigated_commit IS NULL)
+            AND (outcome_operation IS NULL))
+        OR ((outcome <> ''::text) AND (outcome_summary <> ''::text) AND (outcome_operation <> ''::text)
+            AND ((outcome_output_redacted IS NULL) OR (outcome_output IS NOT NULL)))),
+    CONSTRAINT coordinator_activations_plan_revision_check CHECK (
+        ((plan_revision IS NULL) AND (investigated_commit IS NULL))
+        OR ((plan_revision >= 1) AND (investigated_commit <> ''::text))),
+    CONSTRAINT coordinator_activations_published_revision_check CHECK (
+        (published_revision IS NULL)
+        OR ((published_revision >= 1) AND (outcome IS NOT NULL) AND (checks_started IS NOT NULL) AND (plan_revision IS NULL))),
+    CONSTRAINT coordinator_activations_ended_at_check CHECK ((ended_at IS NULL) OR (state = 'ENDED'::text)),
     CONSTRAINT coordinator_activations_on_change_proposal_check CHECK (((NOT on_change_proposal) OR (occurrence IS NOT NULL))),
     CONSTRAINT coordinator_activations_stopping_check CHECK (((NOT stopping) OR ((state = 'ENDED'::text) AND (capabilities IS NOT NULL)))),
     CONSTRAINT coordinator_activations_dropped_check CHECK (((dropped IS NULL) OR ((dropped = ANY (ARRAY['SUPERSEDED'::text, 'STALE_REVISION'::text])) AND (state = 'ENDED'::text) AND (capabilities IS NULL) AND (outcome IS NULL) AND (NOT settling)))),
     CONSTRAINT coordinator_activations_grant_check CHECK (((capabilities IS NOT NULL) OR ((evidence_state IS NULL) AND (head IS NULL) AND (head_request IS NULL)))),
-    CONSTRAINT coordinator_activations_checks_check CHECK ((((checks_head IS NULL) AND (checks_started IS NULL) AND (checks_deadline IS NULL) AND (checks_next_poll IS NULL) AND (checks_claimed_until IS NULL) AND (checks_state IS NULL)) OR ((checks_head <> ''::text) AND (checks_started IS NOT NULL) AND (checks_deadline IS NOT NULL) AND (checks_started <= checks_deadline) AND (participant_id IS NULL) AND (turn_request_id IS NULL) AND (capabilities IS NULL) AND (NOT settling))))
+    CONSTRAINT coordinator_activations_checks_check CHECK (
+        ((checks_head IS NULL) AND (checks_started IS NULL) AND (checks_deadline IS NULL) AND (checks_next_poll IS NULL)
+            AND (checks_claimed_until IS NULL) AND (checks_state IS NULL) AND (NOT checks_provider_head))
+        OR (((checks_head <> ''::text) OR checks_provider_head) AND (checks_started IS NOT NULL) AND (checks_deadline IS NOT NULL)
+            AND (checks_started <= checks_deadline) AND (participant_id IS NULL) AND (turn_request_id IS NULL)
+            AND (capabilities IS NULL) AND (NOT settling)))
 );
 
 -- The due checks polls of active github_checks activations (phase-two V4).
@@ -1081,6 +1165,8 @@ CREATE INDEX coordinator_activations_checks_poll_idx ON public.coordinator_activ
 
 -- One active activation per Work Item (Q15).
 CREATE UNIQUE INDEX coordinator_activations_one_active_idx ON public.coordinator_activations USING btree (work_item_id) WHERE (state = 'ACTIVE'::text);
+
+CREATE UNIQUE INDEX coordinator_activations_plan_revision_idx ON public.coordinator_activations USING btree (work_item_id, plan_revision) WHERE (plan_revision IS NOT NULL);
 
 -- Events emitted by omnigrex_event actions (phase-two V2, plan section 3.4), committed with
 -- the change that emitted them; an event's activation, or why it activated none, is part of it.
@@ -1090,22 +1176,43 @@ CREATE TABLE public.coordinator_events (
     id text NOT NULL,
     attempt_number integer NOT NULL,
     name text NOT NULL,
-    source_activation_id text NOT NULL,
+    -- NULL for an event that a Started Work Item sent (sender_work_item_id).
+    source_activation_id text,
     source_stage text NOT NULL,
     revision text,
     payload jsonb,
     activation_id text,
     refusal text,
+    -- The human trigger occurrence, such as its webhook delivery, whose budget refusal on_limit_exhausted routed to its
+    -- handling Stage by this event, NULL for any other event (M7-Q39).
+    occurrence text,
+    -- An event that the Work Item sends to its Source Work Item, which activates nothing in its own Work Item and
+    -- which an effect of its own delivers (decision 0098, M7-Q24, Q78).
+    to_source boolean DEFAULT false NOT NULL,
+    -- The Started Work Item that sent the event to this Work Item, its Source Work Item, NULL for an event of the Work
+    -- Item itself: its source_stage is the sender's Stage, or empty when the sender has none, and it is refused
+    -- ATTEMPT_INACTIVE when the source's latest Attempt was not active (M7-Q24, Q36).
+    sender_work_item_id text,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT coordinator_events_pkey PRIMARY KEY (work_item_id, "position"),
+    CONSTRAINT coordinator_events_occurrence_key UNIQUE (work_item_id, occurrence),
+    CONSTRAINT coordinator_events_occurrence_check CHECK (((occurrence IS NULL) OR (occurrence <> ''::text))),
+    CONSTRAINT coordinator_events_to_source_check CHECK (((NOT to_source) OR ((activation_id IS NULL) AND (refusal IS NULL) AND (occurrence IS NULL)))),
     CONSTRAINT coordinator_events_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_events_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),
     CONSTRAINT coordinator_events_source_fkey FOREIGN KEY (work_item_id, source_activation_id) REFERENCES public.coordinator_activations(work_item_id, id),
     CONSTRAINT coordinator_events_activation_fkey FOREIGN KEY (work_item_id, activation_id) REFERENCES public.coordinator_activations(work_item_id, id),
     CONSTRAINT coordinator_events_position_check CHECK (("position" >= 0)),
-    CONSTRAINT coordinator_events_identity_check CHECK (((id <> ''::text) AND (name <> ''::text) AND (source_stage <> ''::text))),
+    CONSTRAINT coordinator_events_identity_check CHECK (((id <> ''::text) AND (name <> ''::text) AND (CASE WHEN (sender_work_item_id IS NULL)
+        THEN ((source_activation_id IS NOT NULL) AND (source_stage <> ''::text))
+        ELSE ((sender_work_item_id <> ''::text) AND (sender_work_item_id <> work_item_id) AND (source_activation_id IS NULL)
+            AND (NOT to_source) AND (revision IS NULL) AND (occurrence IS NULL)) END))),
     CONSTRAINT coordinator_events_payload_check CHECK (((payload IS NULL) OR (jsonb_typeof(payload) = 'object'::text))),
-    CONSTRAINT coordinator_events_refusal_check CHECK (((refusal IS NULL) OR ((refusal = ANY (ARRAY['BUDGET_EXHAUSTED'::text, 'ATTEMPT_COMPLETED'::text])) AND (activation_id IS NULL))))
+    CONSTRAINT coordinator_events_refusal_check CHECK (((refusal IS NULL) OR ((activation_id IS NULL) AND (CASE refusal
+        WHEN 'BUDGET_EXHAUSTED'::text THEN true
+        WHEN 'ATTEMPT_COMPLETED'::text THEN (sender_work_item_id IS NULL)
+        WHEN 'ATTEMPT_INACTIVE'::text THEN (sender_work_item_id IS NOT NULL)
+        ELSE false END))))
 );
 
 CREATE TRIGGER coordinator_events_immutable BEFORE DELETE OR UPDATE ON public.coordinator_events FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_record_change();
@@ -1125,6 +1232,11 @@ CREATE TABLE public.coordinator_waits (
     outcome_operation text NOT NULL,
     -- The declared summary without the deployment's credentials (phase-two V8, LL3).
     outcome_summary_redacted text DEFAULT ''::text NOT NULL,
+    -- The declared Stage output, '' for none, and its copy without the deployment's credentials (decision 0092).
+    outcome_output text DEFAULT ''::text NOT NULL,
+    outcome_output_redacted text DEFAULT ''::text NOT NULL,
+    -- When the wait began (M7 slice S9).
+    began_at timestamp with time zone,
     continuation_turn_request_id text,
     answers jsonb,
     closed boolean NOT NULL,
@@ -1139,7 +1251,7 @@ CREATE TABLE public.coordinator_waits (
 
 CREATE INDEX coordinator_waits_open_idx ON public.coordinator_waits USING btree (work_item_id) WHERE ((continuation_turn_request_id IS NULL) AND (NOT closed));
 
--- A wait is append-only: its declaration never changes, it is never deleted, and it changes
+-- A wait is append-only: its declaration and its beginning never change, it is never deleted, and it changes
 -- once, when its continuation starts with the answers delivered to it or when a Human Handoff
 -- closes it.
 CREATE FUNCTION public.reject_coordinator_wait_change() RETURNS trigger
@@ -1147,8 +1259,10 @@ CREATE FUNCTION public.reject_coordinator_wait_change() RETURNS trigger
     AS $$
 BEGIN
     IF TG_OP = 'DELETE' OR OLD.continuation_turn_request_id IS NOT NULL OR OLD.closed
-        OR (NEW.work_item_id, NEW."position", NEW.activation_id, NEW.turn_request_id, NEW.agent_turn_id, NEW.outcome, NEW.outcome_summary, NEW.outcome_summary_redacted, NEW.outcome_operation)
-            IS DISTINCT FROM (OLD.work_item_id, OLD."position", OLD.activation_id, OLD.turn_request_id, OLD.agent_turn_id, OLD.outcome, OLD.outcome_summary, OLD.outcome_summary_redacted, OLD.outcome_operation) THEN
+        OR (NEW.work_item_id, NEW."position", NEW.activation_id, NEW.turn_request_id, NEW.agent_turn_id, NEW.outcome, NEW.outcome_summary, NEW.outcome_summary_redacted,
+            NEW.outcome_output, NEW.outcome_output_redacted, NEW.outcome_operation, NEW.began_at)
+            IS DISTINCT FROM (OLD.work_item_id, OLD."position", OLD.activation_id, OLD.turn_request_id, OLD.agent_turn_id, OLD.outcome, OLD.outcome_summary, OLD.outcome_summary_redacted,
+            OLD.outcome_output, OLD.outcome_output_redacted, OLD.outcome_operation, OLD.began_at) THEN
         RAISE EXCEPTION 'coordinator_waits records change only once, when their continuation starts or they are closed';
     END IF;
     RETURN NEW;
@@ -1190,6 +1304,14 @@ CREATE TABLE public.coordinator_effects (
     -- or NULL when the Work Item had none, which skipped the action.
     on_change_proposal boolean DEFAULT false NOT NULL,
     change_proposal jsonb,
+    -- The options of a Definition action that are its kind's own members, such as the labels of a github_issue_create
+    -- action, as the action's canonical JSON object, NULL for none, never changed once queued (decision 0096).
+    options text,
+    -- When the effect's first try was claimed, NULL before it, which bounds what an earlier try may have done.
+    first_try timestamp with time zone,
+    -- The order in which the store first recorded the effect, across the Work Items: the effect worker takes the Work
+    -- Items whose next effects are due at the same time in it (M7-Q20).
+    recorded bigint GENERATED ALWAYS AS IDENTITY,
     CONSTRAINT coordinator_effects_pkey PRIMARY KEY (work_item_id, "position"),
     CONSTRAINT coordinator_effects_id_key UNIQUE (work_item_id, id),
     CONSTRAINT coordinator_effects_attempt_fkey FOREIGN KEY (work_item_id, attempt_number) REFERENCES public.coordinator_attempts(work_item_id, number),
@@ -1221,3 +1343,94 @@ END;
 $$;
 
 CREATE TRIGGER coordinator_participants_retire_only BEFORE DELETE OR UPDATE ON public.coordinator_participants FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_participant_change();
+
+-- The links of the Work Items that a Dispatcher started through create_work_item to their Source Work Items (decision
+-- 0097, M7-Q22). A link is reserved under its key, unique within its Source Work Item, before the Started Work Item's
+-- Issue is created, with the Workflow it is started into, its title, the SHA-256 of its content, by which a repeated
+-- call with the same key is the same Work Item (M7-Q6), and the keys it depends on, which count as content (M7-Q40).
+-- reserved_at is when the key was reserved, on the coordinator's clock, and called_at when the latest call that may
+-- create the Issue began, which a call again moves forward before it creates anything. work_item_id records the
+-- Started Work Item once its Issue exists, whose row of work_item_linked_issues the same write records; NULL until then.
+-- settled and settled_at record why and when the link stopped needing a binding by the effect worker: BOUND once its
+-- Started Work Item is bound, CLOSED when its Issue was closed, or gone, when the coordinator would have bound it, which
+-- it then never does (Q12), though a human's binding label can still bind it after a reopening, and RETIRED when no
+-- Issue of its reserved key was found once no call of the key could still create it. linked records the linking comment
+-- on the Source Work Item's Issue: POSTED, or ABANDONED after a failure that no retry cures. reported records, on a
+-- CLOSED link only, that the built-in work_item.closed of its closure reached the Source Work Item (M7-Q78).
+-- plan_pins are the Pinned plans, nearest source first, each a Work Item, work_item, and the number of one of its plan
+-- revisions, revision (decision 0100, M7-Q34, Q42): each call again replaces them while work_item_id is NULL.
+-- reservation_order numbers the links in the order their keys were reserved (M7-Q28).
+-- A Work Item has at most one source (M7-Q14), a link records its Started Work Item, a final settlement, linked, and
+-- reported once each, a call again or the record of the Started Work Item ends a retirement, and a link is never
+-- deleted (M7-Q35, Q71).
+CREATE TABLE public.coordinator_started_work_items (
+    source_work_item_id text NOT NULL,
+    key text NOT NULL,
+    workflow text NOT NULL,
+    title text NOT NULL,
+    content_sha256 text NOT NULL,
+    depends_on text[] DEFAULT '{}'::text[] NOT NULL,
+    reserved_at timestamp with time zone NOT NULL,
+    reservation_order bigint GENERATED ALWAYS AS IDENTITY,
+    called_at timestamp with time zone NOT NULL,
+    work_item_id text,
+    settled text,
+    settled_at timestamp with time zone,
+    linked text,
+    reported boolean DEFAULT false NOT NULL,
+    plan_pins jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT coordinator_started_work_items_pkey PRIMARY KEY (source_work_item_id, key),
+    CONSTRAINT coordinator_started_work_items_source_work_item_id_fkey FOREIGN KEY (source_work_item_id) REFERENCES public.coordinator_work_items(id),
+    CONSTRAINT coordinator_started_work_items_work_item_key UNIQUE (work_item_id),
+    CONSTRAINT coordinator_started_work_items_linked_issue_fkey FOREIGN KEY (work_item_id) REFERENCES public.work_item_linked_issues(work_item_id),
+    CONSTRAINT coordinator_started_work_items_key_check CHECK (((key <> ''::text) AND (octet_length(key) <= 64))),
+    CONSTRAINT coordinator_started_work_items_content_check CHECK (((workflow <> ''::text) AND (title <> ''::text)
+        AND (content_sha256 ~ '^[0-9a-f]{64}$'::text))),
+    CONSTRAINT coordinator_started_work_items_depends_on_check CHECK (((cardinality(depends_on) <= 100)
+        AND (array_position(depends_on, NULL::text) IS NULL) AND (array_position(depends_on, ''::text) IS NULL)
+        AND (array_position(depends_on, key) IS NULL))),
+    CONSTRAINT coordinator_started_work_items_called_check CHECK ((called_at >= reserved_at)),
+    CONSTRAINT coordinator_started_work_items_started_check CHECK (((work_item_id IS NULL) OR ((work_item_id <> ''::text) AND (work_item_id <> source_work_item_id)))),
+    -- A CASE expression, so no NULL column makes the check unknown, which a CHECK accepts.
+    CONSTRAINT coordinator_started_work_items_settled_check CHECK ((CASE WHEN (settled IS NULL) THEN (settled_at IS NULL)
+        WHEN (settled = ANY (ARRAY['BOUND'::text, 'CLOSED'::text])) THEN ((settled_at IS NOT NULL) AND (work_item_id IS NOT NULL))
+        WHEN (settled = 'RETIRED'::text) THEN ((settled_at IS NOT NULL) AND (work_item_id IS NULL))
+        ELSE false END)),
+    CONSTRAINT coordinator_started_work_items_linked_check CHECK (((linked IS NULL)
+        OR ((linked = ANY (ARRAY['POSTED'::text, 'ABANDONED'::text])) AND (work_item_id IS NOT NULL)))),
+    CONSTRAINT coordinator_started_work_items_reported_check CHECK (((NOT reported) OR (settled = 'CLOSED'::text))),
+    CONSTRAINT coordinator_started_work_items_plan_pins_check CHECK ((jsonb_typeof(plan_pins) = 'array'::text))
+);
+
+-- max_per_source counts a Source Work Item's links into one Workflow (M7-Q23).
+CREATE INDEX coordinator_started_work_items_workflow_idx ON public.coordinator_started_work_items USING btree (source_work_item_id, workflow);
+
+-- list_work_items lists a source's links in the order of their reservations (M7-Q28).
+CREATE UNIQUE INDEX coordinator_started_work_items_order_idx ON public.coordinator_started_work_items USING btree (source_work_item_id, reservation_order);
+
+-- The effect worker reads the links it has yet to finish, oldest reservation first.
+CREATE INDEX coordinator_started_work_items_unfinished_idx ON public.coordinator_started_work_items USING btree (reserved_at, source_work_item_id, key)
+    WHERE ((settled IS NULL) OR ((settled = 'CLOSED'::text) AND (NOT reported)) OR ((work_item_id IS NOT NULL) AND (linked IS NULL)));
+
+CREATE FUNCTION public.reject_coordinator_started_work_item_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+        OR (NEW.source_work_item_id, NEW.key, NEW.workflow, NEW.title, NEW.content_sha256, NEW.reserved_at, NEW.depends_on, NEW.reservation_order)
+            IS DISTINCT FROM (OLD.source_work_item_id, OLD.key, OLD.workflow, OLD.title, OLD.content_sha256, OLD.reserved_at, OLD.depends_on, OLD.reservation_order)
+        OR (OLD.work_item_id IS NOT NULL AND (NEW.work_item_id, NEW.plan_pins) IS DISTINCT FROM (OLD.work_item_id, OLD.plan_pins))
+        OR NEW.called_at < OLD.called_at
+        OR (OLD.work_item_id IS NOT NULL AND NEW.called_at <> OLD.called_at)
+        OR (OLD.linked IS NOT NULL AND NEW.linked IS DISTINCT FROM OLD.linked)
+        OR (OLD.reported AND NOT NEW.reported)
+        OR (OLD.settled IS NOT NULL AND (NEW.settled, NEW.settled_at) IS DISTINCT FROM (OLD.settled, OLD.settled_at)
+            AND NOT (OLD.settled = 'RETIRED' AND NEW.settled IS NULL AND OLD.work_item_id IS NULL)) THEN
+        RAISE EXCEPTION 'coordinator_started_work_items records change only when they are called again, record their Started Work Item, its linking comment, or its report, or settle once; their plan pins change only before they record their Started Work Item';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER coordinator_started_work_items_append_only BEFORE DELETE OR UPDATE ON public.coordinator_started_work_items
+    FOR EACH ROW EXECUTE FUNCTION public.reject_coordinator_started_work_item_change();

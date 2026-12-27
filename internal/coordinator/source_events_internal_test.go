@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +29,7 @@ func sourceDefinition(t *testing.T, budget string, routes bool) definition.Defin
 		triage = `  triage:
     profile: dispatcher
     instructions: Triage the exhausted milestone.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: dispatch.exhausted
     outcomes:
@@ -43,7 +42,7 @@ stages:
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items that can start now.
-    inputs: [issue, {event: {optional: true}}]
+    inputs: [work_item, {event: {optional: true}}]
     max_activations_per_attempt: `+budget+`
     triggers:
       - omnigrex_event: workflow.started
@@ -74,7 +73,7 @@ stages:
   implement:
     profile: developer
     instructions: Implement the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -109,7 +108,11 @@ func parsed(t *testing.T, name, content string) definition.Definition {
 func activeItem(id, workflow, stage string) repository.WorkItem {
 	activation := activationIdentity(id, 1, 1)
 	item := repository.WorkItem{
-		ID: id, Subject: json.RawMessage(`{"number":1}`), Workflow: workflow,
+		ID: id, Repository: repository.CodeRepository{ID: 9123, Owner: "acme", Name: "widgets"}, Issue: repository.LinkedIssue{ID: 7001, Number: 1}, Workflow: workflow,
+		Texts: []repository.TextRevision{{
+			Title: "Add a greeting", At: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC),
+			Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "4101"},
+		}},
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: strings.Repeat("a", 64), SourceCommit: strings.Repeat("b", 40), State: repository.AttemptActive,
 			Activations: []repository.Activation{{
@@ -146,6 +149,7 @@ func wantValid(t *testing.T, item repository.WorkItem) {
 	for index := range item.Attempts {
 		item.Attempts[index].Definition = snapshot.Hash
 	}
+	item.DeclaredAt = time.Now()
 	if _, err := repositories.WorkItems.Create(context.Background(), item); err != nil {
 		t.Fatalf("the repository refuses the changed Work Item: %v", err)
 	}
@@ -269,7 +273,7 @@ func TestHooksSendTheirEventsAndNeverSkipTheirDeliveries(t *testing.T) {
 		// A delivery queued before the closure still runs, as on_cancel's own.
 		item.Events = []repository.Event{{ID: activation + ":wait.1:0", Attempt: 1, Name: "slice.asks", SourceActivation: activation, SourceStage: "implement", ToSource: true}}
 		item.Effects = []repository.Effect{{ID: activation + ":wait.1:0", Attempt: 1, Activation: activation, Kind: effectDeliverEvent, Value: activation + ":wait.1:0", State: repository.EffectPending}}
-		newEngine(&item, senderDefinition(t)).closeAttempt()
+		newEngine(&item, senderDefinition(t)).closeAttempt(reasonCancelled)
 		if item.Effects[0].State != repository.EffectPending {
 			t.Errorf("the earlier delivery = %+v, want it pending: the closure never skips a delivery", item.Effects[0])
 		}
@@ -332,7 +336,7 @@ stages:
   build:
     profile: developer
     instructions: Build.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -343,7 +347,7 @@ stages:
   check:
     profile: reviewer
     instructions: Check.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: build.done
     outcomes:

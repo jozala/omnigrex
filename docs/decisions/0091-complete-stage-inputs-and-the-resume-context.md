@@ -5,6 +5,9 @@ decision-makers: [Mariusz]
 ---
 # Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles
 
+[Decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) amends this record: the input `comment` comes from `omnigrex_action`, which replaces `github_command`, and is the text given to the action, on GitHub or in Omnigrex.
+[Decision 0109](0109-own-reviews-in-omnigrex.md) amends this record: the source `review` belongs to the core, and its trigger is `review`.
+
 ## Context
 Until phase-two slice V9 a Stage's prompt named the Issue only by reference, and no Stage could receive the text of the command or the review that triggered it.
 Q17 of the phase-two plan approved a fixed set of input sources, bounded, and decided on 2026-12-10 that an input may carry a prefix and be optional; Q11 gives a resume the interrupted activation's original inputs and a redirect its trigger's own.
@@ -19,6 +22,11 @@ Comments of Apps and bots, Omnigrex's own included, are never inlined; a User's 
 A required input that a Turn would lack, whatever its source except the Change Proposal, fails the Turn's submission for good before any Runtime Process launches, and the Human Handoff's detail names the input and says that a trigger supplying it, such as a reactivating one, can restart the Stage.
 Without an open Change Proposal, a resumed activation that takes `change_proposal` works on none and opens one (V5 r2 E5), and any other activation hands off with the cause `CHANGE_PROPOSAL_CHANGED`.
 The Developer's and the Reviewer's built-in guidance carries the fresh mergeability check and the review rigor of LL2, and the template's `ci_fix`, `review`, and `review_fix` instructions carry the fix loop.
+
+## Amendment (2026-12-25)
+What a resumed Turn is told that humans wrote goes by the order of the conversation's entries and by what caused the Human Handoff, not by the recorded handoff time.
+It is every entry of a human after that of the Human Handoff, and before it the action, the command, or the Review that caused it by exceeding the budget of its Stage, which no agent read, wherever it was given.
+When the Work Item was handed off again before an agent ran, the first of these Human Handoffs and its cause count.
 
 ## Rationale
 Reading at render time shows the Issue as it is when the Turn starts and stores no Issue copies in coordinator tables, while a command's text exists only in its webhook and must be frozen there.

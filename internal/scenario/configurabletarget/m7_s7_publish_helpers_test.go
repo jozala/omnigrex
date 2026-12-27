@@ -27,7 +27,7 @@ const recoveryAdvice = "Close the Side Pull Request and resume"
 // s7ResumableMilestone is the milestone Workflow whose /omnigrex replan
 // also starts a new Attempt from Human Handoff.
 func s7ResumableMilestone(merge string) string {
-	planning := strings.Replace(s7Planning, "      - github_command: replan\n", "      - github_command: replan\n        reactivates: [human_handoff]\n", 1)
+	planning := strings.Replace(s7Planning, "      - omnigrex_action: replan\n        description: Runs replan.\n", "      - omnigrex_action: replan\n        description: Runs replan.\n        reactivates: [human_handoff]\n", 1)
 	return planning + publishDefinition("plan", merge) + s7Dispatch
 }
 

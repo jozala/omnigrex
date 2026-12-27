@@ -6,7 +6,7 @@ These audiences are distinct from the Developer, Reviewer, Planner, and Dispatch
 
 | Audience | You are here to… | First outcome |
 | --- | --- | --- |
-| [User](users/README.md) | Assign work and review results in GitHub | [Complete your first Work Item](users/first-work-item.md) |
+| [User](users/README.md) | Give work to agents, answer them, and review the results | [Complete your first Work Item](users/first-work-item.md) |
 | [Repository owner](repository-owners/README.md) | Connect a project and configure its agents | [Prepare a repository](repository-owners/connect-a-repository.md) |
 | [Operator](operators/README.md) | Deploy and maintain an installation | [Install Omnigrex](operators/installation.md) |
 | [Contributor](contributors/README.md) | Develop Omnigrex itself | [Set up development](contributors/development.md) |
@@ -15,44 +15,30 @@ These audiences are distinct from the Developer, Reviewer, Planner, and Dispatch
 
 An operator provides an installation, GitHub App identities, provider credentials, execution capacity, and operational maintenance.
 A repository owner grants repository access, publishes Agent Profiles and any required skills or environment configuration, and coordinates preflight with the operator.
-A user creates Work Items and supervises their Change Proposals in GitHub.
+A user creates Work Items in the Omnigrex UI or from GitHub Issues, answers the agents, and merges their Change Proposals on GitHub.
 A contributor changes the Omnigrex application and qualifies its behavior.
 
 For a new self-hosted setup, follow **operator installation -> repository onboarding -> first Work Item**.
-No shell access to the installation is required for everyday GitHub use.
+No shell access to the installation is required for everyday use.
 
 ## Current status
 
-This revision is part of the Omnigrex 2.0 cutover from the legacy code-defined Workflow to a configurable Workflow coordinator.
-The legacy coordinator has been removed: its Stage graph, label management, planning, and Workflow-specific MCP tools are gone.
-Planning returns as an ordinary configured Stage, as described below.
-The configurable coordinator runs the agent Stages of a repository Workflow.
-A Workflow Definition `.omnigrex/workflows/<name>.yaml` on the default branch, validated against the schema that [`omnigrex workflow-schema`](reference/commands.md#workflow-schema) writes, binds an Issue when a maintainer adds the label `omnigrex:workflow:<name>`, or when a Dispatcher Stage starts it as a [Started Work Item](reference/repository-configuration.md#started-work-items), as far as the Definition's `started_by`, when present, admits each.
-The coordinator then starts an Attempt on the Definition snapshot, runs the Stage that `workflow.started` activates as one Turn of its Agent Profile, and records the outcome the Turn declares through `complete_stage`.
-An outcome's `omnigrex_event` action activates the Stage that subscribes to the event, such as a Reviewer Stage that declares `review_approved` or `review_changes_requested` after its native review of the Change Proposal's current head, and a fix Stage of the Developer Profile that continues the Developer's Agent Session.
-A Started Work Item reports to its Source Work Item through [events sent with `to: source`](reference/repository-configuration.md#events-to-the-source-work-item), and Omnigrex sends `work_item.closed` when its Issue closes, so a Dispatcher Stage that subscribes with `from: started` wakes when a Started Work Item finishes, asks, stops, or closes.
-Outcome and `on_start` actions add or remove Issue labels, post Issue comments, replace the Issue description, or create an Issue, in order, and the Definition's [state indicators](reference/repository-configuration.md#state-indicators) show the active Stage and the Attempt's state as Issue labels.
-The coordinator labels the Issue with the Definition's `completed` indicator, if it declares one, when the Attempt completes.
-Each Stage activates at most `max_activations_per_attempt` times per Attempt, once by default.
-A [`github_checks` Stage](reference/repository-configuration.md#ci-gate-github_checks-stages) gates the Workflow on the checks of the Change Proposal head: the coordinator polls the selected checks itself, runs no Turn while it waits, and decides the outcome `passed`, `failed`, or `timed_out`.
-With [`on: default_branch`](reference/repository-configuration.md#checks-on-the-default-branch), it waits instead for the checks of the default branch's head as it was when the Stage started, such as the deployment checks that run only after a merge, and needs no Change Proposal.
-A [`github_merge` Stage](reference/repository-configuration.md#merge-stage-github_merge-stages) merges the head that the Reviewer approved with the Developer App, also without a Turn, and decides `merged`, or `conflicted` for a Change Proposal that conflicts with its base branch or is behind one that requires up-to-date branches.
-A [`repository_publish` Stage](reference/repository-configuration.md#publish-stage-repository_publish-stages) writes a plan that Omnigrex holds into the repository through a Side Pull Request, which is never the Change Proposal, and, with `merge`, merges it once the default branch's required checks pass, also without a Turn.
-An exhausted budget, an effect that fails for good, a Turn that ends without a declared outcome, a CI deadline without a `timed_out` outcome, a Change Proposal that changed under the CI gate or the merge Stage, checks that can never be read, a merge Stage that cannot merge, such as for no approval, a refused merge, or a refused read, or whose deadline passes, or a publish Stage that cannot publish or merge its plan, such as for no plan to publish, a refused write or merge, or a Side Pull Request that someone else changed, moves the Work Item to Human Handoff: no Stage runs any more, the Issue gets the Definition's `human_handoff` indicator, if it declares one, and the Workflow's `on_handoff` actions run once.
-A label that does not bind is removed with one explanatory comment.
-A Developer, Reviewer, Planner, or Dispatcher Stage that defines a `needs_human_input` outcome can ask the humans of the Issue a question and wait for the answer in the same Stage; see [clarification and steering](users/clarification.md).
-A Stage can also subscribe to human triggers: an Issue label a person adds, an `/omnigrex <name>` Issue comment, a native review of the Change Proposal, or a push to it, each fired only by an actor whose repository role meets the trigger's policy; see [Workflow triggers](reference/repository-configuration.md#workflow-triggers).
-One activation runs at a time per Work Item, and later requests queue behind it in order.
-After an outcome that neither emits an event nor ends the Attempt, the Attempt is idle until a human trigger starts its next Stage, and the Definition's [`idle` indicator](reference/repository-configuration.md#state-indicators) shows it.
-An agent may declare its outcome with a long [Stage output](reference/repository-configuration.md#outcome-guidance-and-published-output), such as a plan or a report, which actions publish whole as Markdown in a comment, the Issue description, or a new Issue.
-A Planner Stage declares `plan_published` with the plan as its output: the [planned-development Workflow](repository-owners/planning-workflow.md) puts the plan in the Issue description and waits for `/omnigrex implement` or `/omnigrex replan`, and [new-Issue planning](repository-owners/new-issue-planning.md) publishes it as a new Issue that a human binds to the development Workflow; see [planning](users/planning.md).
-Adding `omnigrex:run` to an Issue in Human Handoff resumes it in a new Attempt on the current Definition snapshot, and a trigger marked `reactivates` starts a new Attempt after the latest one completed or moved to Human Handoff, as the states it names allow.
-Closing the Issue ends the Work Item, and reopening it leaves the Work Item dormant until its binding label, `omnigrex:run`, or any trigger whose `reactivates` names a state starts its next Attempt.
-The execution platform, the generic MCP gateway with its GitHub capabilities and `complete_stage`, Agent Profiles, Role Policies, execution backends, and doctor remain.
-The database starts from one clean schema baseline, and startup refuses a database that holds legacy migration history.
-The cutover is a fresh installation with no migration path from legacy Workflows; follow the [Omnigrex 2.0 cutover](operators/omnigrex-2-cutover.md).
-The [milestone and slice templates](repository-owners/deliver-a-milestone.md) combine these primitives to deliver a milestone in slices: a Planner designs it with a human, whose `/omnigrex dispatch` approves the design, a Dispatcher starts and follows the slices, each of which merges on its own, and the Planner accepts the delivery against the approved design.
-The user guides follow the [development Workflow](repository-owners/development-workflow.md), and the [planning guide](users/planning.md) the two planning templates; [Commands and labels](users/commands.md) lists every `/omnigrex` command and Omnigrex label; the remaining guides marked as describing the legacy Workflow record removed behavior.
+Omnigrex runs the Workflows that a repository defines.
+The legacy code-defined Workflow and its coordinator have been removed, and a guide that is marked as describing the legacy Workflow records removed behavior.
+
+- **Work Items.** Omnigrex owns each [Work Item](../CONTEXT.md#work), with its title, description, and [conversation](reference/repository-configuration.md#the-conversation-of-a-work-item), and agents read these and not the Issue on GitHub.
+  It needs no Issue; it may have one Linked Issue, which [mirrors it](reference/repository-configuration.md#mirroring-to-the-linked-issue).
+- **Where people act.** People create, start, and steer Work Items in the [Omnigrex UI](users/omnigrex-ui.md), whose inbox lists those that need a person.
+  Where [GitHub collaboration](operators/github-collaboration.md) is on, they can do most of it on a GitHub Issue as well.
+  GitHub stays the Code Host: the code, the Pull Requests, the checks, and the merges are there.
+  An operator [chooses](operators/omnigrex-ui.md#choose-how-people-work) which of the two ways an installation offers; the UI is off until it is turned on.
+- **How work starts.** A person starts a Workflow [in the UI](users/first-work-item.md), or one with repository write permission adds the label `omnigrex:workflow:<name>` of a [Workflow Definition](reference/repository-configuration.md#workflow-definition-files) on the default branch to an Issue, or a Dispatcher Stage starts a [Started Work Item](reference/repository-configuration.md#started-work-items).
+- **What a Workflow does.** Its Stages run agents, wait for [checks](reference/repository-configuration.md#ci-gate-github_checks-stages), [merge](reference/repository-configuration.md#merge-stage-github_merge-stages), or [publish a plan](reference/repository-configuration.md#publish-stage-repository_publish-stages), one at a time per Work Item, and [events and human triggers](reference/repository-configuration.md#workflow-triggers) lead from one to the next.
+  When no Stage can go on, the Work Item moves to [Human Handoff](users/human-handoffs.md), and a person resumes it.
+- **How it ends.** Omnigrex closes the Work Item and its Issue [after its Change Proposal was merged](users/workflow-and-labels.md#after-a-merge), unless the Definition sets `close_on_merge: false`; a person can also close it at any time.
+- **Workflows to copy.** [Development](repository-owners/development-workflow.md), [planned development](repository-owners/planning-workflow.md), [new-Issue planning](repository-owners/new-issue-planning.md), and [milestones with their slices](repository-owners/deliver-a-milestone.md).
+  The user guides follow the development Workflow, and the [planning guide](users/planning.md) the two planning templates; [Commands and labels](users/commands.md) lists every `/omnigrex` command and Omnigrex label.
+- **Upgrades.** Startup refuses a database of an earlier schema baseline, and there is no migration path from one; follow [Installations that need a fresh database](operators/upgrades.md#installations-that-need-a-fresh-database).
 
 ## Look up a contract
 

@@ -41,10 +41,10 @@ type Probe struct {
 	loseReactivationResponse bool
 	retentionBusy            bool
 	declaration              *declarationFault
-	cutCreation              bool
+	creation                 *creationFault
 	cancelLinkRead           bool
-	holdCompletion           bool
 	saveFault                SaveFault
+	collaboration            func(repository.Collaboration) repository.Collaboration
 
 	claims     []store.TurnExecution
 	recoveries []RecoveredMutation
@@ -62,6 +62,10 @@ type RecoveredMutation struct {
 // declarationFault is an armed unknown commit outcome of the next fenced
 // Work Item write: committed reports whether the write is stored.
 type declarationFault struct{ committed bool }
+
+// creationFault is an armed unknown commit outcome of the next creation of a
+// Work Item from another one: committed reports whether it is stored.
+type creationFault struct{ committed bool }
 
 // NewProbed returns the factory of PostgreSQL targets of test t, as New
 // does, and the Probe of the target that one Run builds from it.
@@ -113,14 +117,15 @@ func (probe *Probe) AmbiguousDeclaration(committed bool) {
 	probe.declaration = &declarationFault{committed: committed}
 }
 
-// CutWorkItemCreation arms an unknown commit outcome of the next creation
-// of a coordinator Work Item, such as the binding of a Started Work Item:
-// the creation reports repository.ErrOutcomeUnknown, as the PostgreSQL
-// binding reports a connection lost during COMMIT, without storing it.
-func (probe *Probe) CutWorkItemCreation() {
+// AmbiguousCreation arms an unknown commit outcome of the next creation of a
+// Work Item from another one, such as that of a create_work_item call: it
+// reports repository.ErrOutcomeUnknown, as the PostgreSQL binding reports a
+// connection lost during COMMIT, after it was stored when committed, or without
+// storing it.
+func (probe *Probe) AmbiguousCreation(committed bool) {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
-	probe.cutCreation = true
+	probe.creation = &creationFault{committed: committed}
 }
 
 // CancelStartedWorkItemRead arms the cancellation of the next read of a
@@ -131,30 +136,6 @@ func (probe *Probe) CancelStartedWorkItemRead() {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
 	probe.cancelLinkRead = true
-}
-
-// HoldStartedWorkItemCompletion keeps the effect worker from seeing any
-// unbound Started Work Item until ReleaseStartedWorkItemCompletion, as an
-// effect worker that has not looked yet: the coordinator's list of them
-// is empty meanwhile.
-func (probe *Probe) HoldStartedWorkItemCompletion() {
-	probe.mutex.Lock()
-	defer probe.mutex.Unlock()
-	probe.holdCompletion = true
-}
-
-// ReleaseStartedWorkItemCompletion lets the effect worker see the unbound
-// Started Work Items again.
-func (probe *Probe) ReleaseStartedWorkItemCompletion() {
-	probe.mutex.Lock()
-	defer probe.mutex.Unlock()
-	probe.holdCompletion = false
-}
-
-func (probe *Probe) completionHeld() bool {
-	probe.mutex.Lock()
-	defer probe.mutex.Unlock()
-	return probe.holdCompletion
 }
 
 // SaveFault decides whether a write of the coordinator's Work Items fails:
@@ -187,10 +168,28 @@ func (probe *Probe) failedSave(ctx context.Context, items repository.WorkItems, 
 	return fault(stored, next)
 }
 
+// WrapCollaboration makes the coordinator use the collaboration that wrap
+// returns for its own. It takes effect on a target that is built after it.
+func (probe *Probe) WrapCollaboration(wrap func(repository.Collaboration) repository.Collaboration) {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	probe.collaboration = wrap
+}
+
+// wrapped is the collaboration that the coordinator uses for its own.
+func (probe *Probe) wrapped(own repository.Collaboration) repository.Collaboration {
+	probe.mutex.Lock()
+	defer probe.mutex.Unlock()
+	if probe.collaboration == nil {
+		return own
+	}
+	return probe.collaboration(own)
+}
+
 // Executions is the production binding of the target's coordinator to the
 // platform, which its TurnSource and mutation recovery use.
 func (probe *Probe) Executions() store.CoordinatorExecutions {
-	return probe.target().executions
+	return probe.target().executions()
 }
 
 // Database is the target's Store.
@@ -252,12 +251,12 @@ func (probe *Probe) retentionHeldBusy() bool {
 	return probe.retentionBusy
 }
 
-func (probe *Probe) takeCreationFault() bool {
+func (probe *Probe) takeCreationFault() *creationFault {
 	probe.mutex.Lock()
 	defer probe.mutex.Unlock()
-	armed := probe.cutCreation
-	probe.cutCreation = false
-	return armed
+	fault := probe.creation
+	probe.creation = nil
+	return fault
 }
 
 func (probe *Probe) takeLinkReadFault() bool {
@@ -293,18 +292,11 @@ func (links faultyStartedWorkItems) Get(ctx context.Context, source, key string)
 	return links.StartedWorkItems.Get(ctx, source, key)
 }
 
-func (links faultyStartedWorkItems) Unfinished(ctx context.Context, calledBefore time.Time, limit int) ([]repository.StartedWorkItem, error) {
-	if links.probe.completionHeld() {
-		return nil, nil
-	}
-	return links.StartedWorkItems.Unfinished(ctx, calledBefore, limit)
-}
-
 // observedExecutions is the production binding of the coordinator, which
 // records what the platform hands it.
 type observedExecutions struct {
-	store.CoordinatorExecutions
-	probe *Probe
+	target *target
+	probe  *Probe
 }
 
 var (
@@ -316,11 +308,11 @@ func (executions observedExecutions) Bind(claimed store.TurnExecution) (turnexec
 	executions.probe.mutex.Lock()
 	executions.probe.claims = append(executions.probe.claims, claimed)
 	executions.probe.mutex.Unlock()
-	return executions.CoordinatorExecutions.Bind(claimed)
+	return executions.target.executions().Bind(claimed)
 }
 
 func (executions observedExecutions) Recovery(ctx context.Context, recovered store.RecoveredExecution, reservation mcp.MutationReservation) (mcp.MutationRecovery, error) {
-	recovery, err := executions.CoordinatorExecutions.Recovery(ctx, recovered, reservation)
+	recovery, err := executions.target.executions().Recovery(ctx, recovered, reservation)
 	executions.probe.mutex.Lock()
 	executions.probe.recoveries = append(executions.probe.recoveries, RecoveredMutation{Execution: recovered, Reservation: reservation, Err: err})
 	executions.probe.mutex.Unlock()
@@ -376,11 +368,17 @@ type faultyWorkItems struct {
 	probe *Probe
 }
 
-func (items faultyWorkItems) Create(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {
-	if items.probe.takeCreationFault() {
-		return repository.WorkItem{}, fmt.Errorf("postgrestarget: commit Work Item %s: the connection was lost: %w", item.ID, repository.ErrOutcomeUnknown)
+func (items faultyWorkItems) CreateFrom(ctx context.Context, creation repository.Creation) (repository.WorkItem, bool, error) {
+	fault := items.probe.takeCreationFault()
+	if fault == nil {
+		return items.WorkItems.CreateFrom(ctx, creation)
 	}
-	return items.WorkItems.Create(ctx, item)
+	if fault.committed {
+		if _, _, err := items.WorkItems.CreateFrom(ctx, creation); err != nil {
+			return repository.WorkItem{}, false, err
+		}
+	}
+	return repository.WorkItem{}, false, fmt.Errorf("postgrestarget: commit Work Item %s: the connection was lost: %w", creation.Item.ID, repository.ErrOutcomeUnknown)
 }
 
 func (items faultyWorkItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {

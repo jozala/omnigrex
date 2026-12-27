@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
@@ -71,5 +72,48 @@ func TestUpdateIssueBodyRefusesAnEmptyBodyOrAMissingMarker(t *testing.T) {
 		if _, err := client.UpdateIssueBody(context.Background(), "token", "acme", "widgets", 17, request); err == nil {
 			t.Errorf("UpdateIssueBody() with %s succeeded, want a configuration error", name)
 		}
+	}
+}
+
+// UpdateIssue changes in one PATCH what it is told to change and nothing else,
+// an empty body included, and refuses a response that is not of the change.
+func TestUpdateIssueChangesOnlyWhatItIsTold(t *testing.T) {
+	text := func(value string) *string { return &value }
+	updated := time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC)
+	changed := githubapi.Issue{ID: 1, Number: 17, State: "closed", UpdatedAt: updated}
+	for name, tc := range map[string]struct {
+		update   githubapi.IssueUpdate
+		payload  string
+		response githubapi.Issue
+		success  bool
+	}{
+		"everything":         {githubapi.IssueUpdate{Title: text("Greet"), Body: text("Hello"), State: text("closed")}, `{"title":"Greet","body":"Hello","state":"closed"}`, changed, true},
+		"an empty body":      {githubapi.IssueUpdate{Body: text("")}, `{"body":""}`, changed, true},
+		"the state":          {githubapi.IssueUpdate{State: text("closed")}, `{"state":"closed"}`, changed, true},
+		"another state":      {githubapi.IssueUpdate{State: text("open")}, `{"state":"open"}`, changed, false},
+		"another Issue":      {githubapi.IssueUpdate{Title: text("Greet")}, `{"title":"Greet"}`, githubapi.Issue{ID: 1, Number: 18, State: "open", UpdatedAt: updated}, false},
+		"nothing":            {githubapi.IssueUpdate{}, "", changed, false},
+		"an empty title":     {githubapi.IssueUpdate{Title: text(" ")}, "", changed, false},
+		"a state of no kind": {githubapi.IssueUpdate{State: text("locked")}, "", changed, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var payloads []string
+			client, done := ciClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || r.Method != http.MethodPatch || r.URL.Path != "/repos/acme/widgets/issues/17" {
+					t.Errorf("request = %s %s, %v", r.Method, r.URL.Path, err)
+				}
+				payloads = append(payloads, string(payload))
+				_ = json.NewEncoder(w).Encode(tc.response)
+			}))
+			defer done()
+			issue, err := client.UpdateIssue(t.Context(), "token", "acme", "widgets", 17, tc.update)
+			if tc.payload == "" && len(payloads) != 0 || tc.payload != "" && (len(payloads) != 1 || payloads[0] != tc.payload) {
+				t.Errorf("requests = %q, want %q", payloads, tc.payload)
+			}
+			if tc.success != (err == nil) || tc.success && issue.ID != 1 {
+				t.Errorf("UpdateIssue() = %+v, %v, want success: %t", issue, err, tc.success)
+			}
+		})
 	}
 }

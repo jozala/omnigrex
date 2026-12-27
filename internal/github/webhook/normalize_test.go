@@ -59,6 +59,30 @@ func TestNormalizeIssuesLabeledRun(t *testing.T) {
 	}
 }
 
+// The closing of a Pull Request tells whether it merged it (UI-Q30), and it is
+// an event also when it did not, as the reopening is (UI-Q22).
+func TestNormalizeEndedAndReopenedPullRequest(t *testing.T) {
+	for _, tc := range []struct {
+		action string
+		merged bool
+	}{{"closed", true}, {"closed", false}, {"reopened", false}} {
+		result, err := webhook.Normalize(webhook.Delivery{
+			DeliveryID: validDeliveryID(), EventName: "pull_request", Action: tc.action,
+			Payload: []byte(`{"action":"` + tc.action + `","repository":{"id":9123,"name":"omnigrex","owner":{"login":"jozala"}},"sender":{"id":7,"login":"bob","type":"User"},
+			"pull_request":{"id":654,"number":21,"merged":` + strconv.FormatBool(tc.merged) + `,"base":{"ref":"main","sha":"base123"},"head":{"ref":"feature","sha":"head456"}}}`),
+		})
+		if err != nil {
+			t.Fatalf("Normalize() error = %v", err)
+		}
+		if result.Outcome != webhook.NormalizationSupported || result.Event == nil || result.Event.PullRequest == nil {
+			t.Fatalf("Normalize() = %#v, want a supported event", result)
+		}
+		if event := result.Event; event.Action != tc.action || event.PullRequest.Merged != tc.merged || event.PullRequest.Number != 21 || event.Repository.ID != 9123 || event.Sender == nil || event.Sender.Login != "bob" {
+			t.Errorf("event = %#v, want #21 in the repository 9123 %s by bob, merged: %t", event, tc.action, tc.merged)
+		}
+	}
+}
+
 func TestNormalizeIssueLifecycleEvents(t *testing.T) {
 	for _, action := range []string{"closed", "reopened"} {
 		t.Run(action, func(t *testing.T) {

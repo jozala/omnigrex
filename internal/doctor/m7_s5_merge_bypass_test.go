@@ -47,7 +47,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -58,7 +58,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -85,7 +85,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -96,7 +96,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:

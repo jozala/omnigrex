@@ -15,19 +15,19 @@ import (
 	"github.com/jozala/omnigrex/internal/workspace"
 )
 
-// openPullRequest opens #2 from omnigrex/issue-1, which adds widgets.go and
+// openPullRequest opens #2 from omnigrex/w-1, which adds widgets.go and
 // changes README.md, as the developer App.
 func openPullRequest(fixture *fixture) (githubapi.PullRequest, string) {
 	fixture.t.Helper()
 	alice := fixture.fake.AddUser("alice", fakegithub.Write)
 	issue, err := fixture.fake.CreateIssue(alice, "Add widgets", "Please add widgets.")
 	fixture.must(err)
-	head, err := fixture.fake.PushBranch(alice, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n", "README.md": "widgets!\n"})
+	head, err := fixture.fake.PushBranch(alice, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n", "README.md": "widgets!\n"})
 	fixture.must(err)
 	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: "70000000-0000-4000-8000-000000000001"})
 	fixture.must(err)
 	opened, err := fixture.client.OpenPullRequest(context.Background(), fixture.token, owner, repository, githubapi.OpenPullRequestRequest{
-		Title: "Add widgets", Body: "Adds widgets.", Head: "omnigrex/issue-1", Base: "main", IssueNumber: issue, Marker: marker,
+		Title: "Add widgets", Body: "Adds widgets.", Head: "omnigrex/w-1", Base: "main", IssueNumber: issue, Marker: marker,
 	})
 	fixture.must(err)
 	return opened, head
@@ -39,7 +39,7 @@ func TestOpenPullRequestsHaveAVerifiableTestMergeAndCheckRunOnlyCI(t *testing.T)
 	opened, head := openPullRequest(fixture)
 	fixture.must(fixture.fake.SetCheckRun(head, "ci", "completed", "success"))
 
-	mapping := fixture.client.VerifyCITarget(ctx, fixture.token, owner, repository, repositoryID, opened.ID, opened.Number, head, "omnigrex/issue-1", "main")
+	mapping := fixture.client.VerifyCITarget(ctx, fixture.token, owner, repository, repositoryID, opened.ID, opened.Number, head, "omnigrex/w-1", "main")
 	if mapping.State != "verified" || len(mapping.Failures) != 0 || mapping.TestMergeSHA == "" || mapping.TestMergeSHA == head ||
 		mapping.BaseSHA != fixture.fake.DefaultBranchHead() {
 		t.Fatalf("VerifyCITarget() = %+v, want a verified test merge onto the default branch head", mapping)
@@ -123,16 +123,16 @@ func TestPublisherObservesRemoteBranchesAndRefusesUnmodeledRecovery(t *testing.T
 	publisher, err := fakegithub.NewPublisher(fixture.fake)
 	fixture.must(err)
 	alice := fixture.fake.AddUser("alice", fakegithub.Write)
-	head, err := fixture.fake.PushBranch(alice, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n"})
+	head, err := fixture.fake.PushBranch(alice, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n"})
 	fixture.must(err)
 	const remote = "https://github.com/acme/widgets.git"
-	for branch, want := range map[string]string{"omnigrex/issue-1": head, "omnigrex/absent": ""} {
+	for branch, want := range map[string]string{"omnigrex/w-1": head, "omnigrex/absent": ""} {
 		got, err := publisher.ObserveRemoteBranch(ctx, remote, fixture.token, branch)
 		if err != nil || got != want {
 			t.Errorf("ObserveRemoteBranch(%s) = (%q, %v), want %q", branch, got, err, want)
 		}
 	}
-	if _, err := publisher.ObserveRemoteBranch(ctx, remote, "not-a-token", "omnigrex/issue-1"); err == nil {
+	if _, err := publisher.ObserveRemoteBranch(ctx, remote, "not-a-token", "omnigrex/w-1"); err == nil {
 		t.Error("ObserveRemoteBranch() with an unknown token succeeded")
 	}
 	if _, err := publisher.ReconcilePublication(ctx, workspace.PublicationReconciliation{}); !errors.Is(err, fakegithub.ErrNotModeled) {
@@ -200,7 +200,7 @@ func TestCommitStatusesAndTestMergeResults(t *testing.T) {
 	opened, head := openPullRequest(fixture)
 	merge, err := fixture.fake.TestMergeSHA(opened.Number)
 	fixture.must(err)
-	mapping := fixture.client.VerifyCITarget(ctx, fixture.token, owner, repository, repositoryID, opened.ID, opened.Number, head, "omnigrex/issue-1", "main")
+	mapping := fixture.client.VerifyCITarget(ctx, fixture.token, owner, repository, repositoryID, opened.ID, opened.Number, head, "omnigrex/w-1", "main")
 	if mapping.State != "verified" || mapping.TestMergeSHA != merge {
 		t.Fatalf("VerifyCITarget() = %+v, want the verified test merge %s", mapping, merge)
 	}
@@ -271,7 +271,7 @@ func TestPullRequestsCloseMergeRetargetAndFollowRenames(t *testing.T) {
 	if pull := read(fixture, opened.Number); pull.State != "open" || pull.Base.Ref != "release" {
 		t.Errorf("retargeted Pull Request = %+v, want open onto release", pull)
 	}
-	fixture.must(fixture.fake.RenameBranch(alice, "omnigrex/issue-1", "renamed/issue-1"))
+	fixture.must(fixture.fake.RenameBranch(alice, "omnigrex/w-1", "renamed/issue-1"))
 	if pull := read(fixture, opened.Number); pull.State != "open" || pull.Head.Ref != "renamed/issue-1" {
 		t.Errorf("Pull Request after its head branch was renamed = %+v, want its head ref renamed/issue-1", pull)
 	}

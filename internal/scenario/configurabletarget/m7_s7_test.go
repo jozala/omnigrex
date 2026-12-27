@@ -11,10 +11,10 @@ package configurabletarget_test
 //   - A non-agent repository_publish Stage writes an Omnigrex-held plan,
 //     document: plan, the Work Item's own latest plan revision, or
 //     document: pinned_plan, its nearest pinned plan, verbatim to path, with
-//     the fixed placeholders {issue}, {source_issue}, and {revision}, and
+//     the fixed placeholders {work_item}, {source_work_item}, and {revision}, and
 //     with message, through the GitHub API with the Developer App (M7-Q43,
 //     Q54).
-//   - It pushes to its own branch omnigrex/publish/issue-<N>/<stage>, with
+//   - It pushes to its own branch omnigrex/publish/w-<N>/<stage>, with
 //     its own marker, and opens a Side Pull Request that is never the Work
 //     Item's Change Proposal: CI gates, review and push triggers, the merge
 //     Stage, and the merged-Change-Proposal rule ignore it, and a Turn never
@@ -72,9 +72,9 @@ const (
 	// sideBranch the branch of its Side Pull Requests on the Issue #1
 	// (M7-Q54).
 	publishStage = "publish_plan"
-	sideBranch   = "omnigrex/publish/issue-1/" + publishStage
-	// publishedPath is the path the Stage writes the plan of #1 to.
-	publishedPath = "docs/plans/milestone-1.md"
+	sideBranch   = "omnigrex/publish/w-1/" + publishStage
+	// publishedPath is the path the Stage writes the plan of W-1 to.
+	publishedPath = "docs/plans/milestone-w-1.md"
 
 	// publishWait is how long a scenario lets a publish that waits to merge
 	// poll, well within its deadline of 2h; the plan settles no interval.
@@ -96,10 +96,10 @@ const (
 	milestonePlanFour  = "## Milestone\n\nMilestone redesign four: deliver the greeting in five slices.\n"
 )
 
-// publishedMessage matches the commit message of revision of the plan of #1,
-// "Add revision {revision} of the plan for #{issue}".
+// publishedMessage matches the commit message of revision of the plan of W-1,
+// "Add revision {revision} of the plan for {work_item}".
 func publishedMessage(revision int) *regexp.Regexp {
-	return regexp.MustCompile(fmt.Sprintf(`^Add revision P?%d of the plan for #1$`, revision))
+	return regexp.MustCompile(fmt.Sprintf(`^Add revision P?%d of the plan for w-1$`, revision))
 }
 
 // s7Planning is the milestone's Planner Stage, which plans on
@@ -110,11 +110,12 @@ stages:
   planning:
     profile: planner
     instructions: Investigate the milestone and write its plan.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 6
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: replan
+      - omnigrex_action: replan
+        description: Runs replan.
     outcomes:
       planned:
         kind: plan_published
@@ -125,11 +126,12 @@ stages:
 const s7Dispatch = `  dispatch:
     profile: dispatcher
     instructions: Start the Work Items of the published plan that can start now.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 6
     triggers:
       - omnigrex_event: plan.published
-      - github_command: dispatch
+      - omnigrex_action: dispatch
+        description: Runs dispatch.
     outcomes:
       dispatched:
         kind: done
@@ -146,10 +148,11 @@ func publishDefinition(document, merge string) string {
 	return `  ` + publishStage + `:
     kind: repository_publish
     document: ` + document + `
-    path: docs/plans/milestone-{issue}.md
-    message: "Add revision {revision} of the plan for #{issue}"
+    path: docs/plans/milestone-{work_item}.md
+    message: "Add revision {revision} of the plan for {work_item}"
 ` + merge + `    triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published:
         actions:
@@ -385,7 +388,7 @@ func wantPublishedWithoutTurn(t *testing.T, attempt repository.Attempt, want ...
 // publish-merges-plan-verbatim (M7-Q43, Q54, Q51; section 3.9): the
 // milestone plans P1, and /omnigrex publish, where the Definition places
 // the Stage, publishes it. The Stage, which runs no Turn, writes P1 byte
-// for byte to docs/plans/milestone-1.md with the message of its
+// for byte to docs/plans/milestone-w-1.md with the message of its
 // placeholders, through the Developer App, on its own branch, and opens a
 // Side Pull Request onto main, which an Omnigrex comment on the Issue links.
 // It waits while the required check ci has not reported; once ci passes,
@@ -474,13 +477,13 @@ func TestSidePullRequestIsNotChangeProposal(t *testing.T) {
 	const respond = `  respond:
     profile: developer
     instructions: Respond to the review of the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 3
     triggers:
-      - github_pull_request_review: approved
+      - review: approved
       - github_push: change_proposal
-      - github_command: respond
-        on: change_proposal
+      - omnigrex_action: respond
+        description: Runs respond.
     outcomes:
       responded:
         kind: done
@@ -489,7 +492,8 @@ func TestSidePullRequestIsNotChangeProposal(t *testing.T) {
     method: squash
     deadline: 2h
     triggers:
-      - github_command: merge
+      - omnigrex_action: merge
+        description: Runs merge.
     outcomes:
       merged:
         ends_attempt: true
@@ -676,7 +680,7 @@ stages:
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items that can start now.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -820,7 +824,7 @@ func TestUnpublishedRedesignIsNotPinned(t *testing.T) {
 		wantPlanText(t, "S2's level 1", calls[3], rootPlanTwo, rootPlanOne)
 
 		later := wantPlanCalls(t, run, sliceDispatcher, 2)
-		wantPlanIndex(t, "S1's index after P2 was published", later[0], []planEntry{{first, 1, sliceCommits[0]}}, []planEntry{{workItem, 1, rootOne}})
+		wantPlanIndex(t, "S1's index after P2 was published", later[0], []planEntry{{itemNumberOf(run, first), 1, sliceCommits[0]}}, []planEntry{{workItem, 1, rootOne}})
 		wantNotListed(t, "S1's index after P2 was published", later[0], rootTwo)
 		wantPlanText(t, "S1's level 1 after P2 was published", later[1], rootPlanOne, rootPlanTwo)
 		if second == first {

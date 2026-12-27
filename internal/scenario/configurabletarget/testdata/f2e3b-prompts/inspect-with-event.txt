@@ -1,10 +1,12 @@
-Work on Stage inspect of Workflow x for Issue #1 of acme/widgets.
+Work on Stage inspect of Workflow x for Work Item W-1 of acme/widgets.
 
 Inputs:
-- Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  It has no comments.
-- Change Proposal: Pull Request #2 at head 056ecc0711e94ea553c1b4f25517914c9ee36285.
-- Event build.done from Stage build at head 056ecc0711e94ea553c1b4f25517914c9ee36285, after outcome built with the summary "Added the greeting.".
+- Work Item W-1 "Add a greeting", opened by alice (human), with the description "Add a file with a friendly greeting for new contributors.".
+  Its conversation, oldest first:
+  - alice (human) acted: "Started the Workflow x."
+  - developer (agent) declared the outcome built; list_conversation reads its summary.
+- Change Proposal: Pull Request #2 at head 5519804cff4d74d5ce86a0b9a9e5d18a89352f47.
+- Event build.done from Stage build at head 5519804cff4d74d5ce86a0b9a9e5d18a89352f47, after outcome built with the summary "Added the greeting.".
 
 When the Stage is done, call complete_stage with one of these outcomes:
 - accepted (review_approved)

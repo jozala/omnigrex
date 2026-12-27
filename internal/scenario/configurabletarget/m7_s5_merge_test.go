@@ -53,7 +53,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -64,7 +64,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: proposal.published
@@ -90,7 +90,7 @@ stages:
   resolve_conflict:
     profile: developer
     instructions: Merge the default branch in, resolve the conflicts, and publish.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: merge.conflicted

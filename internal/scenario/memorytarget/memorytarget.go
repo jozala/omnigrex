@@ -30,6 +30,7 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	"github.com/jozala/omnigrex/internal/repoenvironment"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/scenario"
@@ -61,8 +62,11 @@ type Ports struct {
 	Gateway *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
 	GitHub *githubapi.APIClient
-	// Credential mints an installation token of the App slug.
-	Credential func(ctx context.Context, app string) (string, error)
+	// Credential mints an installation token of the App slug for the
+	// repository with repositoryID, or for all when that is 0.
+	Credential func(ctx context.Context, app string, repositoryID int64) (string, error)
+	// Installed lists the repositories that the Developer App is installed on.
+	Installed func(ctx context.Context) (githubapi.InstalledRepositories, error)
 	// Now is the scenario clock.
 	Now func() time.Time
 	// Deployment is the Run's deployment configuration.
@@ -123,11 +127,22 @@ type target struct {
 	profiles  map[string]string
 }
 
+// agentEvents gives what the platform observes of its Turns to the coordinator of
+// target, if that takes them.
+type agentEvents struct{ target *target }
+
+func (events agentEvents) Emit(ctx context.Context, event agentevent.AgentEvent) error {
+	if taking, takes := events.target.coordinator.(interface{ AgentEvents() agentevent.Sink }); takes {
+		return taking.AgentEvents().Emit(ctx, event)
+	}
+	return nil
+}
+
 func newTarget(config Config, environment scenario.Environment) (*target, error) {
 	if config.Coordinator == nil {
 		return nil, errors.New("memorytarget: a coordinator constructor is required")
 	}
-	client, err := githubapi.NewAPIClient(nil, environment.GitHub.URL())
+	client, err := githubapi.NewAPIClient(environment.GitHub.Client(), environment.GitHub.URL())
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: GitHub API client: %w", err)
 	}
@@ -177,7 +192,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 		return nil, fmt.Errorf("memorytarget: Launcher: %w", err)
 	}
 	executions, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-		Turns: built.platform, Launcher: launcher, Workspace: runtime,
+		Turns: built.platform, Launcher: launcher, Workspace: runtime, AgentEventSink: agentEvents{target: built},
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: "scenario-execution-worker", LeaseDuration: 10 * time.Minute, HeartbeatInterval: time.Minute,
 		IdlePollInterval: time.Second, TurnTimeout: time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1,
@@ -193,7 +208,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 
 	coordinator, err := config.Coordinator(Ports{
 		Turns: admittingRequests{target: built}, Results: built.platform, Exhaustions: built.platform, ProvisionSession: built.platform.ProvisionSession,
-		Runtime: runtime.Binding(), Environment: runtime.WithEnvironment, Gateway: gateway, GitHub: client, Credential: apps.token, Now: environment.Clock.Now,
+		Runtime: runtime.Binding(), Environment: runtime.WithEnvironment, Gateway: gateway, GitHub: client, Credential: apps.token, Installed: apps.installed, Now: environment.Clock.Now,
 		Deployment: environment.Deployment, ProviderCredential: scenario.ProviderCredential,
 	})
 	if err != nil {

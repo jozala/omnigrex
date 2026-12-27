@@ -20,11 +20,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/coordinator"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	repositorymemory "github.com/jozala/omnigrex/internal/coordinator/repository/memory"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/configurabletarget"
@@ -98,14 +101,14 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 	sessions := &composedSessions{ports: ports, provisioned: map[string]string{}}
 	adapter, err := configurabletarget.NewAdapter(configurabletarget.Platform{
 		Repositories: composed.repositories, Inbox: inbox, Sessions: sessions, Turns: turns, Results: ports.Results,
-		Route: coordinator.ResultRoute, Gateway: ports.Gateway, GitHub: ports.GitHub, Credential: ports.Credential, Now: ports.Now,
+		Route: coordinator.ResultRoute, Gateway: ports.Gateway, GitHub: ports.GitHub, Credential: ports.Credential, Installed: ports.Installed, Now: ports.Now,
 		ProviderCredential: ports.ProviderCredential,
 	}, &configurabletarget.Intake{})
 	if err != nil {
 		return nil, err
 	}
 	composed.base = configurabletarget.Composition{
-		Provider: configurabletarget.ProviderConfig(ports.GitHub, ports.Credential, inbox),
+		Provider: configurabletarget.ProviderConfig(ports.GitHub, ports.Credential, ports.Installed, inbox),
 		Core: coordinator.Config{
 			Repositories: composed.repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions: sessions, Turns: turns, Results: ports.Results, Route: coordinator.ResultRoute,
@@ -117,9 +120,11 @@ func (composed *composition) compose(ports memorytarget.Ports, catalog role.Poli
 	if err := composed.restart(composed.configure); err != nil {
 		return nil, err
 	}
+	collaboration := configurabletarget.Collaboration(composed.repositories.Collaboration, ports.GitHub, ports.Credential)
+	collaboration.Conversation = composedWebhooks{composed}
 	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 		Coordinator:   composedWebhooks{composed},
-		Collaboration: configurabletarget.Collaboration(composed.repositories.Collaboration, ports.GitHub, ports.Credential),
+		Collaboration: collaboration,
 		ClaimOwner:    "composed-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
@@ -177,6 +182,11 @@ func (seam *composedCoordinator) Bind(claimed memory.Execution) (turnexecution.T
 	return seam.composition.application(application), nil
 }
 
+// AgentEvents gives the coordinator what the target observes of its Turns.
+func (seam *composedCoordinator) AgentEvents() agentevent.Sink {
+	return seam.composition.coordinator().AgentEvents()
+}
+
 func (seam *composedCoordinator) HandleDelivery(_ context.Context, delivery webhook.Delivery) error {
 	seam.inbox.add(delivery)
 	return nil
@@ -186,6 +196,7 @@ func (seam *composedCoordinator) Workers() []scenario.Worker {
 	return []scenario.Worker{
 		seam.processor,
 		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().ConsumeResult(ctx) }),
+		configurabletarget.Mirrored(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().Mirror(ctx) }),
 		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return seam.composition.coordinator().ProcessEffects(ctx) }),
 	}
 }
@@ -211,6 +222,22 @@ func (webhooks composedWebhooks) ApplyPending(ctx context.Context) (bool, error)
 
 func (webhooks composedWebhooks) Complete(ctx context.Context, claim webhook.Claim, event webhook.NormalizedEvent, payload json.RawMessage) error {
 	return webhooks.composition.webhooks().Complete(ctx, claim, event, payload)
+}
+
+func (webhooks composedWebhooks) IngestComment(ctx context.Context, event webhook.CommentEvent) (bool, error) {
+	return webhooks.composition.webhooks().IngestComment(ctx, event)
+}
+
+func (webhooks composedWebhooks) IngestReview(ctx context.Context, event webhook.ReviewEvent) error {
+	return webhooks.composition.webhooks().IngestReview(ctx, event)
+}
+
+func (webhooks composedWebhooks) IngestEdit(ctx context.Context, event webhook.IssueEdit) error {
+	return webhooks.composition.webhooks().IngestEdit(ctx, event)
+}
+
+func (webhooks composedWebhooks) RecordInput(ctx context.Context, workItem string, comment githubapi.IssueComment, command string, receipt collaboration.Receipt) error {
+	return webhooks.composition.webhooks().RecordInput(ctx, workItem, comment, command, receipt)
 }
 
 // composedInbox is the in-memory webhook inbox of the composed target. A
@@ -304,7 +331,7 @@ func (sessions *composedSessions) ProvisionSession(_ context.Context, session co
 		}
 		return nil
 	}
-	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.ports.Runtime}); err != nil {
+	if err := sessions.ports.ProvisionSession(memory.Session{WorkItem: session.WorkItem, ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.ports.Runtime}); err != nil {
 		return err
 	}
 	sessions.provisioned[session.Session] = session.Participant

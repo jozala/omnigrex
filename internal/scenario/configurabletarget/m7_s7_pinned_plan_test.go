@@ -16,7 +16,7 @@ import (
 
 // s7PinTask is a task Workflow that the slice starts: it plans its own
 // plan, then publishes its nearest Pinned plan, the slice's, under the
-// slice's Issue number with {source_issue} (M7-Q43).
+// slice's reference with {source_work_item} (M7-Q43).
 const s7PinTask = `version: 1
 started_by:
   - workflow: slice
@@ -25,7 +25,7 @@ stages:
   planning:
     profile: task-planner
     instructions: Plan the task.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -36,8 +36,8 @@ stages:
   publish_pin:
     kind: repository_publish
     document: pinned_plan
-    path: docs/plans/{source_issue}/task-{issue}.md
-    message: "Publish the plan of #{source_issue} for #{issue}"
+    path: docs/plans/{source_work_item}/task-{work_item}.md
+    message: "Publish the plan of {source_work_item} for {work_item}"
     triggers:
       - omnigrex_event: plan.ready
     outcomes:
@@ -47,7 +47,7 @@ stages:
 
 // A task with a plan of its own that pins the slice's plan and, farther,
 // the milestone's publishes its nearest Pinned plan, the slice's, to the
-// path its {source_issue} names, the slice's Issue (M7-Q43).
+// path its {source_work_item} names, the slice's reference (M7-Q43).
 func TestPublishOfThePinnedPlanWritesTheNearestPinUnderTheSourceIssue(t *testing.T) {
 	t.Parallel()
 	const taskPlanner = "task-planner"
@@ -79,11 +79,11 @@ func TestPublishOfThePinnedPlanWritesTheNearestPinUnderTheSourceIssue(t *testing
 		if len(pulls) != 1 {
 			t.Fatalf("Pull Requests of the Developer App = %+v, want the task's one Side Pull Request; Omnigrex reported %q", pulls, omnigrexCommentBodies(t, run))
 		}
-		path := fmt.Sprintf("docs/plans/%d/task-%d.md", slice, task)
+		path := fmt.Sprintf("docs/plans/w-%d/task-w-%d.md", slice, task)
 		if got := fileAt(t, run, pulls[0].HeadSHA, path); got != slicePlanOne {
 			t.Errorf("%s = %q, want the nearest Pinned plan, the slice's %q", path, got, slicePlanOne)
 		}
-		wantCommitMessage(t, run, pulls[0].HeadSHA, regexp.MustCompile("^"+regexp.QuoteMeta(fmt.Sprintf("Publish the plan of #%d for #%d", slice, task))+"$"))
+		wantCommitMessage(t, run, pulls[0].HeadSHA, regexp.MustCompile("^"+regexp.QuoteMeta(fmt.Sprintf("Publish the plan of w-%d for w-%d", slice, task))+"$"))
 	})
 }
 
@@ -98,21 +98,23 @@ stages:
   planning:
     profile: task-planner
     instructions: Plan the task.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: workflow.started
-      - github_command: replan
+      - omnigrex_action: replan
+        description: Runs replan.
     outcomes:
       planned:
         kind: plan_published
   publish_pin:
     kind: repository_publish
     document: pinned_plan
-    path: docs/plans/{source_issue}/task-{issue}.md
-    message: "Publish the plan of #{source_issue} for #{issue}"
+    path: docs/plans/{source_work_item}/task-{work_item}.md
+    message: "Publish the plan of {source_work_item} for {work_item}"
     triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published:
         actions:
@@ -120,7 +122,7 @@ stages:
   check:
     profile: task-dispatcher
     instructions: Read the plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: pin.published
     outcomes:

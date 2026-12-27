@@ -47,6 +47,11 @@ const (
 	startupMaximumPasses           = 100
 	startupMaximumRuntimeProcesses = 100_000
 	startupMaximumRecoveries       = 100_000
+	// The installed repositories are listed when Omnigrex starts and when GitHub
+	// tells of a change, and again after this interval, for a webhook that was
+	// lost. After a failure, also one that a page caused, they are listed again sooner.
+	repositoryListInterval = time.Hour
+	repositoryListRetry    = time.Minute
 )
 
 func main() {
@@ -272,13 +277,10 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("configure Participant workspaces: %w", err)
 	}
 	githubProvider, err := mcpgithub.NewProvider(mcpgithub.ProviderConfig{
-		GitHub:    githubServices.api,
-		Snapshots: workspaces,
-		Installer: backend.Snapshots,
-		Credentials: roleRepositoryCredentials{
-			developer: developerRepositoryCredentials,
-			reviewer:  reviewerRepositoryCredentials,
-		},
+		GitHub:           githubServices.api,
+		Snapshots:        workspaces,
+		Installer:        backend.Snapshots,
+		Credentials:      githubServices.roleCredentials(developerRepositoryCredentials, reviewerRepositoryCredentials),
 		Publisher:        workspaces,
 		Publications:     workspaces,
 		GitRemoteBaseURL: settings.GitRemoteBaseURL,
@@ -314,9 +316,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		return fmt.Errorf("configure MCP Tool Gateway: %w", err)
 	}
 	integration, err := githubprovider.New(githubServices.withAppLogins(githubprovider.Config{
-		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential,
-		ReviewerCredential: reviewerRepositoryCredentials.RepositoryCredential,
-		Deliveries:         githubServices.inbox, RemoteBase: remoteBase,
+		GitHub: githubServices.api, Credential: developerRepositoryCredentials.RepositoryCredential, Installed: githubServices.installedRepositories,
+		Deliveries: githubServices.inbox, RemoteBase: remoteBase, UIAddress: settings.UIURL,
+		CollaborationOff: settings.GitHubCollaborationOff,
 	}))
 	if err != nil {
 		return fmt.Errorf("configure the GitHub provider: %w", err)
@@ -335,7 +337,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	defer zeroBytes(providerCredentialJSON)
 	configurable, err := coordinator.New(coordinator.Config{
 		Repositories: database.CoordinatorRepositories(), Policies: rolePolicies, Roles: roleCatalog,
-		Provider: integration,
+		Provider: integration, CollaborationOff: settings.GitHubCollaborationOff,
 		Sessions: database.CoordinatorSessions(profiles[0]),
 		Turns:    database.TurnRequests(), Results: database.ResultDeliveries(), Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute,
 		Gateway: toolGateway, Operator: operatorInstructions,
@@ -419,7 +421,7 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		Subscription:   subscriptionAccess,
 		Launcher:       runtimeLauncher,
 		Workspace:      workspaces,
-		AgentEventSink: loggingAgentEventSink{logger: logger},
+		AgentEventSink: agentEventSinks{loggingAgentEventSink{logger: logger}, configurable.AgentEvents()},
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: githubServices.claimOwner + ":execute-agent-turn", LeaseDuration: settings.AgentTurnExecutionLeaseDuration,
 		HeartbeatInterval: settings.AgentTurnExecutionHeartbeatInterval, IdlePollInterval: settings.AgentTurnExecutionPollInterval,
@@ -506,6 +508,9 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		func(ctx context.Context) error {
 			return server.RunHandler(ctx, settings.MCPAddr, settings.ShutdownTimeout, logger, "mcp", toolGateway)
 		},
+		func(ctx context.Context) error {
+			return serveUI(ctx, settings, logger, uiHandler(settings, configurable, logger))
+		},
 		webhookProcessor.Run,
 		consumeResults(configurable.ConsumeResult, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "consume Agent Turn result", "error", err)
@@ -516,6 +521,14 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		consumeResults(configurable.ReportExhaustions, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
 			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "publish safety report", "error", err)
 		}),
+		consumeResults(configurable.Mirror, settings.WorkflowEffectPollInterval, settings.WorkflowEffectRetryDelay, func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "mirror to the Linked Issue", "error", err)
+		}),
+		consumeResults(func(ctx context.Context) (bool, error) {
+			return false, configurable.FindRepositoriesAgain(ctx, repositoryListInterval)
+		}, repositoryListRetry, repositoryListRetry, func(err error) {
+			logger.ErrorContext(telemetry.ErrorContext(ctx, err), "find the installed repositories; what could not be listed stays as it was", "error", err)
+		}),
 		executionWorker.Run,
 		runtimeStopWorker.Run,
 		mutationRecoveryWorker.Run,
@@ -523,6 +536,17 @@ func run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 		retentionWorker.Run,
 		toolCacheMonitor.Run,
 	)
+}
+
+// agentEventSinks gives every event to each of its sinks.
+type agentEventSinks []agentevent.Sink
+
+func (sinks agentEventSinks) Emit(ctx context.Context, event agentevent.AgentEvent) error {
+	var failures []error
+	for _, sink := range sinks {
+		failures = append(failures, sink.Emit(ctx, event))
+	}
+	return errors.Join(failures...)
 }
 
 type loggingAgentEventSink struct {
@@ -606,14 +630,20 @@ func combinedReadiness(timeout time.Duration, checks ...func(context.Context) er
 type roleRepositoryCredentials struct {
 	developer *githubapi.RepositoryInstallationCredentialProvider
 	reviewer  *githubapi.RepositoryInstallationCredentialProvider
+	// reviewerLogin resolves the Reviewer App's bot login.
+	reviewerLogin func(context.Context) (string, error)
 }
 
 func (credentials roleRepositoryCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
-	return credentials.developer.RepositoryCredential(ctx, repository.Owner, repository.Name)
+	return credentials.developer.RepositoryCredential(ctx, repository.Owner, repository.Name, repository.ID)
 }
 
 func (credentials roleRepositoryCredentials) ReviewerCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
-	return credentials.reviewer.RepositoryCredential(ctx, repository.Owner, repository.Name)
+	return credentials.reviewer.RepositoryCredential(ctx, repository.Owner, repository.Name, repository.ID)
+}
+
+func (credentials roleRepositoryCredentials) ReviewerLogin(ctx context.Context) (string, error) {
+	return credentials.reviewerLogin(ctx)
 }
 
 type configuredGitHub struct {
@@ -683,6 +713,9 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 		if triggers, ok := consumer.(webhook.TriggerCommands); ok {
 			collaboration.Triggers = triggers
 		}
+		if conversation, ok := consumer.(webhook.Conversation); ok {
+			collaboration.Conversation = conversation
+		}
 		processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
 			Coordinator:      consumer,
 			Collaboration:    collaboration,
@@ -706,15 +739,29 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	}, nil
 }
 
+// roleCredentials are the credentials of the GitHub tools with the login of
+// the App that submits the reviews.
+func (github *configuredGitHub) roleCredentials(developer, reviewer *githubapi.RepositoryInstallationCredentialProvider) roleRepositoryCredentials {
+	return roleRepositoryCredentials{developer: developer, reviewer: reviewer, reviewerLogin: github.reviewer.resolve}
+}
+
+// installedRepositories lists the repositories that the Developer App is
+// installed on.
+func (github *configuredGitHub) installedRepositories(ctx context.Context) (githubapi.InstalledRepositories, error) {
+	appJWT, err := github.developerSigner.AppJWT(ctx)
+	if err != nil {
+		return githubapi.InstalledRepositories{}, fmt.Errorf("create the Developer App JWT: %w", err)
+	}
+	return github.api.InstalledRepositories(ctx, appJWT)
+}
+
 // withAppLogins returns config with the bot logins of the Omnigrex Apps
 // that the GitHub provider takes: Apps, the logins of both Apps, whose
-// events never trigger; DeveloperLogin, the Developer App's; and
-// ReviewerLogin, the Reviewer App's; each resolved from that App's own
-// identity.
+// events never trigger, and DeveloperLogin, the Developer App's; each
+// resolved from that App's own identity.
 func (github *configuredGitHub) withAppLogins(config githubprovider.Config) githubprovider.Config {
 	config.Apps = appLogins{github.developer, github.reviewer}.resolve
 	config.DeveloperLogin = github.developer.resolve
-	config.ReviewerLogin = github.reviewer.resolve
 	return config
 }
 

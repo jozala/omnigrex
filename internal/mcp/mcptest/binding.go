@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/workitem"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -23,14 +25,14 @@ import (
 // advertisementOrder is the stable tools/list order of the composed tool set.
 var advertisementOrder = []string{
 	mcp.ToolGetCollaborationRecord, mcp.ToolRequestClarification, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification,
-	mcp.ToolRefreshDefaultBranch, mcp.ToolGetIssue, mcp.ToolListIssueComments, mcp.ToolGetPullRequest,
-	mcp.ToolListPullRequestReviews, mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
+	mcp.ToolRefreshDefaultBranch, mcp.ToolGetWorkItem, mcp.ToolListConversation, mcp.ToolListReviews, mcp.ToolGetPullRequest,
+	mcp.ToolListReviewThreads, mcp.ToolGetCheckRuns,
 	mcp.ToolGetCheckRunDiagnostics, mcp.ToolListCIRuns, mcp.ToolGetCIRun, mcp.ToolGetCIJobLogs, mcp.ToolSearchCIJobLogs,
-	mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolSubmitReview, mcp.ToolCommentOnIssue,
+	mcp.ToolPublishChanges, mcp.ToolOpenPR, mcp.ToolSubmitReview, mcp.ToolPostMessage,
 	mcp.ToolCommentOnPullRequest,
 }
 
-// Capabilities composes the clarification and GitHub capability groups of
+// Capabilities composes the clarification, Work Item, and GitHub capability groups of
 // provider, whose collaboration channel publishes clarification rounds, in
 // advertisement order: the tool set of the gateway fixtures. Production
 // composes the clarification group through the GitHub provider's tools
@@ -43,7 +45,11 @@ func Capabilities(provider *mcpgithub.Provider) ([]mcp.Capability, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, capability := range provider.Capabilities() {
+	reads, err := workitem.Capabilities(provider)
+	if err != nil {
+		return nil, err
+	}
+	for _, capability := range append(reads, provider.Capabilities()...) {
 		byName[capability.Definition().Name] = capability
 	}
 	if len(byName) != len(advertisementOrder) {
@@ -200,7 +206,7 @@ func (gateway *Gateway) Register(scope Scope) (mcp.Registration, error) {
 		Correlation:          Correlation(scope.WorkflowID, scope.Role),
 		Context: Context{GitHub: mcpgithub.Scope{
 			WorkflowID: scope.WorkflowID, Role: scope.Role, AgentProfileName: scope.AgentProfileName, RoleDisplayName: displayName,
-			Repository: scope.Repository, Issue: scope.Issue, PullRequest: pullRequest,
+			Repository: scope.Repository, WorkItem: scope.WorkItem, Issue: scope.Issue, PullRequest: pullRequest,
 			Branch: scope.Branch, BranchExists: scope.BranchExists, RecoveredPublication: scope.RecoveredPublication,
 			DefaultBranch: scope.DefaultBranch, HeadSHA: scope.HeadSHA, TurnCreatedAt: scope.Turn.CreatedAt,
 		}},
@@ -224,6 +230,7 @@ var (
 	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
 	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
 	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
+	_ mcpgithub.ConversationPorts         = turnPorts{}
 	_ TurnStore                           = (*Store)(nil)
 	_ publicationReadStore                = (*Store)(nil)
 )
@@ -282,6 +289,14 @@ func (ledger *turnLedger) RecordRead(ctx context.Context, read mcp.ReadEvidence)
 type turnPorts struct{ ledger *turnLedger }
 
 func (ports turnPorts) Authority() execution.TurnAuthority { return ports.ledger.Authority() }
+
+// RecordMessage records nothing: the fixtures keep no conversation.
+func (turnPorts) RecordMessage(context.Context, string, string, int64) error { return nil }
+
+// RecordNativeReview records nothing either.
+func (turnPorts) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
+}
 
 // ReplaySource returns the record of a reservation that this ledger returned.
 func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, bool) {
@@ -563,7 +578,8 @@ func (tools DirectProvider) RestoreMutationReplay(ctx context.Context, invocatio
 	return restorer.RestoreMutationReplay(ctx, invocation, source.MutationReservation)
 }
 
-// unboundPorts lists no publication evidence and records no proposed tip.
+// unboundPorts lists no publication evidence and records no proposed tip and
+// no message.
 type unboundPorts struct{}
 
 func (unboundPorts) Authority() execution.TurnAuthority { return execution.TurnAuthority{} }
@@ -573,6 +589,12 @@ func (unboundPorts) ListPublicationReads(context.Context, bool) ([]mcpgithub.Pub
 }
 
 func (unboundPorts) RecordProposedPublicationTip(context.Context, string, string) error { return nil }
+
+func (unboundPorts) RecordMessage(context.Context, string, string, int64) error { return nil }
+
+func (unboundPorts) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
+}
 
 // replayPorts returns the record of one replay source.
 type replayPorts struct{ source mcpgithub.PublicationRecord }

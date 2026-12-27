@@ -24,7 +24,7 @@ package configurabletarget_test
 //
 // The target's intent binding (memorytarget.Coordinator.Intents) maps the
 // portable intents to the configurable coordinator's tools: Comment to
-// comment_on_issue, OpenChangeProposal to publish_changes and then open_pr,
+// post_message, OpenChangeProposal to publish_changes and then open_pr,
 // PublishChanges to publish_changes, and Finish(outcome, summary) to the
 // generic complete_stage(outcome, summary) (Q5). Each call gets a fresh
 // operation id. V1 binds no other intent.
@@ -61,7 +61,7 @@ const (
 	developerBot = scenario.DeveloperApp + "[bot]"
 	workItem     = 1
 	pullRequest  = 2
-	branch       = "omnigrex/issue-1"
+	branch       = "omnigrex/w-1"
 
 	developerProfile = "---\nname: developer\nrole: DEVELOPER\nruntime: pi-rpc/v2\nmodel: scripted/agent\npermissions:\n  read: allow\n  edit: allow\n  write: allow\n  bash: allow\n---\nAct as the Developer of the scenario repository.\n"
 	reviewerProfile  = "---\nname: reviewer\nrole: REVIEWER\nruntime: pi-rpc/v2\nmodel: scripted/agent\npermissions:\n  read: allow\n---\nAct as the Reviewer of the scenario repository.\n"
@@ -76,7 +76,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

@@ -8,7 +8,7 @@
 mise run check
 ```
 
-This runs formatting checks, `go vet`, dead-code analysis, race-enabled unit tests, Compose validation, and repository-local documentation links.
+This runs formatting checks, `go vet`, dead-code analysis, race-enabled unit tests, the [checks of the UI](development.md#work-on-the-ui), Compose validation, and repository-local documentation links.
 Run the narrowest relevant tests during implementation, then this gate for code changes.
 Use `mise run docs-check` for a documentation-only link/anchor pass.
 Use `mise run docs-site-check` for the Astro/Starlight build and generated-site checks.
@@ -18,6 +18,39 @@ See [mise.toml](../../mise.toml) for the exact executable commands.
 Tests live in the package whose code they specify.
 Fixtures shared by the MCP gateway, GitHub capability provider, and clarification tests live in `internal/mcp/mcptest`, which only tests import.
 The dead-code gate exempts that package and fails if any production package imports it.
+
+## Browser suites of the UI
+
+```sh
+mise run test-ui-browser
+```
+
+This builds the UI and drives it with Playwright, in two suites, in the Chromium that the pinned Playwright version names.
+The task downloads that browser into `ui/node_modules` and needs no Docker and no deployment; the second suite needs Go.
+On Linux, Chromium also needs system libraries, which `cd ui && sudo env "PATH=$PATH" npx playwright install-deps chromium` installs on Debian and Ubuntu.
+The pages have the Content Security Policy that Omnigrex sends, from `internal/ui/content-security-policy.txt`, and a page that breaks it fails its test.
+
+### The pages alone
+
+The tests in `ui/browser/` answer the API themselves, with fixtures that have the types of the generated client.
+`ui/browser/api.ts` holds the shared `test`, which fails when the page raises an error or asks the API for something that the test does not answer.
+`ui/browser/events.ts` extends it with an event stream that the test plays, for the pages that update by themselves; the other tests leave the stream without an answer on purpose, so they show that a page works without it.
+What the orchestrator answers is not their subject: the second suite, the scenarios, and the deployment smoke cover it.
+Put here what one page does, such as a refusal, an empty list, or a text that is too long.
+
+### The program behind the pages
+
+The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty overview to a merged Change Proposal.
+Its configuration, `ui/playwright.program.config.ts`, starts the Go test `TestServesTheUIToABrowser` of `internal/scenario/configurabletarget`, which serves the UI over a fake Code Host and scripted agents at `127.0.0.1:4197`.
+That test has the build tag `browser`, so `go test ./...` leaves it out.
+Put here only what a person does across several pages, because a run takes longer and its failures say less.
+
+To run one suite after a build with `mise run ui-build`, in `ui/`:
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=0 npx playwright test
+PLAYWRIGHT_BROWSERS_PATH=0 npx playwright test --config playwright.program.config.ts
+```
 
 ## Docker-backed integration
 
@@ -46,7 +79,7 @@ The [execution platform and generic MCP gateway](architecture.md#execution-platf
 `mise run test-integration` runs the same conformance suites against the PostgreSQL bindings (`*_conformance_integration_test.go`) and the result protocol boundary scenarios in `internal/store/live_result_*`, `recovery_result_*`, `closure_*`, and `turn_requests_integration_test.go`.
 The Pi gates drive the real platform and Pi runtime on PostgreSQL through the configurable coordinator, composed as `cmd/omnigrex` composes it: the same MCP tool set (`githubprovider.Capabilities`), the production execution binding (`store.CoordinatorExecutions`), and its one result route.
 `internal/store/testdata/pi-gate-assertion-map.md` records where each gate assertion lives.
-`internal/store/migrations` pins the clean schema baseline and verifies that startup refuses a database with legacy migration history.
+`internal/store/migrations` pins the clean schema baseline and verifies that startup refuses a database with the migration history of an earlier baseline.
 Conformance proves matching port behavior, not PostgreSQL isolation, which stays covered by the store integration suites.
 When a dependency rule fails, move the dependency behind a port bound by composition rather than widening the rule.
 
@@ -151,6 +184,7 @@ Never substitute real credentials into ordinary fixture gates.
 ## Release evidence
 
 CI runs `docker-check`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
+`docker-check` also runs the checks and the browser suite of the UI.
 The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
 It succeeds only when all three pass, except as described next.
 A Pull Request that changes only documentation or website sources skips those three jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).

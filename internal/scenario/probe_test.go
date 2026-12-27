@@ -19,7 +19,7 @@ package scenario_test
 // deduplicate deliveries itself, so a replay that reached it would change
 // the effects.
 //
-// The default probe grants only get_issue and comment_on_issue. The
+// The default probe grants only get_work_item and post_message. The
 // publishing probe also grants the Developer Role's publish_changes and
 // open_pr, binds OpenChangeProposal to both, and PublishChanges to
 // publish_changes.
@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/workitem"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/github/webhook"
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -77,12 +78,13 @@ func tipRecordingProbeTarget() (scenario.TargetFactory, func() []string) {
 }
 
 func probeTargetOf(publishing bool, created **probeCoordinator) scenario.TargetFactory {
-	grant := []string{mcp.ToolGetIssue, mcp.ToolCommentOnIssue}
+	grant := []string{mcp.ToolGetWorkItem, mcp.ToolPostMessage}
 	if publishing {
 		grant = append(grant, mcp.ToolPublishChanges, mcp.ToolOpenPR)
 	}
 	return memorytarget.New(memorytarget.Config{
 		Routes: []turnexecution.ResultRoute{probeRoute}, Policies: role.BuiltinPolicyCatalog(),
+		Capabilities: func(provider *mcpgithub.Provider) ([]mcp.Capability, error) { return workitem.Capabilities(provider) },
 		Coordinator: func(ports memorytarget.Ports) (memorytarget.Coordinator, error) {
 			probe := &probeCoordinator{ports: ports, grant: grant, publishing: publishing, requests: map[string]probeIntent{}, sessions: map[int64]string{}}
 			if created != nil {
@@ -148,8 +150,22 @@ func (probe *probeCoordinator) receivedDeliveries() []string {
 	return slices.Clone(probe.received)
 }
 
+// comment comments on the Issue of intent with the marker of operation.
+func (probe *probeCoordinator) comment(ctx context.Context, intent probeIntent, operation, text string) error {
+	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: probeWorkflowID(intent.IssueNumber), OperationID: operation})
+	if err != nil {
+		return err
+	}
+	token, err := probe.token(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = probe.ports.GitHub.CreateIssueComment(ctx, token, intent.Owner, intent.Name, int(intent.IssueNumber), githubapi.CommentRequest{Body: text, Marker: marker})
+	return err
+}
+
 func (probe *probeCoordinator) token(ctx context.Context) (string, error) {
-	return probe.ports.Credential(ctx, scenario.DeveloperApp)
+	return probe.ports.Credential(ctx, scenario.DeveloperApp, 0)
 }
 
 func (probe *probeCoordinator) HandleDelivery(ctx context.Context, delivery webhook.Delivery) error {
@@ -274,15 +290,7 @@ func (probe *probeCoordinator) remind(ctx context.Context) (bool, error) {
 	if due == nil {
 		return false, nil
 	}
-	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: probeWorkflowID(due.intent.IssueNumber), OperationID: "probe-reminder"})
-	if err != nil {
-		return false, err
-	}
-	token, err := probe.token(ctx)
-	if err != nil {
-		return false, err
-	}
-	if _, err := probe.ports.GitHub.CreateIssueComment(ctx, token, due.intent.Owner, due.intent.Name, int(due.intent.IssueNumber), githubapi.CommentRequest{Body: "Probe reminder.", Marker: marker}); err != nil {
+	if err := probe.comment(ctx, due.intent, "probe-reminder", "Probe reminder."); err != nil {
 		return false, err
 	}
 	probe.mutex.Lock()
@@ -305,7 +313,7 @@ func (probe *probeCoordinator) Intents() scriptedagent.Binding {
 	return func(_ scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 		switch intent.Kind {
 		case scriptedagent.KindComment:
-			return []scriptedagent.ToolCall{{Name: mcp.ToolCommentOnIssue, Arguments: map[string]any{
+			return []scriptedagent.ToolCall{{Name: mcp.ToolPostMessage, Arguments: map[string]any{
 				"operation_id": probeOperationID("comment", intent.Body), "body": intent.Body,
 			}}}, nil
 		case scriptedagent.KindOpenChangeProposal:
@@ -357,7 +365,7 @@ type probeApplication struct {
 }
 
 func (application *probeApplication) branch() string {
-	return fmt.Sprintf("omnigrex/issue-%d", application.intent.IssueNumber)
+	return fmt.Sprintf("omnigrex/w-%d", application.intent.IssueNumber)
 }
 
 func (application *probeApplication) Describe(context.Context) (turnexecution.Description, error) {
@@ -435,7 +443,7 @@ func (hooks *probeHooks) RegisterCapabilities(expiresAt time.Time) (turnexecutio
 	}
 	registration, err := application.probe.ports.Gateway.Register(mcp.TokenScope{
 		Ledger: application.claimed.Ledger, AllowedTools: grant, ExpiresAt: expiresAt, Context: scope,
-		Ports: probeTurnPorts{authority: application.claimed.Ledger.Authority(), probe: application.probe},
+		Ports: probeTurnPorts{authority: application.claimed.Ledger.Authority(), probe: application.probe, intent: application.intent},
 	})
 	return turnexecution.CapabilityRegistration{Registration: registration, Grant: grant}, err
 }
@@ -452,11 +460,14 @@ func (hooks *probeHooks) Materialize(_ context.Context, materialization turnexec
 }
 
 // probeTurnPorts are the registration ports the GitHub group needs for
-// publish_changes. The probe keeps no publication recovery state: it accepts
-// every proposed tip and only remembers it for assertions.
+// publish_changes and post_message. The probe keeps no publication recovery
+// state: it accepts every proposed tip and only remembers it for assertions.
+// It keeps no conversation either: it posts a message on the Issue at once,
+// as the coordinator does later.
 type probeTurnPorts struct {
 	authority execution.TurnAuthority
 	probe     *probeCoordinator
+	intent    probeIntent
 }
 
 func (ports probeTurnPorts) Authority() execution.TurnAuthority { return ports.authority }
@@ -466,4 +477,12 @@ func (ports probeTurnPorts) RecordProposedPublicationTip(_ context.Context, _ st
 	defer ports.probe.mutex.Unlock()
 	ports.probe.tips = append(ports.probe.tips, tip)
 	return nil
+}
+
+func (ports probeTurnPorts) RecordNativeReview(context.Context, string, githubapi.ReviewRequest, int64) error {
+	return nil
+}
+
+func (ports probeTurnPorts) RecordMessage(ctx context.Context, operation, text string, _ int64) error {
+	return ports.probe.comment(ctx, ports.intent, operation, text)
 }

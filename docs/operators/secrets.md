@@ -62,7 +62,7 @@ Socket group membership has host-root authority; mounting the socket read-only d
 
 Run repository [doctor](health-and-diagnostics.md#repository-preflight) after placing or changing secrets.
 Preflight checks configuration and prerequisites without a paid provider prompt; it cannot prove live provider authorization.
-Verifying actual selected models needs a controlled Work Item: bind a test Issue to a repository Workflow with its `omnigrex:workflow:<name>` label and inspect its Turn.
+Verifying actual selected models needs a controlled Work Item: start a repository Workflow on a [Work Item for the test](../users/first-work-item.md) and inspect its Turn.
 The separate [live-provider gate](../contributors/runtime-qualification.md#live-provider-smoke) is an opt-in source-checkout diagnostic.
 
 ## Rotation

@@ -136,10 +136,10 @@ test('owned request subscriptions are isolated across rebinds and unsubscribe wi
 });
 
 test('terminal tools preserve only bounded evidence and native duration, never payloads', () => {
-  for (const name of ['read', 'edit', 'write', 'bash', 'grep', 'find', 'ls', 'omnigrex_get_issue']) {
+  for (const name of ['read', 'edit', 'write', 'bash', 'grep', 'find', 'ls', 'omnigrex_get_work_item']) {
     const source = { type: 'tool_execution_end', toolName: name, toolCallId: 'call_1', isError: true, durationMs: 1.25,
       args: 'SENTINEL_SECRET', result: 'SENTINEL_SECRET', details: 'SENTINEL_SECRET' };
-    const wire = controlEvent(source, ['get_issue']);
+    const wire = controlEvent(source, ['get_work_item']);
     assert.equal(wire.toolName, name); assert.equal(wire.durationMs, 1.25); assert.equal(wire.isError, true);
     assert.ok(!JSON.stringify(wire).includes('SENTINEL_SECRET'));
   }
@@ -152,11 +152,30 @@ test('terminal tools preserve only bounded evidence and native duration, never p
   assert.equal(hostile.toolName, undefined); assert.equal(hostile.toolCallId, undefined);
   assert.equal(hostile.isError, undefined); assert.equal(hostile.durationMs, 0);
   assert.equal(controlEvent({ type: 'tool_execution_start', durationMs: 10 }).durationMs, undefined);
-  assert.equal(controlEvent({ type: 'tool_execution_end', toolName: 'omnigrex_unregistered' }, ['get_issue']).toolName, undefined);
+  assert.equal(controlEvent({ type: 'tool_execution_end', toolName: 'omnigrex_unregistered' }, ['get_work_item']).toolName, undefined);
 });
 
 test('entry_appended never reads transcript payloads emitted by session_start', () => {
   const event = { type: 'entry_appended' };
   Object.defineProperty(event, 'entry', { get() { throw new Error('transcript read'); } });
   assert.deepEqual(controlEvent(event), { type: 'entry_appended' });
+});
+
+test('usage of finished model calls has numbers and the model only, and is told once', () => {
+  const usage = { input: 1, output: 2, cacheRead: 3, cacheWrite: 'SENTINEL_SECRET', cost: { total: 0.5, input: 'SENTINEL_SECRET' }, details: 'SENTINEL_SECRET' };
+  const message = { role: 'assistant', provider: 'openai', model: 'gpt', stopReason: 'stop', content: 'SENTINEL_SECRET', usage };
+  const told = (event, model) => controlEvent(event, [], model).usage;
+  const { call, ...finished } = told({ type: 'message_end', message });
+  assert.match(call, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(finished, { model: 'openai/gpt', input: 1, output: 2, cacheRead: 3, cacheWrite: undefined, cost: 0.5 });
+  const compaction = { type: 'compaction_end', reason: 'threshold', result: { summary: 'SENTINEL_SECRET', usage } };
+  const { call: summary, ...summarized } = told(compaction, { provider: 'openai', id: 'small', name: 'SENTINEL_SECRET' });
+  assert.notEqual(summary, call);
+  assert.deepEqual(summarized, { ...finished, model: 'openai/small' });
+  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } };
+  for (const event of [
+    { type: 'turn_end', message }, { type: 'agent_end', messages: [message] }, { type: 'message_start', message },
+    { type: 'message_end', message: { ...message, usage: zero } }, { type: 'message_end', message: { ...message, usage: undefined } },
+    { type: 'message_end', message: { ...message, role: 'toolResult' } }, { type: 'compaction_end', reason: 'threshold', aborted: true },
+  ]) assert.ok(!('usage' in controlEvent(event, [], { provider: 'openai', id: 'small' })));
 });

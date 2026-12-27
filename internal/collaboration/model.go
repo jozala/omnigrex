@@ -28,6 +28,10 @@ type Question struct {
 	Replaces string `json:"replaces,omitempty"`
 	ID       string `json:"id"`
 	Body     string `json:"body"`
+	// Options are the answers that the question offers, if any, and
+	// Recommended is the ID of the one that the agent recommends, or "".
+	Options     []Option `json:"options,omitempty"`
+	Recommended string   `json:"recommended,omitempty"`
 }
 type Resolution struct {
 	Sequence uint64 `json:"sequence,omitempty"`
@@ -43,26 +47,42 @@ type Resolution struct {
 	Explanation           string   `json:"explanation"`
 }
 type Round struct {
-	SupersedesReference string               `json:"supersedes_reference,omitempty"`
-	Artifact            *RenderedPublication `json:"artifact,omitempty"`
-	Reference           string               `json:"reference"`
-	Introduction        string               `json:"introduction,omitempty"`
-	PublicationFailed   bool                 `json:"publication_failed,omitempty"`
-	Supersedes          string               `json:"supersedes,omitempty"`
-	ID                  string               `json:"id"`
-	Purpose             Purpose              `json:"purpose"`
-	ParticipantID       string               `json:"participant_id"`
-	TurnID              string               `json:"turn_id"`
-	HeadSHA             string               `json:"head_sha"`
-	Questions           []Question           `json:"questions"`
-	Resolutions         []Resolution         `json:"resolutions,omitempty"`
-	SupersededBy        string               `json:"superseded_by,omitempty"`
+	SupersedesReference string       `json:"supersedes_reference,omitempty"`
+	Reference           string       `json:"reference"`
+	Introduction        string       `json:"introduction,omitempty"`
+	PublicationFailed   bool         `json:"publication_failed,omitempty"`
+	Supersedes          string       `json:"supersedes,omitempty"`
+	ID                  string       `json:"id"`
+	Purpose             Purpose      `json:"purpose"`
+	ParticipantID       string       `json:"participant_id"`
+	TurnID              string       `json:"turn_id"`
+	HeadSHA             string       `json:"head_sha"`
+	Questions           []Question   `json:"questions"`
+	Resolutions         []Resolution `json:"resolutions,omitempty"`
+	SupersededBy        string       `json:"superseded_by,omitempty"`
 	// Retired records that the round was asked in an earlier Attempt of
 	// the Work Item: it is never current or answerable again, and its
 	// question identities bind no later round (Retire).
 	Retired   bool    `json:"retired,omitempty"`
 	Published bool    `json:"published"`
 	Source    *Source `json:"source,omitempty"`
+}
+
+// Clone returns a deep copy of r, so a holder of the copy cannot change the
+// stored round.
+func (r Round) Clone() Round {
+	r.Questions = cloneQuestions(r.Questions)
+	r.Resolutions = slices.Clone(r.Resolutions)
+	for index := range r.Resolutions {
+		resolution := &r.Resolutions[index]
+		resolution.ResponseIDs = slices.Clone(resolution.ResponseIDs)
+		resolution.ConsideredResponseIDs = slices.Clone(resolution.ConsideredResponseIDs)
+	}
+	if r.Source != nil {
+		source := *r.Source
+		r.Source = &source
+	}
+	return r
 }
 
 // HasResolutionEffect proves this operation's complete requested interpretation,
@@ -97,13 +117,19 @@ func (r Round) HasResolutionEffect(operation string, resolutions []Resolution) b
 }
 
 type Input struct {
-	Reference     string    `json:"reference"`
-	Target        string    `json:"target,omitempty"`
-	ID            string    `json:"id"`
-	Kind          string    `json:"kind"`
-	RoundID       string    `json:"round_id,omitempty"`
-	Amends        string    `json:"amends,omitempty"`
-	Body          string    `json:"body"`
+	Reference string `json:"reference"`
+	Target    string `json:"target,omitempty"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	RoundID   string `json:"round_id,omitempty"`
+	Amends    string `json:"amends,omitempty"`
+	Body      string `json:"body"`
+	// Answers are the answers to single questions of the round, in place of
+	// Body. InputText is the text that agents see for either.
+	Answers []QuestionAnswer `json:"answers,omitempty"`
+	// OpenQuestions are the IDs of the round's questions that Answers leave
+	// open. Only the record that agents see has them, in place of Answers.
+	OpenQuestions []string  `json:"open_questions,omitempty"`
 	Actor         Actor     `json:"actor"`
 	Source        Source    `json:"source"`
 	AcceptedAt    time.Time `json:"accepted_at"`
@@ -136,6 +162,9 @@ type Receipt struct {
 	Source              Source               `json:"source"`
 	ResponseID          string               `json:"response_id,omitempty"`
 	Feedback            string               `json:"feedback"`
+	// Later tells that the accepted input addresses a Participant that does not
+	// run now, so it is delivered when that one next runs.
+	Later bool `json:"later,omitempty"`
 }
 type Preparation struct {
 	ParticipantID string `json:"participant_id"`
@@ -161,27 +190,31 @@ type State struct {
 	Inputs                     []Input                     `json:"inputs"`
 	Receipts                   []Receipt                   `json:"receipts"`
 }
+
+// Command is a human input as it was given. An answer has either Body, one
+// free text for the whole round, or Answers, those to single questions.
 type Command struct {
-	Kind   string
-	Target string
-	Body   string
+	Kind    string
+	Target  string
+	Body    string
+	Answers []QuestionAnswer
 }
 
-// TriggerCommand is a trigger command of a Work Item's Workflow: the
-// command Name, written "/omnigrex <name>", that runs Stage, made on the
-// Work Item's current Change Proposal when OnChangeProposal and otherwise on
-// its Issue.
+// TriggerCommand is an action of a Work Item's Workflow with its Description,
+// which the command "/omnigrex <name>" runs: it starts Stage.
 type TriggerCommand struct {
-	Name             string
-	Stage            string
-	OnChangeProposal bool
+	Name        string
+	Stage       string
+	Description string
 }
 
 // HumanInput is one human command submitted on a Work Item through any
 // channel: SourceSequence orders the inputs of one source, and Source
 // identifies the channel's record of the command, such as an Issue comment.
 // TriggerCommands are the trigger commands of the Work Item's Workflow,
-// which the feedback for an invalid command lists (M7-Q61).
+// which the feedback for an invalid command lists (M7-Q61). Repeatable is
+// input whose Source may submit it again after a refusal, so a refusal records
+// nothing.
 type HumanInput struct {
 	SourceSequence  uint64
 	WorkItemID      string
@@ -190,6 +223,7 @@ type HumanInput struct {
 	Source          Source
 	At              time.Time
 	TriggerCommands []TriggerCommand
+	Repeatable      bool
 }
 
 // Admission is how the Work Item admits one human input. Active reports
@@ -208,7 +242,8 @@ type HumanInput struct {
 //
 // TriggerCommands are the trigger commands of the Work Item's Workflow,
 // which the feedback for an invalid command lists after the collaboration
-// commands (M7-Q61).
+// commands (M7-Q61). Repeatable input leaves no receipt of its refusal
+// (HumanInput).
 type Admission struct {
 	// SourceSequence is a transport-provided immutable creation order within its Work Item channel.
 	SourceSequence uint64
@@ -219,11 +254,18 @@ type Admission struct {
 	// RoundsRetired treats every existing round as retired (Round.Retired)
 	// while the Work Item's new Attempt has not retired its earlier
 	// Attempts' rounds yet: an answer to any of them is refused.
-	RoundsRetired   bool
+	RoundsRetired bool
+	// Ended is why no agent reads any input any more, so that all of it is refused,
+	// or "".
+	Ended string
+	// Gone are the Participants that never run again. Input for one of them is
+	// refused in Omnigrex, which tells whether an agent reads it.
+	Gone            []string
 	Actor           Actor
 	Source          Source
 	At              time.Time
 	TriggerCommands []TriggerCommand
+	Repeatable      bool
 }
 
 var ErrInvalid = errors.New("invalid collaboration operation")
@@ -257,6 +299,9 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			return Round{}, ErrInvalid
 		}
 		seen[q.ID] = true
+		if code := invalidOptions(q); code != "" {
+			return Round{}, &RequestValidationError{Code: code, QuestionIndex: i + 1}
+		}
 		// A stable question identity of the Participant must never acquire
 		// materially different content. Each Participant names its own
 		// questions, so another Participant's identity is no constraint,
@@ -266,7 +311,7 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 				continue
 			}
 			for _, old := range r.Questions {
-				if old.ID == q.ID && old.Body != q.Body {
+				if old.ID == q.ID && !old.asksTheSame(q) {
 					return Round{}, &RequestValidationError{Code: "question_identity_content_changed", QuestionIndex: i + 1}
 				}
 			}
@@ -291,7 +336,7 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 			supersedesReference = prior.Reference
 		}
 	}
-	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: current, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: slices.Clone(questions)}
+	r := Round{SupersedesReference: supersedesReference, Reference: s.reference("R", id), ID: id, Supersedes: current, Purpose: Clarification, ParticipantID: participant, TurnID: turn, HeadSHA: head, Questions: cloneQuestions(questions)}
 	// Carry only unchanged decisions owned by this Participant; changed question
 	// identities require new evidence. The source round retains its full history.
 	for _, previous := range s.Rounds {
@@ -311,13 +356,29 @@ func (s *State) Request(id, participant, turn, head string, questions []Question
 	return r, nil
 }
 
+// Current reports whether r is the current round of its Participant: it was
+// published, no later round superseded it, and its work has not ended.
+func (r Round) Current() bool { return r.Published && r.SupersededBy == "" && !r.Retired }
+
+// OpenRound returns the round id if it is current and has no answer that its
+// agent has yet to read.
+func (s *State) OpenRound(id string) (Round, bool) {
+	index := slices.IndexFunc(s.Rounds, func(round Round) bool { return round.ID == id && round.Current() })
+	if index < 0 || slices.ContainsFunc(s.Inputs, func(input Input) bool {
+		return input.Kind == "answer" && input.RoundID == id && input.Undelivered()
+	}) {
+		return Round{}, false
+	}
+	return s.Rounds[index], true
+}
+
 // current returns the ID of the Participant's current round: its latest
 // published round, which no later round of the Participant superseded. Each
 // Participant has its own current round, so one Participant's round never
 // supersedes another's.
 func (s *State) current(participant string) string {
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if r := s.Rounds[i]; r.ParticipantID == participant && r.Published && r.SupersededBy == "" && !r.Retired {
+		if r := s.Rounds[i]; r.ParticipantID == participant && r.Current() {
 			return r.ID
 		}
 	}
@@ -356,6 +417,11 @@ func (s *State) Publish(id string, source Source) error {
 	return ErrInvalid
 }
 
+// ChannelOmnigrex is the channel of the input that a person gives in Omnigrex
+// itself, where a button does what a command does elsewhere, so its feedback
+// names no command (UI-Q9).
+const ChannelOmnigrex = "omnigrex"
+
 // Accept validates lifecycle and explicit target only: the intake admits
 // only input from an actor allowed to decide the Work Item (Q16). Free-form
 // content is not interpreted as agreement or as an answer to every question.
@@ -368,8 +434,18 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	receipt := Receipt{ID: id, Source: a.Source}
 	reject := func(message string) Receipt {
 		receipt.Feedback = message
-		s.Receipts = append(s.Receipts, receipt)
+		if !a.Repeatable {
+			s.Receipts = append(s.Receipts, receipt)
+		}
 		return receipt
+	}
+	// inWords is what the feedback says to who wrote a command, or to who used a
+	// button.
+	inWords := func(command, button string) string {
+		if a.Source.Channel == ChannelOmnigrex {
+			return button
+		}
+		return command
 	}
 	if !a.Active {
 		return reject("Rejected: this Work Item is not accepting input; resolve Human Handoff or lifecycle state explicitly before retrying.")
@@ -382,6 +458,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			return reject("Rejected: response identity already exists.")
 		}
 	}
+	var answered Round
 	roundID := ""
 	target := ""
 	retired := false
@@ -402,13 +479,15 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			}
 		}
 		if found == nil {
-			return reject("Which question round? Reply with `/omnigrex answer` and the short reference that its questions show, such as R3.")
+			return reject(inWords("Which question round? Reply with `/omnigrex answer` and the short reference that its questions show, such as R3.",
+				"There are no such questions on this Work Item. Answer the ones that its agent asked last."))
 		}
 		if found.PublicationFailed {
 			return reject("Rejected: this question publication failed; use the current published round after the agent retries.")
 		}
 		if found.SupersededBy != "" {
-			return reject("That round has been replaced. Please use the short reference in the latest questions.")
+			return reject(inWords("That round has been replaced. Please use the short reference in the latest questions.",
+				"Newer questions replaced these. Answer those instead."))
 		}
 		if found.Retired || a.RoundsRetired {
 			// The round's Attempt ended with its Issue's closure, and an
@@ -416,6 +495,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			// not admitted and gets no receipt.
 			return Receipt{}
 		}
+		answered = *found
 		roundID, participant = found.ID, found.ParticipantID
 	case "amend":
 		var found *Input
@@ -426,16 +506,21 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 			}
 		}
 		if found == nil {
-			return reject("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.")
+			return reject(inWords("Which earlier input? Use its short reference, for example `/omnigrex amend A7`, or `/omnigrex steer` to explain the change.",
+				"There is no such earlier input on this Work Item. Amend another one, or steer the agent to explain the change."))
 		}
 		roundID, participant = found.RoundID, found.ParticipantID
 		// An amendment of an input whose round retired with an earlier
 		// Attempt is admitted retired with it, so it never reaches a Turn
-		// of a later Attempt (V7 r4 Q4).
+		// of a later Attempt (V7 r4 Q4). In Omnigrex it is refused, as an
+		// answer to that round is, so nobody takes it for one that an agent reads.
 		retired = roundID != "" && (a.RoundsRetired || slices.ContainsFunc(s.Rounds, func(round Round) bool { return round.ID == roundID && round.Retired }))
+		if retired && a.Source.Channel == ChannelOmnigrex {
+			return Receipt{}
+		}
 	case "steer":
 		if c.Target != "" {
-			return reject("Rejected: /omnigrex steer does not take a target.")
+			return reject(inWords("Rejected: /omnigrex steer does not take a target.", "Rejected: steering goes to the agent that works now, and names no questions and no earlier input."))
 		}
 		if participant == "" && a.Refusal == "" {
 			return reject("Not queued: no agent is working on this Work Item right now, so no agent would read this. Please send it again once work resumes.")
@@ -443,16 +528,26 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	default:
 		return reject("Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`." + triggerCommandList(a.TriggerCommands))
 	}
+	if a.Ended != "" {
+		return reject(a.Ended)
+	}
+	if a.Source.Channel == ChannelOmnigrex && slices.Contains(a.Gone, participant) {
+		return reject("the agent that this is for does not work on this Work Item any more, so no agent would read it.")
+	}
 	if a.Refusal != "" && participant == a.ParticipantID {
-		if a.Routed && !a.RoundsRetired && s.answerableElsewhere(a.ParticipantID) {
+		// Omnigrex shows no form for a question whose agent does not wait now.
+		if a.Routed && !a.RoundsRetired && a.Source.Channel != ChannelOmnigrex && s.answerableElsewhere(a.ParticipantID) {
 			return reject(a.Refusal + " You can still answer another agent's open question with the short reference that its questions show.")
 		}
 		return reject(a.Refusal)
 	}
-	if strings.TrimSpace(c.Body) == "" {
-		return reject("Please add nonempty content after the command.")
+	if strings.TrimSpace(c.Body) == "" && len(c.Answers) == 0 {
+		return reject(inWords("Please add nonempty content after the command.", "Please write a text, which the agent reads."))
 	}
-	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Retired: retired}
+	if reason := answered.refuses(c); reason != "" {
+		return reject("Rejected: " + reason)
+	}
+	input := Input{Reference: s.reference("A", id), Target: target, ID: id, Kind: c.Kind, RoundID: roundID, Body: c.Body, Answers: slices.Clone(c.Answers), Actor: a.Actor, Source: a.Source, AcceptedAt: a.At, ParticipantID: participant, Retired: retired}
 	if c.Kind == "amend" {
 		input.Amends = target
 	}
@@ -460,6 +555,7 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 	receipt.ResponseID = id
 	receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent to consider.", input.Reference)
 	if a.Routed && participant != a.ParticipantID {
+		receipt.Later = true
 		receipt.Feedback = fmt.Sprintf("Thanks, queued as %s for the agent it addresses, which is not running now; it is delivered when that agent next runs on this Work Item.", input.Reference)
 	}
 	s.Receipts = append(s.Receipts, receipt)
@@ -467,7 +563,8 @@ func (s *State) Accept(id string, c Command, a Admission) Receipt {
 }
 
 // triggerCommandList lists the trigger commands of the Work Item's Workflow,
-// each on its own line with the Stage it runs (M7-Q61); nothing when the
+// each on its own line with the Stage it runs and its description (M7-Q61,
+// UI-Q11); nothing when the
 // Workflow has none.
 func triggerCommandList(commands []TriggerCommand) string {
 	if len(commands) == 0 {
@@ -476,11 +573,7 @@ func triggerCommandList(commands []TriggerCommand) string {
 	var list strings.Builder
 	list.WriteString("\n\nThis Work Item's Workflow also runs these commands:")
 	for _, command := range commands {
-		where := ""
-		if command.OnChangeProposal {
-			where = " on the Change Proposal"
-		}
-		fmt.Fprintf(&list, "\n- `/omnigrex %s`%s runs the %s Stage.", command.Name, where, command.Stage)
+		fmt.Fprintf(&list, "\n- `/omnigrex %s` runs the %s Stage. %s", command.Name, command.Stage, command.Description)
 	}
 	return list.String()
 }

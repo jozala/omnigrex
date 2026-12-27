@@ -89,7 +89,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -200,12 +200,15 @@ func newHarness(t *testing.T) *harness {
 	h.config = configurabletarget.Composition{
 		Provider: githubprovider.Config{
 			GitHub: h.permissions,
-			Credential: func(ctx context.Context, _, _ string) (string, error) {
+			Credential: func(ctx context.Context, _, _ string, _ int64) (string, error) {
 				return credentials.token(ctx, scenario.DeveloperApp)
 			},
+			Installed: func(ctx context.Context) (githubapi.InstalledRepositories, error) {
+				return client.InstalledRepositories(ctx, server.AppJWT(scenario.DeveloperApp))
+			},
 			Apps:           apps(developerBot, reviewerBot),
-			DeveloperLogin: login(developerBot), ReviewerLogin: login(reviewerBot),
-			Deliveries: h.deliveries, RemoteBase: remote,
+			DeveloperLogin: login(developerBot),
+			Deliveries:     h.deliveries, RemoteBase: remote,
 		},
 		Core: coordinator.Config{
 			Repositories: repositories, Policies: h.policies, Roles: role.BuiltinCatalog(),
@@ -467,6 +470,10 @@ func (credentials appCredentials) DeveloperCredential(ctx context.Context, _ mcp
 
 func (credentials appCredentials) ReviewerCredential(ctx context.Context, _ mcpgithub.RepositoryScope) (string, error) {
 	return credentials.token(ctx, scenario.ReviewerApp)
+}
+
+func (appCredentials) ReviewerLogin(context.Context) (string, error) {
+	return scenario.ReviewerApp + "[bot]", nil
 }
 
 type fakeTurns struct {
@@ -789,13 +796,9 @@ func TestCompleteBindsAndCompletesTheDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subject, err := githubprovider.DecodeSubject(turn.Subject)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if turn.Workflow != "x" || turn.Stage != "development" || turn.Profile != "developer" || turn.Role != role.Developer ||
-		turn.Attempt != 1 || subject.Issue.Number != int64(issue) || subject.Repository.Owner != owner || subject.Repository.Name != name {
-		t.Errorf("submitted Turn = %+v, subject %+v", turn, subject)
+		turn.Attempt != 1 || turn.Number != 1 || turn.Issue.Number != int64(issue) || turn.RepositoryID != 9123 {
+		t.Errorf("submitted Turn = %+v", turn)
 	}
 	if requests[0].Route != route || requests[0].SessionID == "" || h.sessions.participant(requests[0].SessionID) == "" {
 		t.Errorf("Turn request = %+v, want the coordinator's route and a provisioned Session", requests[0])

@@ -28,6 +28,8 @@ type countedRequests struct {
 	paths   []string
 	lookups []string
 	renamed struct{ from, to string }
+	// observe, if set, sees each request before it is sent.
+	observe func(*http.Request)
 }
 
 func (counted *countedRequests) lookup(name string) {
@@ -46,6 +48,9 @@ func (counted *countedRequests) Do(request *http.Request) (*http.Response, error
 	counted.mutex.Lock()
 	counted.paths = append(counted.paths, request.Method+" "+request.URL.Path)
 	renamed := counted.renamed
+	if counted.observe != nil {
+		counted.observe(request)
+	}
 	counted.mutex.Unlock()
 	if renamed.from != "" && strings.HasPrefix(request.URL.Path, renamed.from) {
 		request = request.Clone(request.Context())
@@ -78,13 +83,13 @@ func (h *harness) counting() *countedRequests {
 	}
 	h.permissions.APIClient = client
 	credential := h.config.Provider.Credential
-	h.config.Provider.Credential = func(ctx context.Context, owner, repository string) (string, error) {
+	h.config.Provider.Credential = func(ctx context.Context, owner, repository string, id int64) (string, error) {
 		counted.mutex.Lock()
 		counted.paths = append(counted.paths, "credential "+owner+"/"+repository)
 		counted.mutex.Unlock()
-		return credential(ctx, owner, repository)
+		return credential(ctx, owner, repository, id)
 	}
-	apps, developer, reviewer := h.config.Provider.Apps, h.config.Provider.DeveloperLogin, h.config.Provider.ReviewerLogin
+	apps, developer := h.config.Provider.Apps, h.config.Provider.DeveloperLogin
 	h.config.Provider.Apps = func(ctx context.Context) ([]string, error) {
 		counted.lookup("apps")
 		return apps(ctx)
@@ -92,16 +97,6 @@ func (h *harness) counting() *countedRequests {
 	h.config.Provider.DeveloperLogin = func(ctx context.Context) (string, error) {
 		counted.lookup("developer login")
 		return developer(ctx)
-	}
-	h.config.Provider.ReviewerLogin = func(ctx context.Context) (string, error) {
-		counted.lookup("reviewer login")
-		return reviewer(ctx)
-	}
-	if reviewerCredential := h.config.Provider.ReviewerCredential; reviewerCredential != nil {
-		h.config.Provider.ReviewerCredential = func(ctx context.Context, owner, repository string) (string, error) {
-			counted.lookup("reviewer credential " + owner + "/" + repository)
-			return reviewerCredential(ctx, owner, repository)
-		}
 	}
 	if err := h.recompose(h.config); err != nil {
 		h.t.Fatalf("compose the coordinator over the counted GitHub: %v", err)

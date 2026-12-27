@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	"github.com/jozala/omnigrex/internal/runtime/agent"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 )
@@ -49,6 +50,8 @@ const (
 	KindOutlastStop        Kind = "outlast_stop"
 	KindInvoke             Kind = "invoke"
 	KindRead               Kind = "read"
+	KindReport             Kind = "report"
+	KindModelCall          Kind = "model_call"
 )
 
 // Intent is one portable step of a scripted Turn. Action is the action of
@@ -58,7 +61,8 @@ const (
 // output a Finish declares with its outcome, "" for none (M6-Q5), and
 // Compose, when set, returns the Finish's outcome, summary, and output when
 // it runs, for a declaration built from what the Turn read. Tool and
-// Arguments are the tool call of an Invoke.
+// Arguments are the tool call of an Invoke, Events what a Report reports, and
+// Usage what a ModelCall used.
 type Intent struct {
 	Kind                          Kind
 	Body, Title, Outcome, Summary string
@@ -69,7 +73,13 @@ type Intent struct {
 	Steps                         uint32
 	Tool                          string
 	Arguments                     map[string]any
+	Events                        []agentevent.AgentEvent
+	Usage                         agentevent.ModelUsage
 }
+
+// Report reports events of the live Turn to the execution platform, as the
+// connection to a real agent does. The Runtime adds whose they are.
+func Report(events ...agentevent.AgentEvent) Intent { return Intent{Kind: KindReport, Events: events} }
 
 // Comment comments body on the Turn's Work Item.
 func Comment(body string) Intent { return Intent{Kind: KindComment, Body: body} }
@@ -142,10 +152,20 @@ func Invoke(tool string, arguments map[string]any) Intent {
 	return Intent{Kind: KindInvoke, Tool: tool, Arguments: maps.Clone(arguments)}
 }
 
-// Read invokes a read tool without a mutation operation identity.
+// Read invokes a read tool without a mutation operation identity. Without
+// arguments, nil, the call names none.
 func Read(tool string, arguments map[string]any) Intent {
+	if arguments == nil {
+		arguments = map[string]any{}
+	}
 	return Intent{Kind: KindRead, Tool: tool, Arguments: maps.Clone(arguments)}
 }
+
+// ModelCall is a finished model call that used usage: the agent runtime
+// observes it live, as the Pi adapter does, and the Turn goes on with the
+// intents after it. It binds to no tool call. The same usage twice is a call
+// that is observed again.
+func ModelCall(usage agentevent.ModelUsage) Intent { return Intent{Kind: KindModelCall, Usage: usage} }
 
 // Hook runs action while the Turn is live, between the intents around it,
 // such as a human closing the Issue in the middle of a Turn. It binds to no
@@ -262,11 +282,14 @@ type ToolCall struct {
 // binding. Runtime is the Runtime Profile contract that the Turn's Runtime
 // Process was built from, which records the image, the platform, and the
 // repository environment requirements the Turn ran on (decision 0012), or
-// nil when no Runtime Process was built for it.
+// nil when no Runtime Process was built for it. Instructions are the composed
+// instructions of the Turn's Agent Session: the built-in guidance, the Stage's
+// instructions, and those of the Agent Profile.
 type Turn struct {
-	Profile string
-	Prompt  string
-	Runtime *runtimeprofile.Contract
+	Profile      string
+	Prompt       string
+	Instructions string
+	Runtime      *runtimeprofile.Contract
 }
 
 // Binding binds one intent of turn to the tool calls of a target's
@@ -331,10 +354,14 @@ func (agent *Agent) Queue(profile string, intents []Intent) error {
 	for index, intent := range intents {
 		terminal := false
 		switch intent.Kind {
-		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry:
+		case KindComment, KindOpenChangeProposal, KindPublishChanges, KindAsk, KindAssessInput, KindDeclare, KindReview, KindRetry, KindReport:
 		case KindInvoke, KindRead:
 			if intent.Tool == "" {
 				return errors.New("scriptedagent: an invoke needs a tool")
+			}
+		case KindModelCall:
+			if intent.Usage.Call == "" || intent.Usage.Model == "" {
+				return errors.New("scriptedagent: a model call needs its identity and a model")
 			}
 		case KindOutlastStop:
 			if index != 0 {

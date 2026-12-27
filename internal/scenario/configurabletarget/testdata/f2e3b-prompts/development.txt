@@ -1,8 +1,9 @@
-Work on Stage development of Workflow x for Issue #1 of acme/widgets.
+Work on Stage development of Workflow x for Work Item W-1 of acme/widgets.
 
 Inputs:
-- Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  It has no comments.
+- Work Item W-1 "Add a greeting", opened by alice (human), with the description "Add a file with a friendly greeting for new contributors.".
+  Its conversation, oldest first:
+  - alice (human) acted: "Started the Workflow x."
 
 When the Stage is done, call complete_stage with one of these outcomes:
 - published (change_proposal_published)

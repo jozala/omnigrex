@@ -41,7 +41,7 @@ func init() {
 					if err := rows.Scan(&r.ToolName, &state, &r.Request, &r.Result, &r.LastError); err != nil {
 						t.Fatal(err)
 					}
-					if r.ToolName == "get_issue" && state != "SUCCEEDED" {
+					if r.ToolName == "get_work_item" && state != "SUCCEEDED" {
 						t.Fatalf("persisted read state = %s", state)
 					}
 					reads = append(reads, r)

@@ -111,7 +111,7 @@ func TestHookActsWhileTheTurnIsLive(t *testing.T) {
 	if !slices.Equal(order, want) {
 		t.Fatalf("mutation order = %v, want the closure inside the Turn %v", order, want)
 	}
-	wantCalls := []scriptedagent.Call{{Profile: probeProfile, Tool: mcp.ToolCommentOnIssue, Status: scriptedagent.Succeeded}}
+	wantCalls := []scriptedagent.Call{{Profile: probeProfile, Tool: mcp.ToolPostMessage, Status: scriptedagent.Succeeded}}
 	if got := run.AgentCalls(); !slices.Equal(got, wantCalls) {
 		t.Fatalf("agent calls = %+v, want only the comment %+v", got, wantCalls)
 	}

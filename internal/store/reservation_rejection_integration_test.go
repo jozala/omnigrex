@@ -72,7 +72,7 @@ func TestRecoveryDiagnosticsCountSelectedSuccessfulEffectsSeparately(t *testing.
 			// A request without questions is a definite rejection (decision
 			// 0076) whose tool result is a successful effect like any other.
 			var rejection *collaboration.RequestValidationError
-			if _, err := database.RequestClarification(ctx, lease, mutation.ID, nil, nil); !errors.As(err, &rejection) {
+			if _, err := database.RequestClarification(ctx, lease, mutation.ID, "", nil, nil); !errors.As(err, &rejection) {
 				t.Fatalf("RequestClarification() without questions error = %v, want a request rejection", err)
 			}
 			rejected, err := collaboration.RequestRejectionResult(rejection)

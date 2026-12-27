@@ -59,6 +59,7 @@ func (h *harness) waitingWorkItem() (repository.WorkItem, turnexecution.TurnRequ
 	}
 	activation := &item.Attempts[0].Activations[0]
 	activation.Outcome, activation.OutcomeSummary, activation.OutcomeOperation = "needs_input", "Which greeting?", "operation-ask-"+turn.WorkItem
+	item.DeclaredAt = time.Now()
 	if item, err = items.Save(ctx, item); err != nil {
 		h.t.Fatal(err)
 	}
@@ -111,7 +112,7 @@ func TestReconcileFindsANeedsInputDeclarationAfterItsWaitBegan(t *testing.T) {
 	// The Turn asked: its round is published, as request_clarification
 	// leaves it.
 	ctx := context.Background()
-	round, err := h.config.Core.Repositories.Collaboration.Request(ctx, ledger, turn.workItem, "operation-ask", []collaboration.Question{{ID: "question-1", Body: "Which greeting?"}}, nil)
+	round, err := h.config.Core.Repositories.Collaboration.Request(ctx, ledger, turn.workItem, "operation-ask", "", []collaboration.Question{{ID: "question-1", Body: "Which greeting?"}}, nil)
 	if err != nil {
 		t.Fatalf("Request() error = %v", err)
 	}

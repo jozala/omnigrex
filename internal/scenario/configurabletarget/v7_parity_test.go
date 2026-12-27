@@ -51,8 +51,8 @@ const v7ClosureMidActivity = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="omnigrex:workflow:x"
   3. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
-  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   6. alice PATCH /repos/acme/widgets/issues/1 state="closed"
   7. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
 admissions:
@@ -60,7 +60,7 @@ admissions:
 issues:
   #1 closed labels=["omnigrex:workflow:x"]
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-1 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-1 base=main labels=[]
 check runs:
   (none)
 `
@@ -71,8 +71,8 @@ const scopedClosureMidActivity = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="<binding label>"
   3. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:developing"
-  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   6. alice PATCH /repos/acme/widgets/issues/1 state="closed"
   7. omnigrex-developer[bot] DELETE /repos/acme/widgets/issues/1/labels/omnigrex:developing labels="omnigrex:developing"
 admissions:
@@ -80,7 +80,7 @@ admissions:
 issues:
   #1 closed labels=[]
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-1 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-1 base=main labels=[]
 check runs:
   (none)
 `

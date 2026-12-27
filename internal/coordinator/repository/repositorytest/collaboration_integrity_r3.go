@@ -92,7 +92,7 @@ func runCollaborationIntegrityRound3(t *testing.T, binding Binding) {
 
 		rejected := c.developer.Reserve(t, "request_clarification", map[string]any{"questions": []any{}})
 		var rejection *collaboration.RequestValidationError
-		if round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, rejected, nil, nil); !errors.As(err, &rejection) || round.ID != "" {
+		if round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, rejected, "", nil, nil); !errors.As(err, &rejection) || round.ID != "" {
 			t.Fatalf("Request() without questions = %+v, %v, want a request rejection and no round", round, err)
 		}
 		reconciliation, err = reconcile(rejected)

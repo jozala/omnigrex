@@ -640,6 +640,21 @@ func (ports executionPorts) HasPriorSuccessfulReview(context.Context) (bool, err
 	return submitted, err
 }
 
+// HasPublishedHead reports, under the claim's live authority, whether a
+// publication of any Turn of the execution's Work Item moved the branch to head.
+func (ports executionPorts) HasPublishedHead(_ context.Context, head string) (bool, error) {
+	published := false
+	err := ports.turn.locked(func(turn *turnState) error {
+		for _, publisher := range ports.turn.platform.turns {
+			if publisher.session == turn.session || turn.session.workItem != "" && publisher.session.workItem == turn.session.workItem {
+				published = published || ports.turn.platform.ledgers.Published(publisher.id, head)
+			}
+		}
+		return nil
+	})
+	return published, err
+}
+
 // RecordProposedPublicationTip accepts the proposed Git tip of a
 // publish_changes reservation under the claim's live authority and open
 // mutation admission, as the PostgreSQL binding records it under the

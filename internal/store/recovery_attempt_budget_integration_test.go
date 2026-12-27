@@ -132,7 +132,7 @@ func TestMutationRecoveryLeaseExpiryBeyondAttemptBudgetRetainsAuthorityAndEventu
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	original, mutation, recovery, stopLease, mutationLease := beginControlledRecovery(
-		t, database, pool, ctx, 839, "crashing-mutation-recovery", "comment_on_issue", json.RawMessage(`{"body":"ambiguous"}`),
+		t, database, pool, ctx, 839, "crashing-mutation-recovery", "post_message", json.RawMessage(`{"body":"ambiguous"}`),
 	)
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stopLease); err != nil {
 		t.Fatal(err)

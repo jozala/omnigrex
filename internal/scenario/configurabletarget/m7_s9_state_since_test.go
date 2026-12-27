@@ -29,7 +29,7 @@ import (
 // listedAttempt is a Started Work Item as the latest list_work_items result
 // of the Dispatcher shows it.
 type listedAttempt struct {
-	Key, Issue                                   string
+	Key, WorkItem                                string
 	State, HandoffCause, ActiveStage, StateSince string
 }
 
@@ -56,7 +56,7 @@ func (run *s9Run) latestListed() ([]listedAttempt, error) {
 	}
 	var listed []listedAttempt
 	for _, item := range decoded.WorkItems {
-		entry := listedAttempt{Key: item.Key, Issue: strings.TrimPrefix(item.WorkItem, "Issue ")}
+		entry := listedAttempt{Key: item.Key, WorkItem: item.WorkItem}
 		if item.Attempt != nil {
 			entry.State, entry.HandoffCause, entry.ActiveStage, entry.StateSince = item.Attempt.State, item.Attempt.HandoffCause, item.Attempt.ActiveStage, item.Attempt.StateSince
 		}
@@ -151,8 +151,8 @@ func (relayer *stateRelayer) relays() (string, error) {
 		if slice.HandoffCause != "" {
 			cause = " (" + slice.HandoffCause + ")"
 		}
-		lines = append(lines, fmt.Sprintf("@alice, %s %s is %s%s at %s since %s; please look at %s.",
-			slice.Key, slice.Issue, slice.State, cause, slice.ActiveStage, slice.StateSince, slice.Issue))
+		lines = append(lines, fmt.Sprintf("@alice, %s %s is %s%s at %s since %s; please look at it.",
+			slice.Key, slice.WorkItem, slice.State, cause, slice.ActiveStage, slice.StateSince))
 	}
 	return strings.Join(lines, "\n\n"), nil
 }
@@ -189,7 +189,7 @@ func (relayer *stateRelayer) finish(ask string) scriptedagent.Intent {
 // relaysOf are the Omnigrex comments on the milestone that relay the slice
 // key, with the state_since each names.
 func (run *s9Run) relaysOf(key string) []string {
-	relay := regexp.MustCompile(`@alice, ` + regexp.QuoteMeta(key) + ` #\d+ is \S+(?: \(\S+\))? at \S* since (\S*);`)
+	relay := regexp.MustCompile(`@alice, ` + regexp.QuoteMeta(key) + ` W-\d+ is \S+(?: \(\S+\))? at \S* since (\S*);`)
 	var since []string
 	for _, body := range omnigrexCommentsOn(run.t, run.Run, run.milestone) {
 		for _, match := range relay.FindAllStringSubmatch(body, -1) {

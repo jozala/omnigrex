@@ -6,8 +6,8 @@ package configurabletarget_test
 //   - A label trigger made on a Pull Request is consumed from exactly that
 //     Pull Request, whatever the Work Item's Change Proposal is when its
 //     queued request is consumed (correctness, scenario B).
-//   - A github_label or github_command trigger on a Change Proposal that was
-//     closed without being merged is refused as a github_pull_request_review
+//   - A github_label trigger or the command of an action on a Change Proposal that was
+//     closed without being merged is refused as a review
 //     on it is: as abandoned, with the same report, naming the trigger, and
 //     no Attempt starts (correctness, scenario A). Its label is consumed from
 //     the Pull Request, as every refused trigger label is.
@@ -110,13 +110,13 @@ func wantNoLabelMutationOf(t *testing.T, run *scenario.Run, number int) {
 const v10ClosedTriggers = v10Resumable + `  pr_fix:
     profile: developer
     instructions: Address the maintainer's request.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:fix
         on: change_proposal
         reactivates: true
-      - github_command: notes
-        on: change_proposal
+      - omnigrex_action: notes
+        description: Runs notes.
         reactivates: true
     outcomes:
       published:
@@ -166,7 +166,7 @@ func TestATriggerOnAClosedChangeProposalIsRefusedAsAReviewIs(t *testing.T) {
 				if got := len(run.Effects().Admissions); got != admitted {
 					t.Errorf("admissions grew from %d to %d, want no Turn", admitted, got)
 				}
-				wantRefusals(t, "the "+tc.noun+" on the closed Change Proposal", developerComments(t, run, refusedAttempt), []string{refusal(
+				wantRefusals(t, "the "+tc.noun+" on the closed Change Proposal", developerComments(t, run, refusedAttempt), []string{refusal(item.ID,
 					"its Change Proposal, Pull Request #2, was closed without being merged, so the "+tc.noun+" starts no Stage on it. Reopen the Pull Request to work on it again.",
 					"attempt-refused-closed-1-2-"+tc.noun)})
 				if posted := developerCommentsOn(t, run, pullRequest, refusedAttempt); len(posted) != 0 {
@@ -258,13 +258,13 @@ func openBranchPullRequest(t *testing.T, run *scenario.Run, maintainer fakegithu
 const v10UnadoptedTriggers = v5ResumeWorkflow + `  pr_fix:
     profile: developer
     instructions: Address the maintainer's request.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:fix
         on: change_proposal
         reactivates: true
-      - github_command: notes
-        on: change_proposal
+      - omnigrex_action: notes
+        description: Runs notes.
         reactivates: true
     outcomes:
       published:

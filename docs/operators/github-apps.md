@@ -23,7 +23,7 @@ Configure these repository permissions:
 | Pull requests | Read and write |
 | Workflows | Read and write |
 
-Issues read and write also covers the Issue descriptions that a Workflow's `github_issue_description_update` action replaces, such as the plan of the [planned-development Workflow](../repository-owners/planning-workflow.md), the Issues that a `github_issue_create` action opens, as in [new-Issue planning](../repository-owners/new-issue-planning.md), and the Issues that a Dispatcher's `create_work_item` opens with their linking comments and sub-issue links, as for [Started Work Items](../reference/repository-configuration.md#started-work-items), and the comment on a closed Source Work Item's Issue, so neither planning nor dispatching needs a new permission.
+Issues read and write also covers the [mirroring](../reference/repository-configuration.md#mirroring-to-the-linked-issue) of Work Items to their Linked Issues, with the descriptions that a Workflow replaces, such as the plan of the [planned-development Workflow](../repository-owners/planning-workflow.md), the [Issues of created Work Items](../reference/repository-configuration.md#the-issue-of-a-created-work-item) and their sub-issue links, as in [new-Issue planning](../repository-owners/new-issue-planning.md) and for [Started Work Items](../reference/repository-configuration.md#started-work-items), and the comment on a closed Source Work Item's Issue, so neither planning nor dispatching needs a new permission.
 A Workflow's [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages) merges the approved head of the Change Proposal and deletes its head branch with the Developer App's existing Contents and Pull requests write permissions, so merging needs no new permission either.
 Before it merges, it reads the comparison of the base branch with the approved head, with Contents read, and the base branch's classic protection and rulesets, with the Administration read permission already required, to tell whether the base requires up-to-date branches.
 When GitHub refuses one of those reads for good, such as for a denied permission, the Stage merges nothing and hands off with `MERGE_REFUSED`, and a read that fails for now waits for the next poll; when a refused policy read meets another that may still pass, the Stage waits, and a deadline handoff names the refusal.
@@ -32,10 +32,16 @@ A [`github_checks` Stage on the default branch](../reference/repository-configur
 On a default branch that requires approving reviews, the repository owner must also let the Developer App bypass that requirement, or its merges hand off; the reference describes the recommended bypass and its accepted risk, [Deliver a milestone](../repository-owners/deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) shows how to set it up, and doctor reports a missing bypass as a notice.
 
 Subscribe to exactly **Issues**, **Issue comment**, **Pull request**, **Pull request review**, **Push**, and **Repository** events.
-The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on; an existing installation adds it to the Developer App at the Omnigrex 2.0 cutover.
+The **Push** event delivers the branch pushes that a `github_push` Workflow trigger fires on; a [legacy installation](omnigrex-2-cutover.md#4-update-the-github-apps) lacks it.
 After upgrading to human clarification support, add **Issue comment** to the Developer App subscriptions and rerun preflight.
-The Repository subscription supplies `repository.created` for onboarding.
-GitHub also supplies the default `installation.created` and `installation_repositories.added` deliveries.
+Doctor requires the **Repository** subscription too, although Omnigrex does nothing with its events.
+
+Omnigrex offers the repositories where the Developer App is installed for [new Work Items](../reference/repository-configuration.md#acting-in-omnigrex-itself), without any configuration.
+It reads the list when it starts, every hour, and when GitHub tells of a change with an installation event, which GitHub sends to every App without a subscription.
+So a repository that you add or remove appears or disappears at once, and within an hour when the webhook was lost.
+The list needs no permission beyond those above; an installation that is suspended is left out, and one that still lacks a permission is offered, but its Workflows cannot be read.
+While GitHub cannot be reached, Omnigrex starts and uses the last list.
+When only the installation of one account cannot be read, the last list of that account stays, the others are up to date, and the [log](../observability/application.md) says why.
 
 Enable the webhook with:
 
@@ -86,6 +92,8 @@ Install both Apps on the owning account or organization and grant each access to
 For selected-repository installations, add new repositories to both Apps before preflight.
 Coordinate access approvals with repository owners and organization administrators.
 Omnigrex creates short-lived installation tokens; no personal access token is required.
+Each one is limited to the repository that it is used for, by the repository's ID, so nothing is written to another repository that took over the name of a renamed one.
+Only preflight, which knows a repository by its name, uses a token for the whole installation.
 
 Follow [secret placement and groups](secrets.md) before starting the orchestrator.
 Verify an actual Developer App delivery receives HTTP 202 as described in [installation](installation.md#7-verify-and-hand-over).
@@ -94,7 +102,8 @@ See [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) a
 
 ## Clarification command delivery
 
-New Work Item Issue comments require the Developer App's `issue_comment` subscription.
+The Developer App's `issue_comment` subscription delivers the commands in new comments and, together with `issues`, feeds the [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item) that agents read: without it, agents see no comment written after the binding.
+Its `pull_request_review` subscription feeds the conversation with the [Reviews](../reference/repository-configuration.md#reviews) of people and bots: without it, `list_reviews` returns only those that the Reviewer submitted, and no review on GitHub starts a Stage.
 The orchestrator checks the exact human actor's current repository permission through the metadata-read collaborator-permission endpoint; Issue authorship alone is not authority.
 Accepted input is durable before its visible acknowledgment, so delivery retries reconcile the acknowledgment without queueing the response twice.
 If an acknowledgment is missing, inspect webhook-delivery processing and the Developer App's installation, subscription, Metadata-read and Issues-write permissions rather than resubmitting edited comments or resetting the Workflow.

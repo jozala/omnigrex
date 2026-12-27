@@ -6,7 +6,6 @@ package repositorytest
 // specified before the implementation.
 
 import (
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -53,7 +52,7 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 			{"work-item-projected", repository.Projection{Requested: 2, Projected: 2}},
 			{"work-item-exhausted", repository.Projection{Requested: 1, Tries: 8, Failed: true, LastError: "unavailable"}},
 		} {
-			item := createWithSubject(t, repositories, tc.id, index+1)
+			item := createWithIssue(t, repositories, tc.id, index+1)
 			item = withAttempt(repositories, t, item, repository.AttemptActive)
 			item.Projection = tc.projection
 			saved(t, repositories, item)
@@ -66,16 +65,16 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 	t.Run("DueEffectsOrdersADueProjectionWithDueEffects", func(t *testing.T) {
 		repositories := open(t)
 		now := effectsEpoch
-		projected := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-projection", 1), repository.AttemptActive)
+		projected := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-projection", 1), repository.AttemptActive)
 		projected.Projection = repository.Projection{Requested: 1, NotBefore: now.Add(-2 * time.Hour)}
 		saved(t, repositories, projected)
-		effected := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-effect", 2), repository.AttemptActive)
+		effected := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-effect", 2), repository.AttemptActive)
 		pending := effect("effect-1", "github_label_add", "work:started", repository.EffectPending)
 		pending.NotBefore = now.Add(-time.Hour)
 		effected.Effects = []repository.Effect{pending}
 		effected.Projection = repository.Projection{Requested: 1, NotBefore: now.Add(time.Hour)}
 		saved(t, repositories, effected)
-		both := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-both", 3), repository.AttemptActive)
+		both := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-both", 3), repository.AttemptActive)
 		pending.NotBefore = now.Add(-30 * time.Minute)
 		both.Effects = []repository.Effect{pending}
 		both.Projection = repository.Projection{Requested: 1, NotBefore: now.Add(-3 * time.Hour)}
@@ -86,7 +85,7 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 		}
 	})
 	t.Run("SaveStoresTheTurnGrant", func(t *testing.T) {
-		for name, grant := range map[string][]string{"tools": {"get_issue", "complete_stage"}, "no tools": {}} {
+		for name, grant := range map[string][]string{"tools": {"get_work_item", "complete_stage"}, "no tools": {}} {
 			t.Run(name, func(t *testing.T) {
 				repositories := open(t)
 				item := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
@@ -94,14 +93,13 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 					t.Fatalf("Get() before the grant = (%+v, %v), want no grant", got.Attempts, err)
 				}
 				item.Attempts[0].Activations[0].Capabilities = slices.Clone(grant)
-				item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":4000001}`)
 				saved(t, repositories, item)
 				got, err := repositories.WorkItems.Get(t.Context(), item.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if activation := got.Attempts[0].Activations[0]; activation.Capabilities == nil || !slices.Equal(activation.Capabilities, grant) || string(activation.EvidenceState) != `{"review":4000001}` {
-					t.Errorf("Get() activation = %+v, want the grant %q and the provider's evidence state", activation, grant)
+				if activation := got.Attempts[0].Activations[0]; activation.Capabilities == nil || !slices.Equal(activation.Capabilities, grant) {
+					t.Errorf("Get() activation = %+v, want the grant %q", activation, grant)
 				}
 			})
 		}
@@ -124,24 +122,13 @@ func RunProjectionAndGrants(t *testing.T, binding Binding) {
 			item.Projection.Projected--
 		}},
 		{"GrantOfAPendingActivation", withEventsAndEffects, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Capabilities = []string{"get_issue"}
-		}},
-		{"EvidenceStateWithoutAGrant", activeAttempt, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":1}`)
-		}},
-		{"EvidenceStateThatIsNotJSON", activeAttempt, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].Capabilities = []string{"get_issue"}
-			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`-`)
+			item.Attempts[0].Activations[1].Capabilities = []string{"get_work_item"}
 		}},
 		{"ChangedGrant", grantedActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].Capabilities = []string{"get_issue", "submit_review"}
+			item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item", "submit_review"}
 		}},
 		{"RemovedGrant", grantedActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[0].Capabilities = nil
-			item.Attempts[0].Activations[0].EvidenceState = nil
-		}},
-		{"ChangedEvidenceState", grantedActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":9}`)
 		}},
 	} {
 		t.Run("SaveRejects"+tc.name, func(t *testing.T) {
@@ -171,11 +158,10 @@ func requestedProjection(repositories repository.Repositories, t *testing.T, ite
 }
 
 // grantedActivation stores Attempt 1, active, whose activation recorded its
-// Turn grant and the provider's evidence state.
+// Turn grant.
 func grantedActivation(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	item = activeAttempt(repositories, t, item)
-	item.Attempts[0].Activations[0].Capabilities = []string{"get_issue"}
-	item.Attempts[0].Activations[0].EvidenceState = json.RawMessage(`{"review":7}`)
+	item.Attempts[0].Activations[0].Capabilities = []string{"get_work_item"}
 	return saved(t, repositories, item)
 }
 

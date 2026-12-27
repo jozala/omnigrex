@@ -92,29 +92,42 @@ See [testing](../contributors/testing.md) and [mise.toml](../../mise.toml) for e
 
 ## Work Item collaboration commands
 
-On the first nonblank line of a new Work Item Issue comment, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
+On the first nonblank line of a new comment on the Work Item's Issue, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
 Use the actual permanent short reference from the conversation; missing targets are never inferred from the current round.
 The configurable coordinator admits these commands only while the Work Item has an active Attempt.
 A command on a Work Item without one, by an actor below repository write permission, or by a bot or GitHub App is ignored without an acknowledgment.
 An answer addresses the agent that asked its round, an amendment the agent of the input it amends, and steering the agent of the active Stage.
 Input for the agent of the active Stage is queued only while that Stage can pause for human input, has declared no other outcome, and is not finishing; otherwise it is not queued, and the acknowledgment says why.
 Input for any other agent is queued and delivered when that agent next runs on the Work Item.
-There are no built-in planning or delivery commands: the shipped templates define their own trigger commands, such as `/omnigrex implement` of the [planned-development Workflow](../repository-owners/planning-workflow.md) and `/omnigrex dispatch` of the [milestone Workflow](../repository-owners/deliver-a-milestone.md); [Commands and labels](../users/commands.md) lists every command and label of the shipped templates.
+Once the Change Proposal was merged, no input is queued for any agent, and the acknowledgment says so.
+There are no built-in planning or delivery commands: the shipped templates declare their own [actions](repository-configuration.md#declared-actions), such as `/omnigrex implement` of the [planned-development Workflow](../repository-owners/planning-workflow.md) and `/omnigrex dispatch` of the [milestone Workflow](../repository-owners/deliver-a-milestone.md); [Commands and labels](../users/commands.md) lists every command and label of the shipped templates.
 These commands do not recover Human Handoff; adding `omnigrex:run` to the Issue or to the Work Item's Change Proposal does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
-On a pull request, these commands are ignored without an acknowledgment: the conversation with the agents is on the Issue.
+On a pull request, these commands are ignored without an acknowledgment, because they work only on the Issue.
+A Work Item without a Linked Issue takes no command at all, also not on its pull request.
 
-A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow subscribes to it.
-It activates that Stage when the author's repository role meets the trigger's actor policy, and is otherwise ignored without an acknowledgment; see [Workflow triggers](repository-configuration.md#workflow-triggers).
-On the Work Item's current Change Proposal, a trigger command activates only a Stage that subscribes to it with `on: change_proposal`.
-A Side Pull Request, which a [publish Stage](repository-configuration.md#publish-stage-repository_publish-stages) opens, is never the Change Proposal: a trigger command on it activates no Stage, even one with `on: change_proposal`, and `omnigrex:run` on it resumes nothing, so use the Issue for both.
-Any other `/omnigrex` command line on the Issue, an unsubscribed `/omnigrex <name>` included, receives feedback that names the supported collaboration commands and lists every trigger command of the Work Item's Workflow with the Stage it runs, marking those made on the Change Proposal; on a pull request it is ignored without feedback.
+A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow [declares the action](repository-configuration.md#declared-actions) of that name.
+On the Issue and on the Work Item's current Change Proposal, it activates that Stage when its author has repository write permission, and is otherwise ignored without an acknowledgment.
+A command that lacks the text that its action requires, or whose Stage needs an open Change Proposal when there is none, activates nothing, and Omnigrex explains why on the Issue.
+Once the latest Attempt ended, a command whose action does not name that state in `reactivates` is ignored without an acknowledgment, as [resume and reactivation](repository-configuration.md#resume-and-reactivation) describes.
+A Side Pull Request, which a [publish Stage](repository-configuration.md#publish-stage-repository_publish-stages) opens, is never the Change Proposal: a trigger command on it activates no Stage, and `omnigrex:run` on it resumes nothing, so use the Issue for both.
+Any other `/omnigrex` command line on the Issue, an undeclared `/omnigrex <name>` included, receives feedback that names the supported collaboration commands and lists every declared action of the Work Item's Workflow with the Stage it runs and its description; on a pull request it is ignored without feedback.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
 ## Agent collaboration history
 
 Developer, Reviewer, Planner, and Dispatcher can call the scoped read capability `get_collaboration_record`.
 Its `collection` is `human_input`, `human_input_history`, `clarification_history`, or `assessment_history`; `index` is zero-based and `offset` defaults to zero.
-The Turn's prompt states how many human inputs were delivered to it and lists each with the round and questions it answers.
+The Turn's prompt states how many human inputs were delivered to it.
+When all records of the collections together exceed 96 KiB, the prompt gives only that number, and `get_collaboration_record` returns the records.
+Otherwise it lists each input; an answer has its round and the questions it answers, which are all questions of the round for one text, whether the text settles them or not.
+For an answer to single questions, it lists only the answered ones there and then names the questions that the answer leaves open.
+For an amendment, it names the input that is amended and lists no question as answered; when the amended answer was one to single questions, it names those that this answer left open.
+The `body` of a record is the text of the input.
+When a person answered single questions of a round instead of the whole round with one text, it names each answered question with the label of the chosen option and what the person wrote, and then the questions that the answer leaves open, whose IDs the record also holds in `open_questions`.
+Single questions are answered [in Omnigrex itself](repository-configuration.md#acting-in-omnigrex-itself); an answer on GitHub is always one text.
+In that `body`, every question ID, label, and text stands in quotes with backslash escapes, such as `\\d` for `\d`, so undo the escapes before you use one.
+An amendment of such an answer is a record of its own with free text, and the answer that it amends stays as it was given.
+A `clarification_history` record holds its questions with their `options`, each with `id` and `label`, and the ID of the `recommended` one.
 Every delivered `human_input` record must be retrieved and assessed before the Stage declares an outcome; older history is available as needed.
 Each result contains JSON-text `content`, `record_sha256`, `index`, and `total`, with `next_offset` for another chunk of the same record or `next_index` for the next record.
 Concatenate content chunks verbatim before parsing the record; offsets count Unicode characters in that encoded JSON text, not bytes in the original answer.

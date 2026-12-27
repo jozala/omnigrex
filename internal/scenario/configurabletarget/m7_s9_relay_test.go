@@ -76,8 +76,27 @@ func TestDispatcherRelaysASupersededSliceQuestion(t *testing.T) {
 		// neither their question nor their stop. S4's slice.stopped wakes
 		// it once more, and it has nothing new to relay.
 		run.Script(dispatcher, relayer.turn("", scriptedagent.AssessInput("The author answered."), run.wantSliceWaiting(s3, false), run.wantSliceWaiting(s4, true))...)
-		run.Script(dispatcher, relayer.turn("")...)
+		run.Script(dispatcher, relayer.turn("", scriptedagent.Read(listConversation, nil))...)
 		run.comment(run.milestone, "/omnigrex answer R1\nNot yet.")
+
+		// Its earlier relays are where the dispatcher Profile sends it: in its
+		// Stage outputs and its questions, and in no comment's entry (UI-Q7).
+		// The scripted agent repeats its question as the outcome's summary.
+		for relay, want := range map[string][]string{
+			fmt.Sprintf("S1 W-%d is waiting_for_input", itemNumberOf(run.Run, s1)): {"questions", "outcome"},
+			fmt.Sprintf("S3 W-%d is waiting_for_input", itemNumberOf(run.Run, s3)): {"stage_output"},
+			fmt.Sprintf("S4 W-%d is human_handoff", itemNumberOf(run.Run, s4)):     {"stage_output"},
+		} {
+			var found []string
+			for _, entry := range conversationRead(t, run.Run, dispatcher) {
+				if strings.Contains(entry.Text, relay) {
+					found = append(found, entry.Kind)
+				}
+			}
+			if !slices.Equal(found, want) {
+				t.Errorf("list_conversation returns the relay %q in %q, want %q", relay, found, want)
+			}
+		}
 
 		dispatch := activationsOf(run.latest(run.milestone), "dispatch")
 		if !slices.ContainsFunc(dispatch, func(activation repository.Activation) bool {
@@ -92,7 +111,7 @@ func TestDispatcherRelaysASupersededSliceQuestion(t *testing.T) {
 		relayed := func(key string, number int, state string) []string {
 			var found []string
 			for _, body := range comments {
-				if strings.Contains(body, fmt.Sprintf("@alice, %s #%d is %s", key, number, state)) {
+				if strings.Contains(body, fmt.Sprintf("@alice, %s W-%d is %s", key, itemNumberOf(run.Run, number), state)) {
 					found = append(found, body)
 				}
 			}

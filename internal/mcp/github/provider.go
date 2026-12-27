@@ -54,7 +54,6 @@ type GitHubAPI interface {
 	GetCIJobLogExcerpt(context.Context, string, string, string, githubapi.JobScope, string, int, int64) (githubapi.CILogExcerpt, error)
 	SearchCIJobLogs(context.Context, string, string, string, githubapi.JobScope, string, int, string, int64) (githubapi.CILogSearchResult, error)
 	OpenPullRequest(context.Context, string, string, string, githubapi.OpenPullRequestRequest) (githubapi.PullRequest, error)
-	CreateIssueComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
 	CreatePullRequestComment(context.Context, string, string, string, int, githubapi.CommentRequest) (githubapi.IssueComment, error)
 	SubmitReview(context.Context, string, string, string, int, githubapi.ReviewRequest) (githubapi.Review, error)
 }
@@ -63,6 +62,8 @@ type GitHubAPI interface {
 type RepositoryCredentials interface {
 	DeveloperCredential(context.Context, RepositoryScope) (string, error)
 	ReviewerCredential(context.Context, RepositoryScope) (string, error)
+	// ReviewerLogin returns the bot login of the App that submits the reviews.
+	ReviewerLogin(context.Context) (string, error)
 }
 
 // WorkspacePublisher is implemented by workspace.Lifecycle.
@@ -214,6 +215,8 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 		return provider.getCIJobLogs(ctx, invocation)
 	case mcp.ToolSearchCIJobLogs:
 		return provider.searchCIJobLogs(ctx, invocation)
+	case mcp.ToolPostMessage:
+		return provider.postMessage(ctx, invocation)
 	}
 	credential, err := provider.credential(ctx, tool.Name, scope.Role, scope.Repository)
 	if err != nil {
@@ -228,7 +231,6 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 	}
 	owner := scope.Repository.Owner
 	repository := scope.Repository.Name
-	issueNumber := int(scope.Issue.Number)
 	pullRequestNumber := 0
 	if scope.PullRequest != nil {
 		pullRequestNumber = int(scope.PullRequest.Number)
@@ -236,45 +238,24 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 
 	var result any
 	switch tool.Name {
-	case mcp.ToolGetIssue:
-		issue, callErr := provider.github.GetIssue(ctx, credential, owner, repository, issueNumber)
-		if callErr != nil {
-			return nil, newGitHubReadError(callErr)
-		}
-		if issue.ID != scope.Issue.ID || int64(issue.Number) != scope.Issue.Number {
-			field := "issue.id"
-			if issue.ID == scope.Issue.ID {
-				field = "issue.number"
-			}
-			return nil, githubReadError{precondition: true, failure: readFailure{
-				code: "read_precondition_failed", stage: "scoped_identity_validation", reason: "identity_mismatch", field: field,
-			}}
-		}
-		result = issue
-	case mcp.ToolListIssueComments:
-		comments, callErr := provider.github.ListIssueComments(ctx, credential, owner, repository, issueNumber)
-		if callErr != nil {
-			return nil, newGitHubReadError(callErr)
-		}
-		result = comments
 	case mcp.ToolGetPullRequest:
 		pullRequest, callErr := provider.github.GetPullRequest(ctx, credential, owner, repository, pullRequestNumber)
 		if callErr != nil {
 			return nil, newGitHubReadError(callErr)
 		}
+		if scope.PullRequest != nil && (pullRequest.ID != scope.PullRequest.ID || int64(pullRequest.Number) != scope.PullRequest.Number) {
+			field := "pull_request.id"
+			if pullRequest.ID == scope.PullRequest.ID {
+				field = "pull_request.number"
+			}
+			return nil, githubReadError{precondition: true, failure: readFailure{
+				code: "read_precondition_failed", stage: "scoped_identity_validation", reason: "identity_mismatch", field: field,
+			}}
+		}
 		if !matchesScopedPullRequest(pullRequest, scope) {
 			return nil, mcp.ErrToolPrecondition
 		}
 		result = pullRequest
-	case mcp.ToolListPullRequestReviews:
-		if err := provider.verifyReadPullRequest(ctx, credential, scope); err != nil {
-			return nil, err
-		}
-		reviews, callErr := provider.github.ListPullRequestReviews(ctx, credential, owner, repository, pullRequestNumber)
-		if callErr != nil {
-			return nil, newGitHubReadError(callErr)
-		}
-		result = map[string]any{"head_sha": scope.HeadSHA, "reviews": reviews}
 	case mcp.ToolListReviewThreads:
 		if err := provider.verifyReadPullRequest(ctx, credential, scope); err != nil {
 			return nil, err
@@ -288,8 +269,6 @@ func (provider *Provider) execute(ctx context.Context, invocation mcp.Invocation
 		return provider.publishChanges(ctx, invocation, credential, bound.recordProposedTip)
 	case mcp.ToolOpenPR:
 		return provider.openPullRequest(ctx, invocation, credential)
-	case mcp.ToolCommentOnIssue:
-		return provider.commentOnIssue(ctx, invocation, credential)
 	case mcp.ToolCommentOnPullRequest:
 		return provider.commentOnPullRequest(ctx, invocation, credential)
 	case mcp.ToolSubmitReview:
@@ -448,7 +427,7 @@ func (provider *Provider) ReleaseTurn(scope mcp.ToolScope) {
 func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
 	scope := TurnScopeOf(invocation.Scope)
 	if provider.currentPullRequest(scope) != nil {
-		return nil, mutationFailure{code: "pull_request_already_bound", message: "Pull Request is already bound to this turn"}
+		return nil, mutationFailure{code: "pull_request_already_bound"}
 	}
 	var arguments struct {
 		Title string `json:"title"`
@@ -464,10 +443,14 @@ func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.In
 	if err != nil {
 		return nil, err
 	}
+	if open := scope.OpenIssue.Number; open != 0 && (githubapi.ClosesIssue(arguments.Title, scope.Repository.Owner, scope.Repository.Name, open) ||
+		githubapi.ClosesIssue(arguments.Body, scope.Repository.Owner, scope.Repository.Name, open)) {
+		return nil, mutationFailure{code: failurePullRequestClosesOpenIssue, openIssue: open}
+	}
 	expectedHead := provider.currentPublishedHead(scope)
 	pullRequest, err := provider.github.OpenPullRequest(ctx, credential, scope.Repository.Owner, scope.Repository.Name, githubapi.OpenPullRequestRequest{
 		Title: arguments.Title, Body: arguments.Body, Head: scope.Branch, Base: scope.DefaultBranch,
-		IssueNumber: int(scope.Issue.Number), Marker: marker,
+		WorkItem: scope.WorkItem, IssueNumber: int(scope.Issue.Number), Marker: marker,
 	})
 	if err != nil {
 		return nil, classifyGitHubMutationError(err)
@@ -484,58 +467,80 @@ func (provider *Provider) openPullRequest(ctx context.Context, invocation mcp.In
 	return result, nil
 }
 
-func (provider *Provider) commentOnIssue(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
-	return provider.createIssueComment(ctx, invocation, credential, false)
-}
-
-func (provider *Provider) commentOnPullRequest(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
-	if TurnScopeOf(invocation.Scope).PullRequest == nil {
-		return nil, mcp.ErrInvalidInvocation
+// postMessage records a message in the conversation of the Turn's Work Item.
+// The coordinator mirrors it to the Linked Issue on its own, so no failure of
+// GitHub reaches the agent (UI-Q41).
+func (provider *Provider) postMessage(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+	body, _, _, err := provider.signedComment(invocation)
+	if err != nil {
+		return nil, err
 	}
-	return provider.createIssueComment(ctx, invocation, credential, true)
+	conversation, ok := invocation.Ports.(ConversationPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
+	if err := conversation.RecordMessage(ctx, invocation.OperationID, body, 0); err != nil {
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
+	}
+	return postedMessage, nil
 }
 
-// createIssueComment publishes one signed comment to the scoped Issue or,
-// for pullRequest, to the scoped Pull Request conversation. Both surfaces
-// share footer selection, marker creation, signing, and length checks so
-// they cannot drift apart.
-func (provider *Provider) createIssueComment(ctx context.Context, invocation mcp.Invocation, credential string, pullRequest bool) (json.RawMessage, error) {
-	scope := TurnScopeOf(invocation.Scope)
+// postedMessage is the result of a recorded message.
+var postedMessage = json.RawMessage(`{"posted":true}`)
+
+// ConversationPorts record what the Turn's agent said in the conversation of
+// its Work Item, once per operation: in a comment or a submitted review on the
+// Pull Request of the number pullRequest, or on the Work Item itself for 0. The
+// texts are as the agent wrote them, without signatures and markers.
+type ConversationPorts interface {
+	RecordMessage(ctx context.Context, operation, text string, pullRequest int64) error
+	RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error
+}
+
+// signedComment is the text of the invocation, as the agent wrote it and as a
+// signed comment, with the marker of the comment. A text that forges a marker,
+// or does not fit a comment with both, is an error.
+func (provider *Provider) signedComment(invocation mcp.Invocation) (body, signed, marker string, err error) {
 	var arguments struct {
 		Body string `json:"body"`
 	}
-	if json.Unmarshal(invocation.Arguments, &arguments) != nil {
+	if json.Unmarshal(invocation.Arguments, &arguments) != nil || !markerFree(arguments.Body) {
+		return "", "", "", mcp.ErrInvalidInvocation
+	}
+	footer, err := provider.reservedFooter(TurnScopeOf(invocation.Scope), invocation.Arguments)
+	if err != nil {
+		return "", "", "", err
+	}
+	if marker, err = operationMarker(invocation); err != nil {
+		return "", "", "", err
+	}
+	signed = githubapi.AppendSignature(arguments.Body, footer)
+	return arguments.Body, signed, marker, checkSignedBodyLength(signed, marker)
+}
+
+// commentOnPullRequest publishes one signed comment on the scoped Pull Request.
+func (provider *Provider) commentOnPullRequest(ctx context.Context, invocation mcp.Invocation, credential string) (json.RawMessage, error) {
+	scope := TurnScopeOf(invocation.Scope)
+	if scope.PullRequest == nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	if !markerFree(arguments.Body) {
-		return nil, mcp.ErrInvalidInvocation
-	}
-	footer, err := provider.reservedFooter(scope, invocation.Arguments)
+	body, signed, marker, err := provider.signedComment(invocation)
 	if err != nil {
 		return nil, err
 	}
-	marker, err := operationMarker(invocation)
-	if err != nil {
-		return nil, err
+	conversation, ok := invocation.Ports.(ConversationPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
 	}
-	signed := githubapi.AppendSignature(arguments.Body, footer)
-	if err := checkSignedBodyLength(signed, marker); err != nil {
-		return nil, err
-	}
-	number := int(scope.Issue.Number)
-	if pullRequest {
-		number = int(scope.PullRequest.Number)
-	}
-	var comment githubapi.IssueComment
-	if pullRequest {
-		comment, err = provider.github.CreatePullRequestComment(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
-			number, githubapi.CommentRequest{Body: signed, Marker: marker})
-	} else {
-		comment, err = provider.github.CreateIssueComment(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
-			number, githubapi.CommentRequest{Body: signed, Marker: marker})
-	}
+	comment, err := provider.github.CreatePullRequestComment(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
+		int(scope.PullRequest.Number), githubapi.CommentRequest{Body: signed, Marker: marker})
 	if err != nil {
 		return nil, classifyGitHubMutationError(err)
+	}
+	if err := conversation.RecordMessage(ctx, invocation.OperationID, body, scope.PullRequest.Number); err != nil {
+		// The comment is posted, so reconciliation finds it and records the
+		// message.
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
 	}
 	return encodeCommentResult(comment)
 }
@@ -551,6 +556,10 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if !ok {
 		return nil, mcp.ErrToolDependency
 	}
+	conversation, ok := invocation.Ports.(ConversationPorts)
+	if !ok {
+		return nil, mcp.ErrToolDependency
+	}
 	alreadySubmitted, err := history.HasPriorSuccessfulReview(ctx)
 	if err != nil {
 		return nil, mcp.ErrToolDependency
@@ -558,22 +567,17 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if alreadySubmitted {
 		return nil, mcp.ErrToolPrecondition
 	}
-	var arguments struct {
-		Event    githubapi.ReviewEvent    `json:"event"`
-		Body     string                   `json:"body"`
-		Comments []reviewCommentArguments `json:"comments"`
-	}
-	if json.Unmarshal(invocation.Arguments, &arguments) != nil ||
-		(arguments.Event != githubapi.ReviewApprove && arguments.Event != githubapi.ReviewRequestChanges) {
+	written, err := reviewOf(invocation)
+	if err != nil || written.Event != githubapi.ReviewApprove && written.Event != githubapi.ReviewRequestChanges {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	if arguments.Event == githubapi.ReviewRequestChanges && strings.TrimSpace(arguments.Body) == "" && len(arguments.Comments) == 0 {
+	if written.Event == githubapi.ReviewRequestChanges && strings.TrimSpace(written.Body) == "" && len(written.Comments) == 0 {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	if !markerFree(arguments.Body) {
+	if !markerFree(written.Body) {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	for _, comment := range arguments.Comments {
+	for _, comment := range written.Comments {
 		if !markerFree(comment.Body) {
 			return nil, mcp.ErrInvalidInvocation
 		}
@@ -595,10 +599,10 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if err != nil {
 		return nil, mcp.ErrToolDependency
 	}
-	if !reviewCommentsMatchFiles(arguments.Comments, files) {
+	if !reviewCommentsMatchFiles(written.Comments, files) {
 		return nil, mcp.ErrToolPrecondition
 	}
-	signedBody := githubapi.AppendSignature(arguments.Body, footer)
+	signedBody := githubapi.AppendSignature(written.Body, footer)
 	reviewBody, err := githubapi.EnsureMarker(signedBody, githubapi.Marker{
 		WorkflowID: scope.WorkflowID, AgentParticipantID: invocation.Scope.AgentParticipantID, OperationID: invocation.OperationID,
 	})
@@ -608,30 +612,30 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	if err := githubapi.CheckFinalBodyLength(reviewBody); err != nil {
 		return nil, mcp.ErrInvalidInvocation
 	}
-	comments := make([]githubapi.ReviewCommentRequest, len(arguments.Comments))
-	for index, comment := range arguments.Comments {
-		signedComment := githubapi.AppendSignature(comment.Body, footer)
-		if err := checkSignedBodyLength(signedComment, ""); err != nil {
+	comments := slices.Clone(written.Comments)
+	for index, comment := range comments {
+		comments[index].Body = githubapi.AppendSignature(comment.Body, footer)
+		if err := checkSignedBodyLength(comments[index].Body, ""); err != nil {
 			return nil, err
-		}
-		comments[index] = githubapi.ReviewCommentRequest{
-			Path: comment.Path, Body: signedComment, Line: comment.Line, Side: comment.Side,
-			StartLine: comment.StartLine, StartSide: comment.StartSide,
 		}
 	}
 	review, err := provider.github.SubmitReview(ctx, credential, scope.Repository.Owner, scope.Repository.Name,
 		int(scope.PullRequest.Number), githubapi.ReviewRequest{
-			Body: reviewBody, CommitID: scope.HeadSHA, Event: arguments.Event, Comments: comments,
+			Body: reviewBody, CommitID: scope.HeadSHA, Event: written.Event, Comments: comments,
 		})
 	if err != nil {
 		return nil, classifyGitHubMutationError(err)
 	}
 	expectedState := "APPROVED"
-	if arguments.Event == githubapi.ReviewRequestChanges {
+	if written.Event == githubapi.ReviewRequestChanges {
 		expectedState = "CHANGES_REQUESTED"
 	}
 	if review.ID <= 0 || review.NodeID == "" || review.User.ID <= 0 || review.CommitID != scope.HeadSHA || review.State != expectedState || review.HTMLURL == "" {
 		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
+	}
+	if err := conversation.RecordNativeReview(ctx, invocation.OperationID, written, scope.PullRequest.Number); err != nil {
+		// The review is on GitHub, so reconciliation finds it and records it.
+		return nil, mcp.OutcomeUnknown(mcp.ErrToolDependency)
 	}
 	return json.Marshal(struct {
 		ReviewID int64  `json:"review_id"`
@@ -643,22 +647,22 @@ func (provider *Provider) submitReview(ctx context.Context, invocation mcp.Invoc
 	}{review.ID, review.NodeID, review.State, review.CommitID, review.User.ID, review.HTMLURL})
 }
 
+// reviewOf is the review of the scoped head that invocation submits, as the
+// agent wrote it, without signatures and the marker.
+func reviewOf(invocation mcp.Invocation) (githubapi.ReviewRequest, error) {
+	var review githubapi.ReviewRequest
+	err := json.Unmarshal(invocation.Arguments, &review)
+	review.CommitID = TurnScopeOf(invocation.Scope).HeadSHA
+	return review, err
+}
+
 type reviewDiffHunk struct {
 	leftStart, leftCount   int
 	rightStart, rightCount int
 	leftLines, rightLines  map[int]struct{}
 }
 
-type reviewCommentArguments struct {
-	Path      string               `json:"path"`
-	Body      string               `json:"body"`
-	Line      int                  `json:"line"`
-	Side      githubapi.ReviewSide `json:"side"`
-	StartLine int                  `json:"start_line"`
-	StartSide githubapi.ReviewSide `json:"start_side"`
-}
-
-func reviewCommentsMatchFiles(comments []reviewCommentArguments, files []githubapi.PullRequestFile) bool {
+func reviewCommentsMatchFiles(comments []githubapi.ReviewCommentRequest, files []githubapi.PullRequestFile) bool {
 	patches := make(map[string]*string, len(files))
 	duplicates := make(map[string]bool)
 	for _, file := range files {
@@ -1015,15 +1019,15 @@ func (provider *Provider) publishChanges(ctx context.Context, invocation mcp.Inv
 			return nil, publicationHeadFailure(err)
 		}
 		if errors.Is(err, workspace.ErrTreeMismatch) {
-			return nil, mutationFailure{code: "publication_tree_mismatch", message: "workspace and publication trees differ"}
+			return nil, mutationFailure{code: "publication_tree_mismatch"}
 		}
 		if errors.Is(err, workspace.ErrUncommittedWorkspace) {
-			return nil, mutationFailure{code: "publication_uncommitted_workspace", message: "commit staged, unstaged, and untracked changes before publishing"}
+			return nil, mutationFailure{code: "publication_uncommitted_workspace"}
 		}
 		if errors.Is(err, workspace.ErrInvalidPublicationHistory) {
-			return nil, mutationFailure{code: "publication_invalid_history", message: "commit history must descend from the scoped head and merge only the verified default branch"}
+			return nil, mutationFailure{code: "publication_invalid_history"}
 		}
-		return nil, mutationFailure{code: "publication_dependency_failed", message: "publication could not be prepared"}
+		return nil, mutationFailure{code: "publication_dependency_failed"}
 	}
 	if !validRevision(result.Head) || result.Changed && result.Head == progress.head || !result.Changed && result.Head != progress.head {
 		return nil, mcp.OutcomeUnknown(mcp.ErrToolPrecondition)
@@ -1106,6 +1110,12 @@ func mutationReplayFingerprint(source PublicationRecord) [sha256.Size]byte {
 	return sha256.Sum256(encoded)
 }
 
+// conversationMetadata is the resource that a message is posted to: the
+// conversation of the Work Item, which Omnigrex holds itself.
+func conversationMetadata(workItem string) mcp.MutationMetadata {
+	return mcp.MutationMetadata{ExternalService: "omnigrex", ExternalResourceID: workItem}
+}
+
 func replayMetadataForScope(tool string, scope TurnScope) mcp.MutationMetadata {
 	metadata := mcp.MutationMetadata{ExternalService: "github"}
 	switch tool {
@@ -1121,8 +1131,8 @@ func replayMetadataForScope(tool string, scope TurnScope) mcp.MutationMetadata {
 			metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.PullRequest.ID)
 		}
 		metadata.ExpectedSHA = scope.HeadSHA
-	case mcp.ToolCommentOnIssue:
-		metadata.ExternalResourceID = fmt.Sprintf("%d:%d", scope.Repository.ID, scope.Issue.ID)
+	case mcp.ToolPostMessage:
+		metadata = conversationMetadata(scope.WorkflowID)
 	}
 	return metadata
 }
@@ -1189,7 +1199,7 @@ func validToolScope(policy role.Policy, scope TurnScope) bool {
 	valid := scope.WorkflowID != "" && scope.AgentParticipantID != "" && scope.AgentSessionID != "" && scope.AgentTurnID != "" &&
 		scope.ExecutionEpoch > 0 && policy.Role == scope.Role &&
 		scope.Repository.ID > 0 && validRepositoryPart(scope.Repository.Owner) && validRepositoryPart(scope.Repository.Name) &&
-		scope.Issue.ID > 0 && scope.Issue.Number > 0 && scope.Issue.Number <= int64(^uint(0)>>1) &&
+		scope.Issue.valid() &&
 		ValidBranchResourceName(scope.Branch) && ValidBranchResourceName(scope.DefaultBranch) && validRevision(scope.HeadSHA) && !scope.TurnCreatedAt.IsZero()
 	if !valid || scope.PullRequest != nil && (scope.PullRequest.ID <= 0 || scope.PullRequest.Number <= 0 || scope.PullRequest.Number > int64(^uint(0)>>1)) {
 		return false

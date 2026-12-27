@@ -199,7 +199,7 @@ func TestMilestoneTemplateShape(t *testing.T) {
 		t.Errorf("the Stage that workflow.started activates = %q (%t), want design", started.Name(), found)
 	}
 	s9EmitsNothing(t, design, s9Outcome(t, design, "designed", "plan_published"))
-	s9Trigger(t, design, "github_command", "redesign")
+	s9Trigger(t, design, "omnigrex_action", "redesign")
 	if budget := design.MaxActivationsPerAttempt(); budget != 10 {
 		t.Errorf("design max_activations_per_attempt = %d, want 10", budget)
 	}
@@ -211,7 +211,7 @@ func TestMilestoneTemplateShape(t *testing.T) {
 	}
 
 	publish := s9Stage(t, parsed, "publish_plan", githubprovider.StageKindPublish, "")
-	if dispatch := s9Trigger(t, publish, "github_command", "dispatch"); !dispatch.Reactivates.Completed {
+	if dispatch := s9Trigger(t, publish, "omnigrex_action", "dispatch"); !dispatch.Reactivates.Completed {
 		t.Errorf("the dispatch trigger of publish_plan = %+v, want reactivates: [completed] (M7-Q36, Q55)", dispatch)
 	}
 	if settings := githubprovider.Publish(publish); settings.Document != definition.DocumentPlan || settings.Merge == nil {
@@ -289,8 +289,8 @@ func TestSliceTemplateShape(t *testing.T) {
 	if names := slices.Sorted(slices.Values(parsed.StageNames())); !slices.Equal(names, []string{"atdd", "ci", "ci_fix", "correctness_review", "development", "integrity_review", "merge", "planning", "resolve_conflict", "review_fix"}) {
 		t.Errorf("slice Stages = %q, want the Stages of section 3.12 and no documentation review Stage (M7-Q47)", names)
 	}
-	if !parsed.AdmitsHumanBinding() {
-		t.Error("the slice started_by admits no human binding label, want github_label (M7-Q23)")
+	if !parsed.AdmitsHuman() {
+		t.Error("the slice started_by admits no person, want human (UI-Q38)")
 	}
 	if limit, admitted := parsed.MaxPerSource("milestone"); !admitted || limit != 40 {
 		t.Errorf("the slice started_by admits milestone: %t, max_per_source %d, want workflow: milestone with max_per_source 40", admitted, limit)

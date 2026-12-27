@@ -5,6 +5,7 @@
 This procedure deploys published images without a source checkout.
 First read [requirements and the trust model](requirements.md) and choose one [backend](backends.md).
 Use a fresh installation for the supported baseline.
+Connect each repository to one installation only, and if an earlier installation worked on it, first close the pull requests of and delete its [leftover branches](upgrades.md#leftover-branches).
 
 ## 1. Select a qualified commit
 
@@ -46,7 +47,7 @@ Keep this exact `COMPOSE_FILE` exported in every deployment, diagnostic, rotatio
 Append storage or instruction overrides to the same file set.
 Leaving it unset can omit the overlay or select a source-built developer stack in a checkout.
 The default volume/network names are fixed: another project name alone does not isolate another installation.
-Parallel installations must override every storage/network name and matching volume, agent-network, and native namespace setting.
+Parallel installations must override every storage and network name, including `omnigrex-backend`, `omnigrex-agent`, and `omnigrex-ui`, and matching volume, agent-network, and native namespace setting.
 
 ## 3. Resolve and provision images
 
@@ -78,16 +79,16 @@ Complete these focused procedures before startup:
 
 1. [Create the GitHub Apps](github-apps.md) and install both on the managed repositories.
 2. [Place secrets and set file groups](secrets.md), and select [API-key or ChatGPT subscription authentication](provider-authentication.md).
-3. [Configure HTTPS ingress](#https-ingress).
+3. [Configure HTTPS ingress](#https-ingress), and choose [how people work with Omnigrex](omnigrex-ui.md#choose-how-people-work): the UI is off until you turn it on.
 4. If required, add [operator agent guidance](agent-policy.md) and storage overrides to the selected Compose file set.
 5. Coordinate [repository configuration](../repository-owners/connect-a-repository.md) with each owner.
 
 Exported shell variables override `.env` values.
-Inspect the effective orchestrator selection without printing secrets:
+Inspect the effective images, platform, and backend without printing secrets, and compare them with the selected Release:
 
 ```sh
 docker compose config --format json |
-  jq '.services.orchestrator | {image, backend: .environment.OMNIGREX_EXECUTION_BACKEND}'
+  jq '.services.orchestrator | {image} + (.environment | {OMNIGREX_PI_IMAGE, OMNIGREX_PI_PLATFORM, OMNIGREX_EXECUTION_BACKEND})'
 docker compose config --quiet
 ```
 
@@ -152,8 +153,8 @@ Run repository doctor for every managed repository and require every line to rep
 Use the Developer App's Advanced page to inspect or redeliver a real webhook and require HTTP `202 Accepted`.
 Doctor cannot prove that GitHub's remote secret, public DNS, TLS, firewall, and proxy work together.
 Complete the [repository readiness handoff](../repository-owners/connect-a-repository.md#confirm-readiness).
-Users then start a Work Item by adding the binding label of a Workflow Definition on the default branch; see [Your first Work Item](../users/first-work-item.md).
-To move a legacy installation to this release, follow [Cut over to Omnigrex 2.0](omnigrex-2-cutover.md) instead.
+Then give people the address of [the UI](omnigrex-ui.md), if you turned it on, and [Your first Work Item](../users/first-work-item.md).
+To replace an installation with an earlier schema baseline, follow [Installations that need a fresh database](upgrades.md#installations-that-need-a-fresh-database) instead.
 
 ## HTTPS ingress
 
@@ -167,6 +168,7 @@ OMNIGREX_HTTP_PORT=127.0.0.1:8080
 The proxy must terminate publicly trusted TLS, preserve the raw body and `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event` headers, and forward `POST /webhooks/github` without changing its path.
 Allow bodies up to 25 MiB and complete request headers within five seconds and the request within fifteen seconds.
 Keep port 8081 and the agent network private.
+The UI has a listener of its own, which is off by default and needs a proxy that signs people in; see [The Omnigrex UI](omnigrex-ui.md).
 
 A minimal host-level Caddy configuration is:
 
@@ -180,8 +182,14 @@ omnigrex.example.com {
 }
 ```
 
-If the proxy is containerized, use the backend's reachable container address instead of the host-level loopback example.
+A proxy that runs in a container joins the Compose network `ui`, `omnigrex-ui` by default, and forwards the webhook to `omnigrex-ui:8080` instead of the loopback address of the example.
+Do not attach it to `backend`, which holds PostgreSQL, or to `agent`.
 Restrict direct HTTP-port access with a host firewall when loopback binding is unavailable.
 Omnigrex does not consume forwarded-client headers or require the proxy to supply them.
+
+### A proxy for the UI
+
+The UI needs a proxy that signs people in, unless only you use it.
+[The Omnigrex UI](omnigrex-ui.md#turn-it-on-behind-a-proxy) has a complete example that takes the place of the proxy above and serves the webhook as well, and [lists what another proxy has to do](omnigrex-ui.md#another-proxy).
 
 Next: [Health and diagnostics](health-and-diagnostics.md), then [backup](backup.md).

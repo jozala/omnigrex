@@ -36,7 +36,7 @@ var (
 type MutationRejection struct {
 	Cause error
 	// Message is an optional safe, agent-visible explanation that the binding
-	// supplies for an explicit business rejection.
+	// supplies for an explicit business rejection (MaxToolMessageLength).
 	Message string
 	// Result is an optional successful tool result that the binding supplies
 	// for a business rejection the agent must act on, such as a count-only

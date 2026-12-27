@@ -87,15 +87,15 @@ const (
 const v1ActivationToPR = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="omnigrex:workflow:x"
-  3. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  4. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  3. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  4. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
   5. omnigrex-developer[bot] POST /repos/acme/widgets/issues/1/labels labels="omnigrex:completed"
 admissions:
   1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]
 issues:
   #1 open labels=["omnigrex:completed" "omnigrex:workflow:x"]
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-1 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-1 base=main labels=[]
 check runs:
   (none)
 `
@@ -104,14 +104,14 @@ check runs:
 const scopedActivationToPR = `mutations:
   1. alice POST /repos/acme/widgets/issues
   2. alice POST /repos/acme/widgets/issues/1/labels labels="<binding label>"
-  3. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after="commit-1" before="none" branch="omnigrex/issue-1"
-  4. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/issue-1"
+  3. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after="commit-1" before="none" branch="omnigrex/w-1"
+  4. omnigrex-developer[bot] POST /repos/acme/widgets/pulls base="main" head="omnigrex/w-1"
 admissions:
   1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]
 issues:
   #1 open labels=[]
 pull requests:
-  #2 open author=omnigrex-developer[bot] head=omnigrex/issue-1@commit-1 base=main labels=[]
+  #2 open author=omnigrex-developer[bot] head=omnigrex/w-1@commit-1 base=main labels=[]
 check runs:
   (none)
 `
@@ -205,11 +205,11 @@ func TestScopeRulesDetectEveryOtherDifference(t *testing.T) {
 			return strings.Replace(transcript, "  #2 open", "  #2 closed", 1)
 		},
 		"another branch": func(transcript string) string {
-			return strings.ReplaceAll(transcript, "omnigrex/issue-1", "omnigrex/x-1")
+			return strings.ReplaceAll(transcript, "omnigrex/w-1", "omnigrex/x-1")
 		},
 		"two pushes": func(transcript string) string {
 			return strings.Replace(transcript, "  4. omnigrex-developer[bot] POST /repos/acme/widgets/pulls",
-				"  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 after=\"commit-2\" before=\"commit-1\" branch=\"omnigrex/issue-1\"\n  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls", 1)
+				"  4. omnigrex-developer[bot] PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 after=\"commit-2\" before=\"commit-1\" branch=\"omnigrex/w-1\"\n  5. omnigrex-developer[bot] POST /repos/acme/widgets/pulls", 1)
 		},
 		"another Stage": func(transcript string) string {
 			return strings.Replace(transcript, "stage=development", "stage=implementation", 1)

@@ -24,7 +24,7 @@ Do not implement, publish code or initiate implementation.
 Write the plan as free Markdown and publish it as the `output` of the Stage's `plan_published` outcome.
 These sections are a suggestion, not a form; leave out what the Work Item does not need:
 
-- Requirements: what the Issue asks for, from human comments and decisions.
+- Requirements: what the Work Item asks for, from its description and from what humans wrote and decided in its conversation.
 - Approach: how to implement it, with the files and decisions it touches.
 - Assumptions: what you assumed without a human decision.
 - Acceptance criteria: how a reviewer can tell that the implementation is done.

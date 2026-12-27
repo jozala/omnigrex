@@ -21,9 +21,9 @@ var ErrCollaborationNotOpen = errors.New("work item collaboration is not open fo
 
 // OpenWorkItemCollaboration binds the owner's collaboration to its channel,
 // a provider's opaque identity of it (repository.CollaborationChannel).
-// Opening it again for the same channel is a no-op. Another channel for the
-// owner, or a channel whose collaboration already belongs to another owner,
-// conflicts with ErrParticipantConfigurationConflict; an invalid channel is
+// Opening it again for the same channel is a no-op, and for another channel
+// moves it there. A channel whose collaboration already belongs to another
+// owner conflicts with ErrParticipantConfigurationConflict; an invalid channel is
 // collaboration.ErrInvalid; an owner ID already used under another kind is
 // ErrInvalidOwner. The database keeps one collaboration per channel and per
 // owner ID, so concurrent openings by different owners yield exactly one
@@ -43,22 +43,12 @@ func (s *Store) OpenWorkItemCollaboration(ctx context.Context, owner Owner, chan
 	if err := lockOwnerTx(ctx, tx, owner); err != nil {
 		return err
 	}
-	var existing repository.CollaborationChannel
-	err = tx.QueryRow(ctx, `
-SELECT channel_provider, channel_id FROM work_item_collaboration
-WHERE owner_kind = $1 AND owner_id = $2`, owner.Kind, owner.ID).Scan(&existing.Provider, &existing.ID)
-	if err == nil {
-		if existing != channel {
-			return ErrParticipantConfigurationConflict
-		}
-		return tx.Commit(ctx)
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("read Work Item collaboration: %w", err)
-	}
 	if _, err := tx.Exec(ctx, `
 INSERT INTO work_item_collaboration (owner_kind, owner_id, channel_provider, channel_id)
-VALUES ($1, $2, $3, $4)`, owner.Kind, owner.ID, channel.Provider, channel.ID); err != nil {
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (owner_kind, owner_id) DO UPDATE
+SET channel_provider = EXCLUDED.channel_provider, channel_id = EXCLUDED.channel_id, updated_at = clock_timestamp()
+WHERE (work_item_collaboration.channel_provider, work_item_collaboration.channel_id) <> (EXCLUDED.channel_provider, EXCLUDED.channel_id)`, owner.Kind, owner.ID, channel.Provider, channel.ID); err != nil {
 		var postgresError *pgconn.PgError
 		if errors.As(err, &postgresError) && postgresError.Code == "23505" && postgresError.ConstraintName == "work_item_collaboration_channel_idx" {
 			return ErrParticipantConfigurationConflict
@@ -231,7 +221,7 @@ SELECT EXISTS (
 // Its exact live Turn fence and operation ledger make retry after a lost response safe.
 // preflight must be side-effect-free. It runs after authoritative validation on
 // the complete round, but before saving identities/references or committing.
-func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	var round collaboration.Round
 	var rejection *collaboration.RequestValidationError
 	err := s.withLockedAgentTurnLease(ctx, lease, "reserve clarification", func(tx pgx.Tx, turn lockedTurn) error {
@@ -248,14 +238,15 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 			return err
 		}
 		var intent struct {
-			Questions []collaboration.Question `json:"questions"`
+			Introduction string                   `json:"introduction"`
+			Questions    []collaboration.Question `json:"questions"`
 		}
 		if err = json.Unmarshal(request, &intent); err != nil {
 			return err
 		}
 		// Nil and empty Go slices represent the same empty request; compare
 		// exact entries, not slice allocation. Bodies and order remain exact.
-		if !slices.Equal(intent.Questions, questions) {
+		if intent.Introduction != introduction || !slices.EqualFunc(intent.Questions, questions, collaboration.Question.Equal) {
 			return ErrMutationOperationConflict
 		}
 		for _, prior := range state.RequestRejections {
@@ -294,12 +285,6 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 				unsettled = true
 			}
 		}
-		var args struct {
-			Introduction string `json:"introduction"`
-		}
-		if err = json.Unmarshal(request, &args); err != nil {
-			return err
-		}
 		if unsettled {
 			err = &collaboration.RequestValidationError{Code: "earlier_publication_unsettled"}
 		} else if len(questions) > maximumClarificationQuestions {
@@ -314,12 +299,8 @@ func (s *Store) RequestClarification(ctx context.Context, lease AgentTurnLease, 
 			state.RequestRejections = append(state.RequestRejections, collaboration.RequestRejection{OperationID: operation, ParticipantID: turn.AgentParticipantID, TurnID: turn.ID, ExecutionEpoch: turn.ExecutionEpoch, Validation: *rejection})
 			return saveCollaborationTx(ctx, tx, turn.owner.ID, state)
 		}
-		for i := range state.Rounds {
-			if state.Rounds[i].ID == round.ID {
-				state.Rounds[i].Introduction = args.Introduction
-				round = state.Rounds[i]
-			}
-		}
+		round.Introduction = introduction
+		state.Rounds[len(state.Rounds)-1] = round.Clone()
 		if preflight != nil {
 			if err = preflight(round); err != nil {
 				return err
@@ -383,7 +364,7 @@ func acceptHumanInputTx(ctx context.Context, tx pgx.Tx, state *collaboration.Sta
 	}
 	admission.SourceSequence = input.SourceSequence
 	admission.Actor, admission.Source, admission.At = input.Actor, input.Source, input.At
-	admission.TriggerCommands = input.TriggerCommands
+	admission.TriggerCommands, admission.Repeatable = input.TriggerCommands, input.Repeatable
 	receipt := state.Accept("A"+id, input.Command, admission)
 	if err := saveCollaborationTx(ctx, tx, input.WorkItemID, *state); err != nil {
 		return collaboration.Receipt{}, err
@@ -533,14 +514,15 @@ WHERE collaboration.owner_id = $1 AND preparation->>'participant_id' = $2 AND pr
 	}
 	// Select just this record: repeatedly decoding and serializing the entire
 	// aggregate for each chunk makes large discussions unnecessarily expensive.
-	var raw []byte
+	var raw, round []byte
 	switch collection {
 	case "human_input", "human_input_history":
-		err = tx.QueryRow(ctx, `SELECT item - 'delivery_pending' FROM work_item_collaboration collaboration,
+		err = tx.QueryRow(ctx, `SELECT item - 'delivery_pending', CASE WHEN item ? 'answers' THEN
+    (SELECT round FROM jsonb_array_elements(collaboration.state->'rounds') AS round WHERE round->>'id'=item->>'round_id') END FROM work_item_collaboration collaboration,
    LATERAL jsonb_array_elements(collaboration.state->'inputs') WITH ORDINALITY AS records(item,position)
    WHERE collaboration.owner_id=$1 AND item->>'participant_id'=$2 AND COALESCE(item->>'delivered_to','')<>''
    AND (($3='human_input' AND item->>'delivered_to'=$4) OR ($3='human_input_history' AND item->>'delivered_to'<>$4))
-   ORDER BY position OFFSET $5 LIMIT 1`, ownerID, participant, collection, turn, index).Scan(&raw)
+   ORDER BY position OFFSET $5 LIMIT 1`, ownerID, participant, collection, turn, index).Scan(&raw, &round)
 	case "assessment_history":
 		err = tx.QueryRow(ctx, `SELECT state->'assessments'->$2::int FROM work_item_collaboration WHERE owner_id=$1`, ownerID, index).Scan(&raw)
 	case "clarification_history":
@@ -550,6 +532,11 @@ WHERE collaboration.owner_id = $1 AND preparation->>'participant_id' = $2 AND pr
 	}
 	if err != nil {
 		return nil, 0, err
+	}
+	if round != nil {
+		if raw, err = collaboration.ShownInput(raw, round); err != nil {
+			return nil, 0, err
+		}
 	}
 	return raw, limit, nil
 }

@@ -29,7 +29,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -111,7 +111,7 @@ func TestTheProviderRendersTheUnreadReasonsInTodaysWords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			now := tc.now
 			got := provider.Evaluate(context.Background(), integration.EvaluationRequest{
-				WorkItem:   integration.WorkItemReference{ID: "work-item-1", Subject: json.RawMessage(`{"not":"read"}`)},
+				WorkItem:   integration.WorkItemReference{ID: "work-item-1"},
 				Definition: checksDefinition(t, tc.definition), Stage: "ci",
 				Head: unreadHead, Started: started, Deadline: deadline, State: state,
 				Unread: tc.unread, Now: func() time.Time { return now },

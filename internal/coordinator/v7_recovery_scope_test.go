@@ -79,18 +79,14 @@ func TestRecoveryCarriesTheChangeProposalOfTheTurn(t *testing.T) {
 		t.Fatalf("Recovery() of a Turn on the Change Proposal error = %v", err)
 	}
 	github := recoveredGitHub(t, recovery)
-	want := mcpgithub.RecoveredChangeProposal{ID: "9001", HeadRef: "omnigrex/issue-1", PullRequestID: 9001, PullRequestNumber: 2}
+	want := mcpgithub.RecoveredChangeProposal{ID: "9001", HeadRef: "omnigrex/w-1", PullRequestID: 9001, PullRequestNumber: 2}
 	if github.ChangeProposal == nil || *github.ChangeProposal != want {
 		t.Errorf("recovered Change Proposal = %+v, want %+v", github.ChangeProposal, want)
 	}
 	if github.TurnChangeProposalID != "9001" || github.ExpectedHeadSHA != head {
 		t.Errorf("recovered Turn pin = (%q, %q), want the Change Proposal 9001 at %s", github.TurnChangeProposalID, github.ExpectedHeadSHA, head)
 	}
-	subject, err := githubprovider.DecodeSubject(decoded.Subject)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if github.WorkflowID != decoded.WorkItem || github.Role != decoded.Role || github.Issue.Number != subject.Issue.Number {
+	if github.WorkflowID != decoded.WorkItem || github.Role != decoded.Role || github.Issue.Number != decoded.Issue.Number || github.WorkItem != "W-1" {
 		t.Errorf("recovered GitHub context = %+v, want the Turn's Work Item, Role, and Issue", github)
 	}
 }

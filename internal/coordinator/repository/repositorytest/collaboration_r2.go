@@ -43,7 +43,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -54,7 +54,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it when it is right.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -108,7 +108,7 @@ func runCollaborationRound2(t *testing.T, binding Binding) {
 		request := func(what string) {
 			t.Helper()
 			operation := c.developer.Reserve(t, "request_clarification", map[string]any{"questions": []any{}})
-			round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, nil, nil)
+			round, err := c.repositories.Collaboration.Request(t.Context(), c.developer.Fence, collaborationWorkItem, operation, "", nil, nil)
 			var rejection *collaboration.RequestValidationError
 			if !errors.As(err, &rejection) || round.ID != "" {
 				t.Errorf("%s: Request() without questions = %+v, %v, want a request rejection and no round", what, round, err)
@@ -168,7 +168,7 @@ func runCollaborationRound2(t *testing.T, binding Binding) {
 func waitingWithInput(t *testing.T, binding Binding, repositories repository.Repositories, id string, number int, delivered bool) {
 	t.Helper()
 	ctx := t.Context()
-	item, err := repositories.WorkItems.Create(ctx, repository.WorkItem{ID: id, Subject: subject(number), Workflow: "x"})
+	item, err := repositories.WorkItems.Create(ctx, workItemOf(id, "x", number))
 	if err != nil {
 		t.Fatalf("Create(%s) error = %v", id, err)
 	}

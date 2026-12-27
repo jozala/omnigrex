@@ -47,6 +47,7 @@ package repositorytest
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -152,7 +153,7 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 				activation.OutcomeSummary, activation.OutcomeOperation = "The selected checks passed.", "checks-"+activation.ID
 			}},
 		} {
-			item := checksActivation(repositories, t, createWithSubject(t, repositories, tc.id, index+1))
+			item := checksActivation(repositories, t, createWithIssue(t, repositories, tc.id, index+1))
 			tc.change(&item)
 			saved(t, repositories, item)
 		}
@@ -164,18 +165,63 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 			t.Errorf("DueEffects() with limit 1 = (%q, %v), want the oldest due poll", due, err)
 		}
 	})
+	// UI-Q30, Q50: a Stage that may merge the Change Proposal waits until its
+	// Attempt took out what would close the subject by that merge, or gave up.
+	t.Run("AChecksPollWaitsForTheAttemptsKeepOpen", func(t *testing.T) {
+		repositories := open(t)
+		now := effectsEpoch.Add(time.Hour)
+		keepOpen := func(state repository.EffectState) repository.Effect {
+			kept := effect("", repository.EffectKindKeepOpen, "", state)
+			kept.IgnoreFailure = true
+			switch state {
+			case repository.EffectPending:
+				kept.Tries, kept.NotBefore = 1, now.Add(time.Minute)
+			default:
+				kept.Tries, kept.FinishedAt = 8, now
+			}
+			return kept
+		}
+		later := effect("", "github_comment", "Working.", repository.EffectPending)
+		later.NotBefore = now.Add(time.Minute)
+		for index, tc := range []struct {
+			id      string
+			effects []repository.Effect
+			due     bool
+		}{
+			{"work-item-keep-open-retried", []repository.Effect{keepOpen(repository.EffectPending)}, false},
+			{"work-item-keep-open-behind-another-effect", []repository.Effect{later, keepOpen(repository.EffectPending)}, false},
+			{"work-item-keep-open-done", []repository.Effect{keepOpen(repository.EffectDone)}, true},
+			{"work-item-keep-open-failed", []repository.Effect{keepOpen(repository.EffectFailed)}, true},
+			{"work-item-another-effect", []repository.Effect{later}, true},
+		} {
+			item := withChecksActivation(withAttempt(repositories, t, createWithIssue(t, repositories, tc.id, index+1), repository.AttemptActive))
+			pollAt(&item, now, time.Time{})
+			for position, queued := range tc.effects {
+				queued.ID = fmt.Sprintf("%s-effect-%d", tc.id, position+1)
+				item.Effects = append(item.Effects, queued)
+			}
+			stored := saved(t, repositories, item)
+			if _, due := stored.ChecksDue(now); due != tc.due {
+				t.Errorf("ChecksDue() of %s = %t, want %t", tc.id, due, tc.due)
+			}
+			due, err := repositories.WorkItems.DueEffects(t.Context(), now, 10)
+			if err != nil || slices.Contains(due, tc.id) != tc.due {
+				t.Errorf("DueEffects() = (%q, %v), want %s in it: %t", due, err, tc.id, tc.due)
+			}
+		}
+	})
 	t.Run("DueEffectsOrdersADueChecksPollWithDueEffects", func(t *testing.T) {
 		repositories := open(t)
 		now := effectsEpoch.Add(30 * time.Minute)
-		polled := checksActivation(repositories, t, createWithSubject(t, repositories, "work-item-poll", 1))
+		polled := checksActivation(repositories, t, createWithIssue(t, repositories, "work-item-poll", 1))
 		pollAt(&polled, now.Add(-2*time.Hour), time.Time{})
 		saved(t, repositories, polled)
-		effected := withAttempt(repositories, t, createWithSubject(t, repositories, "work-item-effect", 2), repository.AttemptActive)
+		effected := withAttempt(repositories, t, createWithIssue(t, repositories, "work-item-effect", 2), repository.AttemptActive)
 		pending := effect("effect-1", "github_label_add", "work:started", repository.EffectPending)
 		pending.NotBefore = now.Add(-time.Hour)
 		effected.Effects = []repository.Effect{pending}
 		saved(t, repositories, effected)
-		both := checksActivation(repositories, t, createWithSubject(t, repositories, "work-item-both", 3))
+		both := checksActivation(repositories, t, createWithIssue(t, repositories, "work-item-both", 3))
 		pollAt(&both, now.Add(-30*time.Minute), time.Time{})
 		pending.NotBefore = now.Add(-3 * time.Hour)
 		both.Effects = []repository.Effect{pending}
@@ -229,7 +275,7 @@ func RunChecksEvaluation(t *testing.T, binding Binding) {
 			item.Attempts[0].Activations[1].TurnRequestID = "turn-request-2"
 		}},
 		{"ChecksWithATurnGrant", checksActivation, func(item *repository.WorkItem) {
-			item.Attempts[0].Activations[1].Capabilities = []string{"get_issue"}
+			item.Attempts[0].Activations[1].Capabilities = []string{"get_work_item"}
 		}},
 		{"ChecksWithoutAHead", checksActivation, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].Checks.Head = ""

@@ -5,7 +5,7 @@ package repositorytest
 // checks freeze once and keep their App, are the provider's, but they rely
 // on the store writing the state only through the conditional update the
 // core uses. Every Save, the claim of a checks poll and the record of a
-// freeze or a grant's evidence state included, is a compare-and-set on the
+// freeze included, is a compare-and-set on the
 // Work Item's revision, so a writer that read an earlier revision can never
 // overwrite or remove what another writer recorded: its Save is ErrStale
 // and the stored state stays the other writer's, byte for byte. Of
@@ -55,28 +55,6 @@ func runChecksStateWrites(t *testing.T, open Open) {
 		loaded := checksActivation(repositories, t, create(t, repositories, "work-item-1"))
 		wantOneWinner(t, repositories, loaded, func(item *repository.WorkItem, writer int) { setChecksState(item, freeze(writer)) },
 			func(got repository.WorkItem, writer int) bool { return checksStateIs(got, freeze(writer)) })
-	})
-}
-
-func runEvidenceStateWrites(t *testing.T, open Open) {
-	t.Run("AStaleSaveNeverOverwritesTheEvidenceState", func(t *testing.T) {
-		repositories := open(t)
-		loaded := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
-		first := loaded.Clone()
-		setEvidenceState(&first, evidenceState)
-		saved(t, repositories, first)
-		second := loaded.Clone()
-		setEvidenceState(&second, json.RawMessage(`{"review":8,"proposal":9002}`))
-		wantStaleKeeps(t, repositories, second, func(got repository.WorkItem) bool { return evidenceStateIs(got, evidenceState) }, "the first evidence state")
-	})
-	t.Run("ConcurrentEvidenceStatesFromOneRevisionHaveOneWinner", func(t *testing.T) {
-		repositories := open(t)
-		loaded := activeAttempt(repositories, t, create(t, repositories, "work-item-1"))
-		state := func(writer int) json.RawMessage {
-			return json.RawMessage(fmt.Sprintf(`{"review":%d,"proposal":9001}`, writer+1))
-		}
-		wantOneWinner(t, repositories, loaded, func(item *repository.WorkItem, writer int) { setEvidenceState(item, state(writer)) },
-			func(got repository.WorkItem, writer int) bool { return evidenceStateIs(got, state(writer)) })
 	})
 }
 

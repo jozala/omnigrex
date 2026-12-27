@@ -28,7 +28,7 @@ import (
 
 // changeProposalBranch is the head branch of the Work Item's Change
 // Proposal.
-const changeProposalBranch = "omnigrex/issue-1"
+const changeProposalBranch = "omnigrex/w-1"
 
 // humanPush pushes a commit of its own to the Change Proposal's branch as
 // user, outside any Turn, and returns its head.
@@ -379,7 +379,7 @@ func TestAHandoffStopsTheRunningTurnAndRefusesItsMutationsAndTheResume(t *testin
 			meanwhile(run, func() { run.AddLabel(maintainer, issue, legacyStartLabel) }),
 			scriptedagent.Hook(func(ctx context.Context) error {
 				item, err := read(ctx)
-				whileLive, receipts = item, developerComments(t, run, legacyStartLabel)
+				whileLive, receipts = item, developerComments(t, run, refusedAttempt)
 				return err
 			}),
 			scriptedagent.PublishChanges("Polished the greeting after the handoff."),
@@ -482,7 +482,7 @@ const v5Fixing = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -491,9 +491,9 @@ const v5Fixing = "version: 1\n" + formerDefaultStates + `stages:
   human_fix:
     profile: developer
     instructions: Address the changes a maintainer requested.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published
@@ -643,7 +643,7 @@ func v5Redo(reactivating bool) string {
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -653,7 +653,7 @@ func v5Redo(reactivating bool) string {
   redo:
     profile: developer
     instructions: Redo the Change Proposal from scratch.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
 ` + trigger + `    outcomes:
       published:
@@ -743,14 +743,14 @@ func TestAnUnknownCommandGetsTheCollaborationFeedback(t *testing.T) {
 
 // v5Reactivating is v5Triggers whose human_fix also reactivates.
 var v5Reactivating = strings.Replace(v5Triggers,
-	"      - github_pull_request_review: changes_requested\n",
-	"      - github_pull_request_review: changes_requested\n        reactivates: true\n", 1)
+	"      - review: changes_requested\n",
+	"      - review: changes_requested\n        reactivates: true\n", 1)
 
-// D12: github_push and github_pull_request_review match only the Work Item's
+// D12: github_push and review match only the Work Item's
 // associated Change Proposal. In Human Handoff before any Change Proposal
-// was associated, a maintainer's push to omnigrex/issue-1 reactivates
+// was associated, a maintainer's push to omnigrex/w-1 reactivates
 // nothing, though review reactivates on a push; nor does a changes request
-// on a Pull Request that a human opened on omnigrex/issue-1 with the Work
+// on a Pull Request that a human opened on omnigrex/w-1 with the Work
 // Item's marker copied into it, though human_fix reactivates on one.
 func TestPushAndReviewTriggersNeedTheAssociatedChangeProposal(t *testing.T) {
 	t.Parallel()
@@ -830,8 +830,8 @@ const polishLabel = "work:polish"
 // v5LabelledPolish is v5Triggers whose polish also runs on the label
 // work:polish.
 var v5LabelledPolish = strings.Replace(v5Triggers,
-	"      - github_command: polish\n",
-	"      - github_command: polish\n      - github_label: work:polish\n", 1)
+	"      - omnigrex_action: polish\n        description: Runs polish.\n",
+	"      - omnigrex_action: polish\n        description: Runs polish.\n      - github_label: work:polish\n", 1)
 
 // deliverAsUser delivers the last labeled event of label again, under a new
 // delivery ID, with its sender reported as a User of the same identity.
@@ -866,7 +866,7 @@ const v5Polishing = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -877,16 +877,17 @@ const v5Polishing = "version: 1\n" + formerDefaultStates + `stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
-      - github_command: polish
+      - omnigrex_action: polish
+        description: Runs polish.
     outcomes:
       published:
         kind: change_proposal_published
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -996,7 +997,7 @@ func TestAHumanTriggerOverItsBudgetRunsTheLimitHookAndResumesTheRefusedStage(t *
 	})
 }
 
-// G5: a resume adopts only the one open Pull Request of omnigrex/issue-1
+// G5: a resume adopts only the one open Pull Request of omnigrex/w-1
 // that the Developer App opened with the Work Item's marker. A closed one,
 // a Developer App's one with another Work Item's marker, and a maintainer's
 // one with the Work Item's marker copied are not adopted: the Work Item has

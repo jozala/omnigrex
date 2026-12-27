@@ -22,7 +22,7 @@ stages:
   dispatch:
     profile: dispatcher
     instructions: Start the Work Items that can start now.
-    inputs: [issue, {event: {optional: true}}]
+    inputs: [work_item, {event: {optional: true}}]
     max_activations_per_attempt: 5
     triggers:
       - omnigrex_event: workflow.started
@@ -108,7 +108,7 @@ func TestParseRejectsInvalidEventsToAndFromStartedWorkItems(t *testing.T) {
 			content: sourceAndSender + `  watch:
     profile: dispatcher
     instructions: Watch the slices.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: slice.finished
         from: started
@@ -136,7 +136,7 @@ func TestParseAcceptsSeparateSubscriptionsOfOneEventName(t *testing.T) {
 		"        actions:\n          - omnigrex_event: slice.finished\n") + `  review:
     profile: reviewer
     instructions: Review the dispatch.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: slice.finished
     outcomes:

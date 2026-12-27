@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,9 @@ import (
 	"github.com/jozala/omnigrex/internal/coordinator/getplan"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
 	"github.com/jozala/omnigrex/internal/coordinator/listworkitems"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	"github.com/jozala/omnigrex/internal/coordinator/workitem"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -35,7 +39,9 @@ func Capabilities(github *mcpgithub.Provider) ([]mcp.Capability, error) {
 // github, create_work_item, through which a Dispatcher starts Work Items
 // (M7-Q13), list_work_items, through which it reads their state (M7-Q28),
 // get_plan, through which every Role reads its Work Item's plans and the
-// Pinned plans it was started under (M7-Q34, Q42), and the clarification
+// Pinned plans it was started under (M7-Q34, Q42), get_work_item and
+// list_conversation, through which it reads its Work Item and the
+// conversation about it (decision 0103), and the clarification
 // group, through which a Stage asks a human
 // on the Work Item's Issue, reads what was asked and answered, assesses the
 // delivered answers, and resolves its rounds (decision 0055). The
@@ -61,11 +67,15 @@ func Tools(github *mcpgithub.Provider) ([]mcp.Capability, error) {
 	if err != nil {
 		return nil, err
 	}
+	workItem, err := workitem.Capabilities(stageEvidence{github: github})
+	if err != nil {
+		return nil, err
+	}
 	group, err := clarification.Capabilities(clarification.Config{Channel: github, BindRequestDefinition: clarification.BindQuestionLimit})
 	if err != nil {
 		return nil, err
 	}
-	tools := []mcp.Capability{stage, create, plans, list}
+	tools := append([]mcp.Capability{stage, create, plans, list}, workItem...)
 	for _, name := range []string{mcp.ToolRequestClarification, mcp.ToolGetCollaborationRecord, mcp.ToolAssessHumanInput, mcp.ToolResolveClarification} {
 		tools = append(tools, group[name])
 	}
@@ -83,6 +93,7 @@ var (
 	_ createworkitem.Provider = stageEvidence{}
 	_ listworkitems.Provider  = stageEvidence{}
 	_ getplan.Provider        = stageEvidence{}
+	_ workitem.Provider       = stageEvidence{}
 )
 
 func (evidence stageEvidence) ValidateInvocation(invocation mcp.Invocation, tool mcp.ToolDefinition) error {
@@ -107,16 +118,15 @@ func (evidence stageEvidence) RefreshedDefaultBranch(scope mcp.ToolScope) string
 }
 
 // ObserveChangeProposal observes the Pull Request this Turn's own
-// publications opened or restored, or, for a Turn bound to the Work Item's
-// Change Proposal, such as a fix after a change request, or to one it
-// adopted, the bound one once the Turn's publications moved its head (Q20):
-// its current state through the Role Policy's credential for
-// complete_stage, and the head Omnigrex published for the Turn. Its
-// reference carries the refs open_pr verified, or the bound reference's
-// (boundPorts).
+// publications opened or restored, or else the one that the Turn is bound to,
+// the Work Item's Change Proposal, such as in a fix after a change request, or
+// one it adopted (Q20): its current state through the Role Policy's credential
+// for complete_stage, the head Omnigrex published for the Turn, and for any
+// other head whether Omnigrex published it for the Work Item. Its reference
+// carries the refs open_pr verified, or the bound reference's (boundPorts).
 func (evidence stageEvidence) ObserveChangeProposal(ctx context.Context, invocation mcp.Invocation) (definition.ChangeProposalEvidence, error) {
 	scope := invocation.Scope
-	published := evidence.github.PublishedPullRequest(scope)
+	published, publishedHead := evidence.github.PublishedPullRequest(scope), evidence.github.PublishedHead(scope)
 	reference := PullRequest{}
 	if published != nil {
 		// open_pr opened it from the Turn's branch onto the default branch
@@ -124,7 +134,11 @@ func (evidence stageEvidence) ObserveChangeProposal(ctx context.Context, invocat
 		turn := mcpgithub.TurnScopeOf(scope)
 		reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = turn.Branch, turn.DefaultBranch, turn.Repository.ID
 	}
-	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil && evidence.github.PublishedHead(scope) != bound.HeadSHA {
+	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil {
+		if publishedHead == bound.HeadSHA {
+			// The Turn published nothing: the bound head is not its own.
+			publishedHead = ""
+		}
 		pullRequest := *bound.PullRequest
 		published = &pullRequest
 		if ports, ok := invocation.Ports.(boundPorts); ok {
@@ -147,15 +161,25 @@ func (evidence stageEvidence) ObserveChangeProposal(ctx context.Context, invocat
 	if pullRequest.ID != published.ID {
 		return definition.ChangeProposalEvidence{}, nil
 	}
-	reference.ID, reference.Number = published.ID, published.Number
+	reference.ID, reference.Number, reference.URL = published.ID, published.Number, pullRequest.HTMLURL
 	encoded, err := EncodePullRequest(reference)
 	if err != nil {
 		return definition.ChangeProposalEvidence{}, err
 	}
-	return definition.ChangeProposalEvidence{
+	observed := definition.ChangeProposalEvidence{
 		Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged,
-		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(scope), Reference: encoded,
-	}, nil
+		Head: pullRequest.Head.SHA, PublishedHead: publishedHead, Reference: encoded,
+	}
+	if observed.Open && observed.Head != publishedHead {
+		heads, ok := invocation.Ports.(mcpgithub.PublishedHeadPorts)
+		if !ok {
+			return definition.ChangeProposalEvidence{}, mcp.ErrToolDependency
+		}
+		if observed.PublishedEarlier, err = heads.HasPublishedHead(ctx, observed.Head); err != nil {
+			return definition.ChangeProposalEvidence{}, err
+		}
+	}
+	return observed, nil
 }
 
 // boundPorts are the ports of a Turn bound to a Change Proposal (Q20): the
@@ -170,7 +194,7 @@ type boundPorts interface {
 }
 
 // Capabilities implements integration.Provider: the GitHub Scope of the
-// Turn's Issue in its repository, on the Change Proposal it works on with
+// Turn's Work Item in its repository, on the Change Proposal it works on with
 // the head branch its launch read, or else on the Work Item's branch, which
 // exists when the Turn works on its existing head (V5 r2 E5), and the
 // GitHub ports around the core's.
@@ -178,15 +202,16 @@ func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mc
 	if turn.Ports == nil {
 		return nil, nil, errors.New("the Turn's capabilities need the core's ports")
 	}
-	subject, err := DecodeSubject(turn.Work.WorkItem.Subject)
+	subject, err := inRepository(turn.Work.WorkItem)
 	if err != nil {
 		return nil, nil, err
 	}
 	scope := mcpgithub.Scope{
 		WorkflowID: turn.Work.WorkItem.ID, Role: turn.Role, AgentProfileName: turn.Profile, RoleDisplayName: turn.RoleDisplayName,
 		Repository: mcpgithub.RepositoryScope{ID: subject.Repository.ID, Owner: subject.Repository.Owner, Name: subject.Repository.Name},
-		Issue:      mcpgithub.IssueScope{ID: subject.Issue.ID, Number: subject.Issue.Number},
-		Branch:     branch(subject), DefaultBranch: turn.DefaultBranch, HeadSHA: turn.Revision, TurnCreatedAt: turn.CreatedAt,
+		WorkItem:   repository.WorkItemName(subject.Number),
+		Issue:      closedIssue(subject, turn.Work.ClosesIssue), OpenIssue: closedIssue(subject, !turn.Work.ClosesIssue),
+		Branch: branch(subject), DefaultBranch: turn.DefaultBranch, HeadSHA: turn.Revision, TurnCreatedAt: turn.CreatedAt,
 	}
 	ports := turnPorts{TurnPorts: turn.Ports, platform: turn.Platform}
 	if len(turn.Work.ChangeProposal) != 0 {
@@ -203,6 +228,15 @@ func (provider *Integration) Capabilities(turn integration.TurnCapabilities) (mc
 		scope.BranchExists, scope.HeadSHA = true, turn.Work.BranchHead
 	}
 	return turnContext{github: scope}, ports, nil
+}
+
+// closedIssue is the Issue that the merge of the Work Item's Pull Request
+// closes, if closes, or none.
+func closedIssue(workItem integration.WorkItemReference, closes bool) mcpgithub.IssueScope {
+	if !closes {
+		return mcpgithub.IssueScope{}
+	}
+	return mcpgithub.IssueScope(workItem.Issue)
 }
 
 // turnContext is the capability context of a Turn: its GitHub Scope, whose
@@ -233,12 +267,14 @@ type turnPorts struct {
 
 var (
 	_ mcpgithub.PublicationReadPorts       = turnPorts{}
+	_ mcpgithub.PublishedHeadPorts         = turnPorts{}
 	_ mcpgithub.PublicationTipPorts        = turnPorts{}
 	_ mcpgithub.SnapshotInstallationPorts  = turnPorts{}
 	_ mcpgithub.ReviewHistoryPorts         = turnPorts{}
 	_ mcpgithub.ReplaySourcePorts          = turnPorts{}
 	_ mcpgithub.ReviewAdmissionPorts       = turnPorts{}
 	_ mcpgithub.TurnMutationAdmissionPorts = turnPorts{}
+	_ mcpgithub.ConversationPorts          = turnPorts{}
 	_ boundPorts                           = turnPorts{}
 )
 
@@ -250,6 +286,16 @@ func (ports turnPorts) ListPublicationReads(ctx context.Context, includeReplays 
 		return nil, mcp.ErrToolDependency
 	}
 	return reads.ListPublicationReads(ctx, includeReplays)
+}
+
+// HasPublishedHead reports from the platform whether Omnigrex published head
+// for the Turn's Work Item.
+func (ports turnPorts) HasPublishedHead(ctx context.Context, head string) (bool, error) {
+	heads, ok := ports.platform.(mcpgithub.PublishedHeadPorts)
+	if !ok {
+		return false, mcp.ErrToolDependency
+	}
+	return heads.HasPublishedHead(ctx, head)
 }
 
 // WithSnapshotInstallationFence holds the execution's live authority on the
@@ -285,6 +331,33 @@ func (ports turnPorts) ReplaySource(id string) (mcpgithub.PublicationRecord, boo
 		return mcpgithub.PublicationRecord{MutationReservation: reservation}, found
 	}
 	return mcpgithub.PublicationRecord{}, false
+}
+
+// AdmitReview asks the core to admit a review that the Turn's agent submits
+// under operation, with the text and the Review that RecordNativeReview would
+// record under the ID of its reservation.
+func (ports turnPorts) AdmitReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	return ports.TurnPorts.AdmitReview(ctx, operation, review.Body, submittedReview(review), pullRequest)
+}
+
+// RecordNativeReview records a review that the Turn's agent submitted.
+func (ports turnPorts) RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	return ports.RecordReview(ctx, operation, review.Body, submittedReview(review), pullRequest)
+}
+
+// submittedReview records what the agent judged with review. GitHub takes the
+// range of an agent's inline comment on one side alone.
+func submittedReview(review githubapi.ReviewRequest) repository.Review {
+	recorded := repository.Review{Verdict: definition.ReviewApproved, Commit: review.CommitID}
+	if review.Event == githubapi.ReviewRequestChanges {
+		recorded.Verdict = definition.ReviewChangesRequested
+	}
+	for _, comment := range review.Comments {
+		recorded.Comments = append(recorded.Comments, repository.InlineComment{
+			Path: comment.Path, StartLine: cmp.Or(comment.StartLine, comment.Line), Line: comment.Line, Side: string(comment.Side), Text: comment.Body,
+		})
+	}
+	return recorded
 }
 
 // RecordProposedPublicationTip records the proposed Git tip of a

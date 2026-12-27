@@ -478,7 +478,7 @@ var errNotFound = errors.New("not found")
 
 // refConflict is the existing branch that git cannot hold beside a new
 // branch name, since one names a directory of the other, as
-// omnigrex/issue-1 and omnigrex/issue-1/notes do, or "" for none. Callers
+// omnigrex/w-1 and omnigrex/w-1/notes do, or "" for none. Callers
 // hold the mutex.
 func (server *Server) refConflict(name string) string {
 	for existing := range server.branches {
@@ -517,14 +517,20 @@ func validPath(value string) bool {
 // changedFiles are the files a Pull Request changes from its base commit to
 // its head (fileChanges). Callers hold the mutex.
 func (server *Server) changedFiles(target *item) []any {
-	return fileChanges(server.commits[target.pull.baseSHA].files, server.commits[target.pull.headSHA].files)
+	base, head := server.commits[target.pull.baseSHA].files, server.commits[target.pull.headSHA].files
+	changes := fileChanges(base, head)
+	if server.reportsPatches {
+		addPatches(changes, base, head)
+	}
+	return changes
 }
 
 // fileChanges are the files that head changes from base, in path order,
 // as GitHub lists them: added, modified, removed, and, for a removed file
 // whose content an added one holds, renamed with its previous_filename.
 // The fake reports no textual patch, as GitHub does for files without a
-// diff, so they offer no commentable lines.
+// diff, so they offer no commentable lines, unless ReportPatches asks for
+// the patches of a Pull Request's files.
 func fileChanges(base, head map[string]string) []any {
 	removed := map[string]string{}
 	for _, path := range slices.Sorted(maps.Keys(base)) {

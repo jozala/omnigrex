@@ -100,18 +100,17 @@ func (collaborations collaborations) Open(_ context.Context, workItem string, ch
 	}
 	collaborations.store.mutex.Lock()
 	defer collaborations.store.mutex.Unlock()
-	if stored, found := collaborations.store.collaborations[workItem]; found {
-		if stored.channel != channel {
-			return fmt.Errorf("Work Item %s collaboration is bound to another channel: %w", workItem, repository.ErrInvalid)
-		}
-		return nil
-	}
 	for other, stored := range collaborations.store.collaborations {
-		if stored.channel == channel {
+		if stored.channel == channel && other != workItem {
 			return fmt.Errorf("the channel's collaboration belongs to Work Item %s: %w", other, repository.ErrInvalid)
 		}
 	}
-	collaborations.store.collaborations[workItem] = &workItemCollaboration{channel: channel}
+	next := workItemCollaboration{channel: channel}
+	if stored, found := collaborations.store.collaborations[workItem]; found {
+		next = *stored
+		next.channel = channel
+	}
+	collaborations.store.collaborations[workItem] = &next
 	return nil
 }
 
@@ -166,7 +165,7 @@ func (collaborations collaborations) Record(_ context.Context, workItem, partici
 	return collaboration.PageRecord(records[index], limit, index, offset)
 }
 
-func (collaborations collaborations) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+func (collaborations collaborations) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	var round collaboration.Round
 	var rejection *collaboration.RequestValidationError
 	err := collaborations.fenced(ctx, fence, workItem, func(stored *workItemCollaboration, key execution.Key) error {
@@ -180,7 +179,7 @@ func (collaborations collaborations) Request(ctx context.Context, fence executio
 		}
 		id := "R" + operation
 		if index := slices.IndexFunc(state.Rounds, func(recorded collaboration.Round) bool { return recorded.ID == id }); index >= 0 {
-			round = state.Rounds[index]
+			round = state.Rounds[index].Clone()
 			return nil
 		}
 		unsettled := slices.ContainsFunc(state.Rounds, func(prior collaboration.Round) bool { return !prior.Published && !prior.PublicationFailed })
@@ -207,6 +206,8 @@ func (collaborations collaborations) Request(ctx context.Context, fence executio
 			})
 			return nil
 		}
+		round.Introduction = introduction
+		state.Rounds[len(state.Rounds)-1] = round.Clone()
 		if preflight != nil {
 			return preflight(round)
 		}
@@ -223,26 +224,6 @@ func (collaborations collaborations) Request(ctx context.Context, fence executio
 
 func (collaborations collaborations) ConfirmPublication(_ context.Context, workItem, round string, source collaboration.Source) error {
 	return collaborations.change(workItem, func(stored *workItemCollaboration) error { return stored.state.Publish(round, source) })
-}
-
-func (collaborations collaborations) SaveArtifact(ctx context.Context, fence execution.AuthorityFence, workItem, id string, artifact collaboration.RenderedPublication) error {
-	return collaborations.fenced(ctx, fence, workItem, func(stored *workItemCollaboration, key execution.Key) error {
-		for index := range stored.state.Rounds {
-			round := &stored.state.Rounds[index]
-			if round.ID != id || round.TurnID != key.AgentTurnID || round.ParticipantID != key.AssignmentID || round.PublicationFailed {
-				continue
-			}
-			if artifact.Body == "" || artifact.Marker == "" {
-				return collaboration.ErrInvalid
-			}
-			if round.Artifact != nil && *round.Artifact != artifact {
-				return fmt.Errorf("round %s already saved another artifact: %w", id, repository.ErrInvalid)
-			}
-			round.Artifact = &artifact
-			return nil
-		}
-		return collaboration.ErrInvalid
-	})
 }
 
 func (collaborations collaborations) Resolve(ctx context.Context, fence execution.AuthorityFence, workItem, operation, round string, resolutions []collaboration.Resolution) error {
@@ -402,8 +383,8 @@ func (collaborations collaborations) AdmitHumanInput(_ context.Context, input co
 		id := uuid.NewSHA1(uuid.NameSpaceURL, fmt.Appendf(nil, "omnigrex:work-item:%s:input:%d", input.WorkItemID, stored.inputs))
 		receipt = stored.state.Accept("A"+id.String(), input.Command, collaboration.Admission{
 			SourceSequence: input.SourceSequence, Active: true,
-			ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true, Actor: input.Actor, Source: input.Source, At: input.At,
-			TriggerCommands: input.TriggerCommands,
+			ParticipantID: route.Running, Refusal: route.Refusal, Ended: route.Ended, RoundsRetired: route.RoundsRetired, Gone: route.Gone, Routed: true, Actor: input.Actor, Source: input.Source, At: input.At,
+			TriggerCommands: input.TriggerCommands, Repeatable: input.Repeatable,
 		})
 		if receipt.ResponseID != "" {
 			item.Revision++

@@ -1,12 +1,15 @@
 package github
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 
 	"github.com/jozala/omnigrex/internal/coordinator/completestage"
 	"github.com/jozala/omnigrex/internal/coordinator/createworkitem"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
+	githubapi "github.com/jozala/omnigrex/internal/github"
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/mcp/clarification"
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
@@ -25,14 +28,15 @@ import (
 // against the Work Item it names, and the clarification group its
 // reservations against the Work Item's collaboration.
 func (provider *Integration) Recovery(turn integration.TurnRecovery) (mcp.MutationRecovery, error) {
-	subject, err := DecodeSubject(turn.WorkItem.Subject)
+	subject, err := inRepository(turn.WorkItem)
 	if err != nil {
 		return mcp.MutationRecovery{}, fmt.Errorf("%w: %w", mcp.ErrInvalidMutationReconciliation, err)
 	}
 	github := mcpgithub.Recovery{
 		WorkflowID: turn.WorkItem.ID, Role: turn.Role,
 		Repository: mcpgithub.RepositoryScope{ID: subject.Repository.ID, Owner: subject.Repository.Owner, Name: subject.Repository.Name},
-		Issue:      mcpgithub.IssueScope{ID: subject.Issue.ID, Number: subject.Issue.Number},
+		WorkItem:   repository.WorkItemName(subject.Number),
+		Issue:      closedIssue(subject, turn.ClosesIssue),
 	}
 	if len(turn.ChangeProposal) != 0 {
 		proposal, err := DecodePullRequest(turn.ChangeProposal)
@@ -44,11 +48,8 @@ func (provider *Integration) Recovery(turn integration.TurnRecovery) (mcp.Mutati
 		// association or of the read that adopted the Pull Request (V7 r2
 		// M9), so a recovered mutation reconciles against the branches the
 		// Turn worked on. A Change Proposal whose refs were never read heads
-		// Omnigrex's branch of the Issue, as the core's Change Proposal
+		// the Work Item's branch, as the core's Change Proposal
 		// reads find it, and has no base to reconcile an open_pr against.
-		// The Reviewer App's actor ID is not known here: the review's
-		// operation marker, which names the Work Item, the Participant, and
-		// the operation, binds it to the Turn.
 		id := strconv.FormatInt(proposal.ID, 10)
 		head := proposal.HeadRef
 		if head == "" {
@@ -110,7 +111,16 @@ type recoveryPorts struct {
 	publication mcp.PublishedMutation
 }
 
-var _ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
+var (
+	_ mcpgithub.RecoveredMutationPorts = recoveryPorts{}
+	_ mcpgithub.ConversationPorts      = recoveryPorts{}
+)
+
+// RecordNativeReview records a review of the recovered Turn that
+// reconciliation found.
+func (ports recoveryPorts) RecordNativeReview(ctx context.Context, operation string, review githubapi.ReviewRequest, pullRequest int64) error {
+	return ports.RecordReview(ctx, operation, review.Body, submittedReview(review), pullRequest)
+}
 
 func (ports recoveryPorts) RecoveredMutation(id string) (mcpgithub.PublicationRecord, bool) {
 	record, ok := ports.publication.(*mcpgithub.PublicationRecord)

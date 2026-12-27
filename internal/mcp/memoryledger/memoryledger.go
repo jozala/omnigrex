@@ -155,6 +155,26 @@ func (ledgers *Ledgers) Succeeded(key execution.Key, tool string) bool {
 	return false
 }
 
+// Published reports whether a SUCCEEDED publish_changes of the Turn turnID
+// moved the branch to head.
+func (ledgers *Ledgers) Published(turnID, head string) bool {
+	ledgers.mutex.Lock()
+	defer ledgers.mutex.Unlock()
+	for _, reservation := range ledgers.mutations {
+		if reservation.Provenance.AgentTurnID != turnID || reservation.ToolName != mcp.ToolPublishChanges || reservation.State != mcp.MutationSucceeded {
+			continue
+		}
+		var result struct {
+			Head    string `json:"head"`
+			Changed bool   `json:"changed"`
+		}
+		if json.Unmarshal(reservation.Result, &result) == nil && result.Changed && result.Head == head {
+			return true
+		}
+	}
+	return false
+}
+
 // Returned returns a reservation that the ledger of the Turn execution of
 // key returned to it, by ReserveMutation or FindMutation, as the PostgreSQL
 // binding's ledger keeps the records it returned: the source a replay of an

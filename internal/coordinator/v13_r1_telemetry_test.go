@@ -43,7 +43,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -61,7 +61,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -94,7 +94,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     max_activations_per_attempt: 1
     triggers:
       - omnigrex_event: workflow.started
@@ -107,7 +107,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Issue.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -490,11 +490,6 @@ func (reads loggedReads) Branch(ctx context.Context) (integration.Branch, error)
 func (reads loggedReads) BranchHead(ctx context.Context) (string, error) {
 	reads.log.record("BranchHead")
 	return reads.Reads.BranchHead(ctx)
-}
-
-func (reads loggedReads) EvidenceState(ctx context.Context, reference json.RawMessage) (json.RawMessage, error) {
-	reads.log.record("EvidenceState")
-	return reads.Reads.EvidenceState(ctx, reference)
 }
 
 // handoffCost is what the part of a path that hands off cost: its GitHub

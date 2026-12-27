@@ -2,11 +2,22 @@
 
 ## Document status
 
-**Status: proposed.**
+**Status: delivered on the integration branch `native-work-items` and qualified there at 41d5dbf8 on 2026-12-27; not yet on `main`, which it reaches together with M8 (UI-Q54).**
+Implementation was authorized on 2026-12-24.
+The slices were merged as U1 (#347), U2 (#348), U3 (#350), U4 (#349), U5 (#351), U6 (#353), U7 (#352), and U8 (#354).
+The qualification brought five corrections: a request for changes starts the Developer in the shipped Workflows (#355), a write finishes after the person leaves the page (#356), agents read why Omnigrex refused a call (#357), an earlier publication counts until an outcome reported it (#358), and recording a workspace capture locks in the same order as everything else (#360).
+CI passed on every pull request, and the last one had the same tree as 41d5dbf8.
+On a Linux/amd64 host with KVM, `mise run check`, `mise run test-integration`, `mise run test-microsandbox`, the Pi integration, workflow, recovery, and bundle requalification gates, `mise run test-pi-upgrade` in bundle mode, and `mise run test-compose` passed at 41d5dbf8.
+An earlier run at cba86646 failed in the Pi workflow gate through a deadlock between a publication and the heartbeat of its Turn, which #360 corrected.
+On macOS, the lint, documentation, website, and UI gates, the browser suite, and the Go tests that need no Docker passed at 41d5dbf8, except those of `internal/workspace`, which fail there without M9 too.
+A trial installation with an empty database, a private repository, two GitHub Apps, and a live provider took five Work Items from GitHub and from the UI to an approved Change Proposal, and one of them to its merge.
+Its last version had the code of 41d5dbf8 except for #360, and it used an agent image built from the branch, because the selected production bundle reports no usage and shows agents no refusal texts yet.
+The installation has been removed, and nobody has run the [upgrade](../operators/upgrades.md#upgrade-to-the-release-that-brings-the-ui) on an existing one yet.
+The amendments of decisions 0111 and 0112 and of the earlier decisions that they change, and decision 0114, record the choices made during the slices and the trial.
 Mariusz settled the design from 2026-12-21 to 2026-12-23 in the [design record](native-work-items-and-ui-design-record.md), which M9 shares with [M8, native Work Items](m8-native-work-items.md); this document cites it as "(UI-Q12)".
 The record states every approved clause, and this plan never narrows one.
 M9 starts after M8 is qualified, and it is the first version that people use after the current one (UI-Q49).
-Implementation, releases, and deployments are not authorized.
+Releases and deployments are not authorized.
 This file is the authoritative copy of the M9 plan.
 
 ## 1. Context and scope
@@ -86,7 +97,7 @@ A repository that is no longer installed keeps its Work Items and is not offered
 ### 2.6 Usage and cost
 
 The runner passes on the usage and cost that Pi records for each finished model call, summaries included.
-The orchestrator adds them up per Turn and model and stores them with the Turn, whatever its outcome (UI-Q34).
+The orchestrator adds them up per Turn and model and stores them with the Turn, whatever its outcome (UI-Q34) (amended by [decision 0112](../decisions/0112-store-model-usage-per-turn.md): it stores each call and adds them up when somebody reads them).
 The UI sums them per Stage, Work Item, and repository, and calls the amount an estimate.
 
 ## 3. Facts the design relies on

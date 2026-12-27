@@ -115,7 +115,7 @@ const reactivatesFromHandoff = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -127,7 +127,7 @@ const reactivatesFromHandoff = "version: 1\n" + formerDefaultStates + `stages:
   rework:
     profile: developer
     instructions: Continue from the maintainer's push to the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - github_push: change_proposal
         reactivates: [human_handoff]

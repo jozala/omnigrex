@@ -114,7 +114,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -211,8 +211,8 @@ func TestParseRejectsMalformedDocuments(t *testing.T) {
 		"outcome without kind":   strings.Replace(walkingSkeleton, "        kind: change_proposal_published\n", "", 1),
 		"invalid outcome name":   strings.Replace(walkingSkeleton, "      published:\n", "      Published Now:\n", 1),
 		"non-boolean ends":       strings.Replace(walkingSkeleton, "ends_attempt: true", "ends_attempt: sometimes", 1),
-		"unknown input":          strings.Replace(walkingSkeleton, "inputs: [issue]", "inputs: [issue, pull_request_diff]", 1),
-		"duplicate input":        strings.Replace(walkingSkeleton, "inputs: [issue]", "inputs: [issue, issue]", 1),
+		"unknown input":          strings.Replace(walkingSkeleton, "inputs: [work_item]", "inputs: [work_item, pull_request_diff]", 1),
+		"duplicate input":        strings.Replace(walkingSkeleton, "inputs: [work_item]", "inputs: [work_item, work_item]", 1),
 		"non-string text":        strings.Replace(walkingSkeleton, "instructions: Implement the Issue and open one Change Proposal.", "instructions: [Implement]", 1),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
@@ -248,8 +248,8 @@ func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 	for name, content := range map[string]string{
 		"github_checks Stage kind":             stage("    profile: developer\n", "    kind: github_checks\n    checks: required\n    deadline: 60m\n"),
 		"event that nothing emits":             stage("omnigrex_event: workflow.started", "omnigrex_event: proposal.published"),
-		"input that no trigger provides (Q17)": stage("inputs: [issue]", "inputs: [issue, change_proposal]"),
-		"change_proposal input (C8)":           stage("inputs: [issue]", "inputs: [change_proposal]"),
+		"input that no trigger provides (Q17)": stage("inputs: [work_item]", "inputs: [work_item, change_proposal]"),
+		"change_proposal input (C8)":           stage("inputs: [work_item]", "inputs: [change_proposal]"),
 	} {
 		_, err := definition.Parse(definitionX, []byte(content))
 		wantInvalid(t, name, err)
@@ -259,7 +259,7 @@ func TestParseRejectsConstructsNoMergedSliceImplements(t *testing.T) {
 func TestParseAcceptsOptionalStageFields(t *testing.T) {
 	for name, content := range map[string]string{
 		"no instructions":  strings.Replace(walkingSkeleton, "    instructions: Implement the Issue and open one Change Proposal.\n", "", 1),
-		"no inputs":        strings.Replace(walkingSkeleton, "    inputs: [issue]\n", "", 1),
+		"no inputs":        strings.Replace(walkingSkeleton, "    inputs: [work_item]\n", "", 1),
 		"no ends_attempt":  strings.Replace(walkingSkeleton, "        ends_attempt: true\n", "", 1),
 		"ends_attempt off": strings.Replace(walkingSkeleton, "ends_attempt: true", "ends_attempt: false", 1),
 	} {
@@ -275,16 +275,16 @@ func TestParseAcceptsOptionalStageFields(t *testing.T) {
 // needs_human_input outcome kind (v6_test.go), V5's human triggers
 // (v5_test.go), V7's blocked and done outcome kinds (v7_test.go), M6's
 // plan_published outcome kind (M6 plan section 3.2),
-// github_issue_description_update action (M6 plan section 3.4),
-// github_issue_create action (M6-Q10), and M7's Stage kind github_merge
+// work_item_description_update action (M6 plan section 3.4),
+// work_item_create action (M6-Q10), and M7's Stage kind github_merge
 // (M7-Q25), and the repository_publish Stage kind (M7-Q43, Q54).
 func TestRegistriesHoldOnlyWhatV4ToV7Implement(t *testing.T) {
 	got := definition.Registered()
 	want := definition.Registries{
 		StageKinds:   []string{"agent", "github_checks", "github_merge", "repository_publish"},
-		Triggers:     []string{"github_command", "github_label", "github_pull_request_review", "github_push", "omnigrex_event"},
+		Triggers:     []string{"github_label", "github_push", "omnigrex_action", "omnigrex_event", "review"},
 		OutcomeKinds: []string{"blocked", "change_proposal_published", "done", "needs_human_input", "plan_published", "review_approved", "review_changes_requested"},
-		Actions:      []string{"github_comment", "github_issue_create", "github_issue_description_update", "github_label_add", "github_label_remove", "omnigrex_event"},
+		Actions:      []string{"github_comment", "github_label_add", "github_label_remove", "omnigrex_event", "work_item_create", "work_item_description_update"},
 	}
 	if !equalNames(got.StageKinds, want.StageKinds) || !equalNames(got.Triggers, want.Triggers) ||
 		!equalNames(got.OutcomeKinds, want.OutcomeKinds) || !equalNames(got.Actions, want.Actions) {
@@ -363,6 +363,23 @@ func TestDeclarePublishedWithEvidenceEndsTheAttempt(t *testing.T) {
 	}
 }
 
+// A head that Omnigrex published for an earlier Turn holds until an outcome
+// reported it; the Turn's own publication holds either way (decision 0080, amended
+// 2026-12-27).
+func TestDeclarePublishedAtAnEarlierOrTheOwnHead(t *testing.T) {
+	t.Parallel()
+	for name, proposal := range map[string]definition.ChangeProposalEvidence{
+		"published earlier":                      {Associated: true, Open: true, Head: publishedHead, PublishedEarlier: true},
+		"published earlier, own head was behind": {Associated: true, Open: true, Head: publishedHead, PublishedHead: otherHead, PublishedEarlier: true},
+		"own publication":                        {Associated: true, Open: true, Head: publishedHead, PublishedHead: publishedHead, PublishedEarlier: true, Reported: true},
+	} {
+		declaration, err := developmentStage(t).Declare(t.Context(), role.Developer, "published", &evidence{proposal: proposal})
+		if err != nil || declaration.Head != publishedHead {
+			t.Errorf("%s: Declare() = %+v, %v, want the head %s", name, declaration, err, publishedHead)
+		}
+	}
+}
+
 // complete_stage is refused for an outcome kind the Turn's Role may not
 // declare (Q18), before any evidence is read.
 func TestDeclareRefusesAnOutcomeKindTheRoleMayNotDeclare(t *testing.T) {
@@ -400,6 +417,9 @@ func TestDeclareRefusesChangeProposalPublishedWithoutEvidence(t *testing.T) {
 		"nothing published":             {Associated: true, Open: true, Head: publishedHead},
 		"head moved after publishing":   {Associated: true, Open: true, Head: otherHead, PublishedHead: publishedHead},
 		"unobserved head":               {Associated: true, Open: true, PublishedHead: publishedHead},
+		"unobserved unpublished head":   {Associated: true, Open: true},
+		"head reported before":          {Associated: true, Open: true, Head: publishedHead, PublishedEarlier: true, Reported: true},
+		"closed with an earlier head":   {Associated: true, Head: publishedHead, PublishedEarlier: true},
 	} {
 		_, err := developmentStage(t).Declare(t.Context(), role.Developer, "published", &evidence{proposal: proposal})
 		if !errors.Is(err, definition.ErrOutcomeEvidence) {

@@ -1,8 +1,8 @@
 // Package fakegithub is the stateful in-memory GitHub of the phase-two
 // scenario driver. It is test support and never imported by production code.
 //
-// One Server models one repository with its default branch and other
-// branches, commits whose contents are served at exact SHAs, Issues and Pull
+// One Server models one repository, to which AddRepository adds others of the
+// same owner and Apps, with its default branch and other branches, commits whose contents are served at exact SHAs, Issues and Pull
 // Requests sharing one number sequence, labels, comments, reviews, check runs,
 // collaborator permissions, and the installations of GitHub Apps. The real
 // github.APIClient reaches it through URL; installation tokens act as the
@@ -28,8 +28,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	githubapi "github.com/jozala/omnigrex/internal/github"
@@ -220,6 +222,8 @@ type installation struct {
 type token struct {
 	app       *installation
 	expiresAt time.Time
+	// repositories are the IDs that the token is limited to, or empty.
+	repositories []int64
 }
 
 type comment struct {
@@ -241,20 +245,33 @@ type review struct {
 	comments []*reviewComment
 }
 
-// ReviewComment is one inline comment of a review that a human submits
-// (SubmitInlineReview): its body on line Line of the file at Path in the
-// reviewed commit, on the right side of the diff.
+// ReviewComment is one inline comment of a review that a human or an App
+// submits (SubmitInlineReview, BotReview): its body on line Line of the file
+// at Path in the reviewed commit, or on the lines from StartLine to Line when
+// StartLine is set, on Side of the diff, LEFT or RIGHT, which is RIGHT by
+// default.
 type ReviewComment struct {
-	Path string
-	Line int
-	Body string
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line"`
+	Line      int    `json:"line"`
+	Side      string `json:"side"`
+	Body      string `json:"body"`
+	// StartSide is the side of StartLine, by default Side.
+	StartSide string `json:"start_side"`
+	// SubjectType is "file" for a comment on the whole file, which names no
+	// line, and by default "line".
+	SubjectType string `json:"subject_type"`
 }
 
 // reviewComment is one recorded inline review comment.
 type reviewComment struct {
 	id        int64
 	path      string
+	startLine int
+	startSide string
 	line      int
+	file      bool
+	side      string
 	body      string
 	createdAt time.Time
 }
@@ -280,6 +297,10 @@ type item struct {
 	comments  []*comment
 	pull      *pullRequest
 	createdAt time.Time
+	// updatedAt is when the item last changed (emitItem), or got a comment
+	// or a change of one, or the zero value for one that never did since it
+	// was created.
+	updatedAt time.Time
 	// parent is the Issue whose sub-issue this Issue is, and subIssues
 	// are this Issue's sub-issues in the order they were added.
 	parent    *item
@@ -334,7 +355,7 @@ type Server struct {
 	// blockedOverBehind makes a behind head on a branch of upToDate read
 	// as blocked (ReportBlockedOverBehind).
 	blockedOverBehind bool
-	// referencesStayOpen makes App merges close no referenced Issue
+	// referencesStayOpen makes merges close no referenced Issue
 	// (KeepReferencedIssuesOpen).
 	referencesStayOpen bool
 	// mergeability is the mergeable state a scenario set for an open Pull
@@ -346,6 +367,9 @@ type Server struct {
 	// listLags are the stale heads that lists of Pull Requests still
 	// report after a head moved (LagPullRequestListHead).
 	listLags map[int]*headLag
+	// reportsPatches makes the files of a Pull Request carry their patch
+	// (ReportPatches).
+	reportsPatches bool
 	// blobs and trees are the git data API's objects by SHA (gitdata.go).
 	blobs       map[string]string
 	trees       map[string]map[string]string
@@ -363,6 +387,20 @@ type Server struct {
 	receiver      http.Handler
 	faults        []*injectedFault
 	hooks         []callHook
+
+	// added are the Servers of the further repositories that AddRepository
+	// added to this one, and first is the Server that this one was added
+	// to as its ordinal-th, nil for the first repository.
+	added   []*Server
+	first   *Server
+	ordinal int
+	// uninstalled is set while the repository is not in the installations of
+	// the Apps (SetRepositoryInstalled). The first Server reads that of the
+	// added ones, whose mutex it must not take.
+	uninstalled atomic.Bool
+	// installationState is what the owner last did with the installations, ""
+	// while they are as New made them. Only the first Server's counts.
+	installationState InstallationChange
 }
 
 // New validates config, records the initial default-branch commit, and starts
@@ -405,15 +443,25 @@ func New(config Config) (*Server, error) {
 	}
 	server.branches[server.defaultBranch] = server.recordCommit("", config.Files)
 	server.recordActivity(nil, server.defaultBranch, zeroSHA, server.branches[server.defaultBranch], "branch_creation")
-	server.http = httptest.NewServer(http.HandlerFunc(server.serveAPI))
+	server.http = httptest.NewServer(http.HandlerFunc(server.serveAll))
 	return server, nil
 }
 
 // Close stops the HTTP API.
-func (server *Server) Close() { server.http.Close() }
+func (server *Server) Close() {
+	for _, added := range server.addedRepositories() {
+		added.Close()
+	}
+	server.http.Close()
+}
 
 // URL is the base URL of the HTTP API for github.NewAPIClient.
 func (server *Server) URL() string { return server.http.URL }
+
+// Client is an HTTP client for the API that keeps its connections until Close. Those
+// of http.DefaultClient end whenever any other fake GitHub of the test process closes,
+// so that parallel scenarios would open thousands of them.
+func (server *Server) Client() *http.Client { return server.http.Client() }
 
 // AppJWT returns the App JWT of slug that the API accepts for App endpoints.
 // An unknown slug yields a JWT the API rejects.
@@ -474,6 +522,9 @@ func (server *Server) addAccount(login, kind string, permission Permission) *acc
 // newID allocates the next identity of kind. Callers hold the mutex or
 // construct.
 func (server *Server) newID(kind sequence) int64 {
+	if server.first != nil {
+		return server.sharedID(kind)
+	}
 	server.sequences[kind]++
 	return sequenceBase[kind] + server.sequences[kind]
 }
@@ -623,6 +674,47 @@ func (server *Server) Comment(user User, number int, body string) error {
 	return nil
 }
 
+// EditComment replaces the body of the Issue or Pull Request comment id as
+// user, as a human edits it on GitHub. The mutation is the one of an edit
+// through the REST API (routeComment).
+func (server *Server) EditComment(user User, id int64, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target, index := server.commentOf(id)
+	if index < 0 {
+		return fmt.Errorf("fakegithub: no comment %d", id)
+	}
+	if strings.TrimSpace(body) == "" {
+		return errors.New("fakegithub: comment body is required")
+	}
+	details := server.editComment(actor, target, target.comments[index], body)
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath("/issues/comments"), details)
+	return nil
+}
+
+// DeleteComment deletes the Issue or Pull Request comment id as user, as a
+// human deletes it on GitHub. The mutation is the one of a deletion through
+// the REST API (routeComment).
+func (server *Server) DeleteComment(user User, id int64) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target, index := server.commentOf(id)
+	if index < 0 {
+		return fmt.Errorf("fakegithub: no comment %d", id)
+	}
+	details := server.deleteComment(actor, target, index)
+	server.logMutation(actor, http.MethodDelete, server.repositoryPath("/issues/comments"), details)
+	return nil
+}
+
 // CloseIssue closes the open Issue number as user.
 func (server *Server) CloseIssue(user User, number int) error {
 	return server.changeIssueState(user, number, "closed")
@@ -649,6 +741,48 @@ func (server *Server) EditIssueBody(user User, number int, body string) error {
 	}
 	server.setBody(actor, target, body)
 	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/issues/%d", number)), map[string]string{"class": string(classify(body))})
+	return nil
+}
+
+// EditPullRequestBody replaces the description of the Pull Request number as
+// user, as a human edits it on GitHub, with whatever marker it carried.
+func (server *Server) EditPullRequestBody(user User, number int, body string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull == nil {
+		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
+	}
+	server.setBody(actor, target, body)
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/pulls/%d", number)), map[string]string{"class": string(classify(body))})
+	return nil
+}
+
+// EditIssueTitle renames the Issue number as user, as a human edits its
+// title on GitHub.
+func (server *Server) EditIssueTitle(user User, number int, title string) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	actor, err := server.human(user)
+	if err != nil {
+		return err
+	}
+	target := server.items[number]
+	if target == nil || target.pull != nil {
+		return fmt.Errorf("fakegithub: no Issue #%d", number)
+	}
+	if strings.TrimSpace(title) == "" {
+		return errors.New("fakegithub: Issue title is required")
+	}
+	if from := target.title; from != title {
+		target.title = title
+		server.emitItem(target, "edited", actor, map[string]any{"changes": map[string]any{"title": map[string]any{"from": from}}})
+	}
+	server.logMutation(actor, http.MethodPatch, server.repositoryPath(fmt.Sprintf("/issues/%d", number)), nil)
 	return nil
 }
 
@@ -697,6 +831,24 @@ func (server *Server) BotComment(slug string, number int, body string) error {
 	return nil
 }
 
+// BotIssue opens an Issue as the bot of the App slug, as the App's own REST
+// call would, and returns its number.
+func (server *Server) BotIssue(slug, title, body string) (int, error) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	index := slices.IndexFunc(server.installations, func(installed *installation) bool { return installed.app.Slug == slug })
+	if index < 0 {
+		return 0, fmt.Errorf("fakegithub: unknown App %q", slug)
+	}
+	if strings.TrimSpace(title) == "" {
+		return 0, errors.New("fakegithub: Issue title is required")
+	}
+	bot := server.installations[index].bot
+	created := server.createIssue(bot, title, body)
+	server.logMutation(bot, http.MethodPost, server.repositoryPath("/issues"), nil)
+	return created.number, nil
+}
+
 // SubmitReview submits a review of Pull Request number's current head as user.
 func (server *Server) SubmitReview(user User, number int, event githubapi.ReviewEvent, body string) error {
 	server.mutex.Lock()
@@ -732,12 +884,9 @@ func (server *Server) SubmitInlineReview(user User, number int, event githubapi.
 	if target == nil || target.pull == nil {
 		return fmt.Errorf("fakegithub: no Pull Request #%d", number)
 	}
-	inline := make([]*reviewComment, 0, len(comments))
-	for _, comment := range comments {
-		if strings.TrimSpace(comment.Path) == "" || comment.Line <= 0 || strings.TrimSpace(comment.Body) == "" {
-			return fmt.Errorf("fakegithub: an inline review comment needs a path, a line, and a body: %+v", comment)
-		}
-		inline = append(inline, &reviewComment{path: comment.Path, line: comment.Line, body: comment.Body})
+	inline, err := inlineComments(comments)
+	if err != nil {
+		return err
 	}
 	submitted, err := server.submitReview(author, target, event, body, target.pull.headSHA, inline...)
 	if err != nil {
@@ -982,27 +1131,29 @@ func (server *Server) commentTime() time.Time {
 }
 
 // UseCommentClock stamps every comment posted from now on, on an Issue or
-// Pull Request or inline in a review, the creation of every Issue and Pull
-// Request from now on, and every change of a branch that the repository
+// Pull Request or inline in a review, every review, the creation of every
+// Issue and Pull Request from now on, and every change of a branch that the repository
 // activity records and every commit from now on, with now instead of the
 // scenario clock. A target whose platform records times with a clock of
 // its own, such as the PostgreSQL target's real-time coordinator, uses it so a
 // comment's time compares with the times the platform recorded (the V9
-// resume context compares them with handoff_at, and a github_issue_create
-// retry compares an Issue's creation with its effect's first try), and
-// keeps both consistent with ShiftCommentTimes when the scenario clock
-// advances.
+// resume context compares them with handoff_at, and mirroring compares an
+// Issue's creation with when it was asked for), and keeps both consistent
+// with ShiftCommentTimes when the scenario clock advances.
 func (server *Server) UseCommentClock(now func() time.Time) {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	server.commentNow = now
 }
 
-// ShiftCommentTimes moves the time of every comment, the creation of every
-// Issue and Pull Request, the time of every recorded change of a branch,
+// ShiftCommentTimes moves the time of every comment and review, the creation
+// of every Issue and Pull Request, the time of every recorded change of a branch,
 // and the committer date of every commit back by d, as a target that moves its persisted times back to
 // advance its clock moves them.
 func (server *Server) ShiftCommentTimes(d time.Duration) {
+	for _, added := range server.addedRepositories() {
+		added.ShiftCommentTimes(d)
+	}
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
 	for _, recorded := range server.activities {
@@ -1013,6 +1164,9 @@ func (server *Server) ShiftCommentTimes(d time.Duration) {
 	}
 	for _, target := range server.items {
 		target.createdAt = target.createdAt.Add(-d)
+		if !target.updatedAt.IsZero() {
+			target.updatedAt = target.updatedAt.Add(-d)
+		}
 		for _, posted := range target.comments {
 			posted.createdAt, posted.updatedAt = posted.createdAt.Add(-d), posted.updatedAt.Add(-d)
 		}
@@ -1020,6 +1174,7 @@ func (server *Server) ShiftCommentTimes(d time.Duration) {
 			continue
 		}
 		for _, submitted := range target.pull.reviews {
+			submitted.submittedAt = submitted.submittedAt.Add(-d)
 			for _, inline := range submitted.comments {
 				inline.createdAt = inline.createdAt.Add(-d)
 			}
@@ -1031,9 +1186,44 @@ func (server *Server) ShiftCommentTimes(d time.Duration) {
 func (server *Server) createComment(author *account, target *item, body string) *comment {
 	stamped := server.commentTime()
 	posted := &comment{id: server.newID(commentIDs), body: body, author: author, createdAt: stamped, updatedAt: stamped}
-	target.comments = append(target.comments, posted)
+	target.comments, target.updatedAt = append(target.comments, posted), stamped
 	server.emit("issue_comment", "created", author, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
 	return posted
+}
+
+// commentOf returns the Issue or Pull Request that has the comment id and
+// the comment's index in it, or -1 when none has it. Callers hold the mutex.
+func (server *Server) commentOf(id int64) (*item, int) {
+	for number := 1; number <= server.nextNumber; number++ {
+		target := server.items[number]
+		if index := slices.IndexFunc(target.comments, func(posted *comment) bool { return posted.id == id }); index >= 0 {
+			return target, index
+		}
+	}
+	return nil, -1
+}
+
+// editComment replaces the body of the comment posted on target, emits
+// issue_comment edited with the former body, and returns the Details of the
+// mutation. Callers hold the mutex.
+func (server *Server) editComment(actor *account, target *item, posted *comment, body string) map[string]string {
+	previous := posted.body
+	posted.body, posted.updatedAt = body, server.commentTime()
+	target.updatedAt = posted.updatedAt
+	server.emit("issue_comment", "edited", actor, map[string]any{
+		"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted),
+		"changes": map[string]any{"body": map[string]any{"from": previous}},
+	})
+	return map[string]string{"class": string(classify(body)), "number": strconv.Itoa(target.number)}
+}
+
+// deleteComment removes the comment at index of target, emits issue_comment
+// deleted, and returns the Details of the mutation. Callers hold the mutex.
+func (server *Server) deleteComment(actor *account, target *item, index int) map[string]string {
+	posted := target.comments[index]
+	target.comments, target.updatedAt = slices.Delete(target.comments, index, index+1), server.commentTime()
+	server.emit("issue_comment", "deleted", actor, map[string]any{"issue": server.issuePayload(target), "comment": server.commentPayload(target, posted)})
+	return map[string]string{"class": string(classify(posted.body)), "number": strconv.Itoa(target.number)}
 }
 
 // submitReview records a review of commitID on target. Callers hold the mutex.
@@ -1058,13 +1248,13 @@ func (server *Server) submitReview(author *account, target *item, event githubap
 	if server.commits[commitID] == nil {
 		return nil, fmt.Errorf("fakegithub: unknown review commit %q", commitID)
 	}
-	submitted := &review{id: server.newID(reviewIDs), state: state, body: body, commitID: commitID, author: author, submittedAt: server.now(), comments: comments}
+	submitted := &review{id: server.newID(reviewIDs), state: state, body: body, commitID: commitID, author: author, submittedAt: server.commentTime(), comments: comments}
 	for _, comment := range comments {
 		comment.id, comment.createdAt = server.newID(reviewCommentIDs), server.commentTime()
 	}
 	target.pull.reviews = append(target.pull.reviews, submitted)
 	server.emit("pull_request_review", "submitted", author, map[string]any{
-		"pull_request": server.pullRequestPayload(target), "review": server.reviewPayload(target, submitted),
+		"pull_request": server.pullRequestSimplePayload(target), "review": server.reviewPayload(target, submitted),
 	})
 	return submitted, nil
 }

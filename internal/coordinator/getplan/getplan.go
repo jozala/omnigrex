@@ -3,7 +3,7 @@
 // Role's Turn reads the plan revisions of its own Work Item and the
 // Pinned plans it was started under, nearest source first, through the
 // registration-bound Ports of the Turn. Without arguments it returns an
-// index of both, each plan with its Issue, revision, and commit, and the
+// index of both, each plan with its Work Item, revision, and commit, and the
 // text of the Work Item's current plan; with a level or a revision it
 // returns that one plan's text. The plans stay in the coordinator's
 // records, so the tool copies nothing.
@@ -24,14 +24,14 @@ import (
 // ToolName is the tool's name in Role Policies and grants.
 const ToolName = "get_plan"
 
-// Plan is one plan of a Work Item as get_plan reports it: the provider's
-// name of the subject of the Work Item that declared it, such as Issue #12,
-// its revision number, counted from 1 as P1, P2, and so on (M6-Q6), the
-// default-branch commit its Turn investigated, and its text. Current marks
-// the Work Item's current plan among its own revisions, and Published an own
-// revision that a repository_publish Stage published (M7-Q68).
+// Plan is one plan of a Work Item as get_plan reports it: the name of the Work
+// Item that declared it, such as W-12, its revision number, counted from 1 as
+// P1, P2, and so on (M6-Q6), the default-branch commit its Turn investigated,
+// and its text. Current marks the Work Item's current plan among its own
+// revisions, and Published an own revision that a repository_publish Stage
+// published (M7-Q68).
 type Plan struct {
-	Issue     string
+	WorkItem  string
 	Revision  int
 	Commit    string
 	Text      string
@@ -80,7 +80,7 @@ func (tool) Definition() mcp.ToolDefinition {
 		Name: ToolName,
 		Description: "Read the plans of the current Work Item: its own plan revisions and the Pinned plans it was started under. " +
 			"Without arguments it returns an index, the current Work Item's own revisions, newest first, and its pinned chain, nearest source first, " +
-			"each with its Issue, revision, and commit, and the text of the current Work Item's current plan. " +
+			"each with its Work Item, such as W-12, revision, and commit, and the text of the current Work Item's current plan. " +
 			"Each own revision is marked published or not: the current plan is the latest revision a repository_publish Stage published, or the latest revision when none was published. " +
 			"A pinned plan is the revision its source held when this Work Item was started; later revisions of a source never change it. " +
 			"Pass level to read the text of one pinned plan, 1 for the nearest pinned plan, since a source without a plan of its own is skipped, or revision, such as P1, to read one of the current Work Item's own revisions; one plan per call.",
@@ -176,10 +176,10 @@ func revisionNumber(name string) (int, bool) {
 	return number, err == nil
 }
 
-// entry is one plan of the index, without its text. Its Issue and revision
+// entry is one plan of the index, without its text. Its Work Item and revision
 // come before its commit, so each plan reads as one line of the index.
 type entry struct {
-	Issue    string `json:"issue"`
+	WorkItem string `json:"work_item"`
 	Revision string `json:"revision"`
 	Commit   string `json:"commit"`
 }
@@ -223,7 +223,7 @@ type index struct {
 }
 
 func entryOf(plan Plan) entry {
-	return entry{Issue: plan.Issue, Revision: fmt.Sprintf("P%d", plan.Revision), Commit: plan.Commit}
+	return entry{WorkItem: plan.WorkItem, Revision: fmt.Sprintf("P%d", plan.Revision), Commit: plan.Commit}
 }
 
 func textOf(plan Plan) planText {

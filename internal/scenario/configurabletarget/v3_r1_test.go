@@ -20,11 +20,8 @@ package configurabletarget_test
 //     after an earlier effect that failed for good, a failing hook action
 //     does not stop the next one, and the failure stays recorded (Q14).
 //   - T6 (C3): review evidence comes from the review activation itself,
-//     also when an on_start event without a revision triggered it: the
-//     watermark is captured from the Work Item's associated Change Proposal
-//     whenever there is one, so an approval from before the activation is
-//     no evidence; a review activation with no watermark captured declares
-//     no review outcome.
+//     also when an on_start event without a revision triggered it, so an
+//     approval from before the activation is no evidence.
 //   - T7 (C-N2): the projection manages the COMPLETED and Human Handoff
 //     labels in every state of the latest Attempt: an ACTIVE Attempt has
 //     neither, with or without Stage status labels, and the two never
@@ -84,7 +81,7 @@ func TestARecoveredTurnHandsOffTurnFailed(t *testing.T) {
 		if admissions := run.Effects().Admissions; len(admissions) != 1 {
 			t.Errorf("admissions = %+v, want the one lost Turn, never retried", admissions)
 		}
-		wantIssue(t, run, sortedLabels([]string{humanHandoffLabel, bindingLabelX}), 0)
+		wantIssue(t, run, sortedLabels([]string{humanHandoffLabel, bindingLabelX}), 1)
 	})
 }
 
@@ -94,7 +91,7 @@ const budgetPendingWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -106,7 +103,7 @@ const budgetPendingWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   check:
     profile: reviewer
     instructions: Check the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: check.first
       - omnigrex_event: check.second
@@ -191,7 +188,7 @@ const budgetWhileActiveWorkflow = "version: 1\n" + formerDefaultStates + `stages
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
       - omnigrex_event: development.again
@@ -205,7 +202,7 @@ const budgetWhileActiveWorkflow = "version: 1\n" + formerDefaultStates + `stages
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     status: {github_label: omnigrex:reviewing}
     on_start:
       - omnigrex_event: development.again
@@ -257,7 +254,7 @@ func TestARefusalHandsOffWhileAnotherActivationIsActive(t *testing.T) {
 		if countLines(mutations, labelAddition("work:development-limit")) != 1 || countLines(mutations, labelAddition("work:review-limit")) != 0 {
 			t.Errorf("Omnigrex mutations = %q, want development's on_limit_exhausted label once and none of review's", mutations)
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:development-limit"}), 0)
+		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:development-limit"}), 1)
 	})
 }
 
@@ -337,7 +334,7 @@ func TestAFailedActionQueuedBeforeAHandoffDoesNotBlockItsHooks(t *testing.T) {
 		if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 			t.Errorf("on_handoff comments = %q, want one", bodies)
 		}
-		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:handed-off", "work:limit"}), 1)
+		wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel, "work:handed-off", "work:limit"}), 2)
 	})
 }
 
@@ -377,7 +374,7 @@ func TestAFailingHookActionDoesNotStopTheNextOne(t *testing.T) {
 				if bodies := developerComments(t, run, handoffComment); len(bodies) != 1 {
 					t.Errorf("on_handoff comments = %q, want one", bodies)
 				}
-				wantIssue(t, run, sortedLabels(tc.labels), 1)
+				wantIssue(t, run, sortedLabels(tc.labels), 2)
 			})
 		})
 	}
@@ -392,7 +389,7 @@ const startReviewWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     on_start:
       - omnigrex_event: review.requested
     triggers:
@@ -403,7 +400,7 @@ const startReviewWorkflow = "version: 1\n" + formerDefaultStates + `stages:
   review:
     profile: reviewer
     instructions: Review the Work Item's Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: review.requested
     outcomes:
@@ -471,7 +468,7 @@ func composedRunWithPolicies(t *testing.T, composed *composition, catalog role.P
 // before any evidence is read. The coordinator's own evidence rule must not
 // depend on that gateway rule, so the scenario runs on the memory target
 // with a Reviewer policy that does not require a Change Proposal, where only
-// the activation's review watermark decides.
+// the recorded Reviews of the activation decide (UI-Q25).
 func TestReviewEvidenceOfAnActivationWithoutARevisionIsItsOwn(t *testing.T) {
 	t.Parallel()
 	composed := &composition{}
@@ -499,7 +496,7 @@ func TestReviewEvidenceOfAnActivationWithoutARevisionIsItsOwn(t *testing.T) {
 	if review := attempt.Activations[1]; review.Stage != "review" || review.Outcome != "" || attempt.Handoff.Activation != review.ID {
 		t.Errorf("review activation %+v, Handoff %+v, want the review without an outcome, named by the Handoff", review, attempt.Handoff)
 	}
-	wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel}), 0)
+	wantIssue(t, run, sortedLabels([]string{bindingLabelX, humanHandoffLabel}), 1)
 }
 
 // T7 (red): while the Attempt is ACTIVE, the projection removes a Human

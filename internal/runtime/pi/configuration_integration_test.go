@@ -32,6 +32,7 @@ func TestPiConfigurationAndRoleAuthority(t *testing.T) {
 		{"Developer", role.Developer, "", ""}, {"Reviewer", role.Reviewer, "", ""},
 		{"Reviewer developer-only MCP", role.Reviewer, "configuration-developer-only", ""},
 		{"Developer publication authority", role.Developer, "configuration-publish", ""},
+		{"refusal while human input waits", role.Developer, "configuration-refused", ""},
 		{"revoked Turn fence", role.Developer, "configuration-revoked", ""},
 		{"exact MCP schema rejection", role.Developer, "configuration-invalid-arguments", ""},
 		{"unsupported model", role.Developer, "", "model"}, {"unsupported thinking", role.Developer, "", "thinking"},
@@ -157,7 +158,7 @@ func TestPiConfigurationAndRoleAuthority(t *testing.T) {
 						t.Fatalf("configuration: %+v %v; safe stderr: %s", got, err, stderr.String())
 					}
 				}
-				for _, name := range []string{"native/read", "native/edit", "native/write", "native/bash", "native/grep", "native/find", "native/ls", "mcp_client/get_issue"} {
+				for _, name := range []string{"native/read", "native/edit", "native/write", "native/bash", "native/grep", "native/find", "native/ls", "mcp_client/get_work_item"} {
 					if !seen[name] {
 						t.Errorf("missing live tool observation %s", name)
 					}

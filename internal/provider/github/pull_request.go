@@ -11,7 +11,7 @@ import (
 // or act on the Work Item's Issue or on its Change Proposal, its Pull
 // Request (Q16, plan section 3.8).
 const (
-	triggerTarget = "Where a github_label or github_command trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal."
+	triggerTarget = "Where a github_label trigger fires (Q16): issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal."
 	actionTarget  = "Where the action acts: issue, the Work Item's Issue, without it, or change_proposal, the Work Item's current Change Proposal; without a Change Proposal the action is skipped."
 )
 
@@ -23,13 +23,15 @@ const (
 // the Pull Request was opened with (open_pr), the durable values every read
 // of its checks verifies it against (decision D2); a reference of a Pull
 // Request that the Turn did not open carries those of the reference it was
-// bound to, and leaves them empty without one.
+// bound to, and leaves them empty without one. URL is the address at which
+// people open the Pull Request, as GitHub gives it.
 type PullRequest struct {
 	ID               int64  `json:"pull_request_id"`
 	Number           int64  `json:"number"`
 	HeadRef          string `json:"head_ref,omitempty"`
 	BaseRef          string `json:"base_ref,omitempty"`
 	BaseRepositoryID int64  `json:"base_repository_id,omitempty"`
+	URL              string `json:"url,omitempty"`
 }
 
 type pullRequestReference struct {
@@ -40,6 +42,12 @@ type pullRequestReference struct {
 // EncodePullRequest returns the Change Proposal reference of a Pull Request.
 func EncodePullRequest(pullRequest PullRequest) ([]byte, error) {
 	return json.Marshal(pullRequestReference{Integration: identity.Name, PullRequest: pullRequest})
+}
+
+// numberedPullRequest holds the members that the Change Proposal reference of
+// the Pull Request number has.
+func numberedPullRequest(number int64) ([]byte, error) {
+	return json.Marshal(map[string]any{"integration": identity.Name, "number": number})
 }
 
 // DecodePullRequest reads a Change Proposal reference of the GitHub

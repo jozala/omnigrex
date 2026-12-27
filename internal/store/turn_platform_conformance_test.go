@@ -1075,26 +1075,33 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 
 // memoryPlatformHarness binds the conformance suites to the memory bindings.
 type memoryPlatformHarness struct {
-	platform *memory.Platform
+	platform     *memory.Platform
+	applications *inertApplications
 }
 
 func newMemoryPlatformHarness(t *testing.T) platformHarness {
 	t.Helper()
+	applications := &inertApplications{}
 	platform, err := memory.New(memory.Config{
 		Routes:       []turnexecution.ResultRoute{conformanceRoute, conformanceOtherRoute},
-		Applications: inertApplications{},
+		Applications: applications,
 	})
 	if err != nil {
 		t.Fatalf("memory.New() error = %v", err)
 	}
-	return &memoryPlatformHarness{platform: platform}
+	return &memoryPlatformHarness{platform: platform, applications: applications}
 }
 
 func (harness *memoryPlatformHarness) NewSession(t *testing.T) platformSession {
 	t.Helper()
+	return harness.NewSessionOf(t, uuid.NewString())
+}
+
+func (harness *memoryPlatformHarness) NewSessionOf(t *testing.T, owner string) platformSession {
+	t.Helper()
 	sessionID := uuid.NewString()
 	if err := harness.platform.ProvisionSession(memory.Session{
-		ParticipantID: uuid.NewString(), SessionID: sessionID,
+		WorkItem: owner, ParticipantID: uuid.NewString(), SessionID: sessionID,
 		Runtime: runtimeprofile.Binding{Name: "pi-rpc", Version: "v2", ContentSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Image: "sha256:conformance"},
 	}); err != nil {
 		t.Fatalf("ProvisionSession() error = %v", err)
@@ -1105,6 +1112,12 @@ func (harness *memoryPlatformHarness) NewSession(t *testing.T) platformSession {
 func (harness *memoryPlatformHarness) Claim(ctx context.Context, owner string, leaseDuration time.Duration, limit int) (turnexecution.Turn, bool, error) {
 	claim, acquired, err := harness.platform.Claim(ctx, owner, leaseDuration, limit)
 	return claim.Turn, acquired, err
+}
+
+func (harness *memoryPlatformHarness) ClaimBound(t *testing.T) boundExecution {
+	t.Helper()
+	turn := claimPlatform(t, harness, "bound-worker", 8)
+	return boundExecution{Turn: turn, ledger: harness.applications.last.Ledger, ports: harness.applications.last.Ports}
 }
 
 func (harness *memoryPlatformHarness) Deliveries() turnexecution.ResultDeliveries {
@@ -1123,10 +1136,17 @@ func (harness *memoryPlatformHarness) StopJobs() turnexecution.StopJobs {
 // Participant retention.
 func (*memoryPlatformHarness) RequireRetentionAvailable(*testing.T, platformSession) {}
 
-// inertApplications binds an application that conformance never launches.
-type inertApplications struct{}
+// inertApplications binds an application that conformance never launches, and
+// keeps the last execution it was bound to.
+type inertApplications struct {
+	mutex sync.Mutex
+	last  memory.Execution
+}
 
-func (inertApplications) Bind(memory.Execution) (turnexecution.TurnApplication, error) {
+func (applications *inertApplications) Bind(bound memory.Execution) (turnexecution.TurnApplication, error) {
+	applications.mutex.Lock()
+	defer applications.mutex.Unlock()
+	applications.last = bound
 	return inertApplication{}, nil
 }
 

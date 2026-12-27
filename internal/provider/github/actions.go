@@ -30,15 +30,20 @@ import (
 // that added no label, such as a command, a review, or a push, needs no
 // consumption, so it reads nothing.
 //
-// A github_issue_create action creates a new Issue once and links it from
-// the Work Item's Issue once (createIssue).
-//
 // The removal of a binding (integration.ActionUnbind) removes the earlier
-// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. A
+// Workflow's binding label, omnigrex:workflow:<name>, from the Issue. For a
+// Work Item that its Workflow keeps open (integration.ActionKeepOpen), it takes
+// the line that closes the Issue out of the Pull Request's body. A
 // safety report (integration.ActionSafetyReport) is one Omnigrex comment
-// under the report's key.
-func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) error {
-	return permanent(provider.act(ctx, request))
+// under the report's key, or, for a Work Item without a Linked Issue, a text
+// that its conversation alone holds.
+//
+// It returns the text of the comment it posted, for a github_comment action
+// the action's own text alone, since other records hold what the action
+// appends to it.
+func (provider *Integration) Act(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
+	published, err := provider.act(ctx, request)
+	return published, permanent(err)
 }
 
 // permanent marks a failure that no retry can cure as
@@ -65,39 +70,47 @@ func permanent(err error) error {
 	return err
 }
 
-func (provider *Integration) act(ctx context.Context, request integration.ActionRequest) error {
+func (provider *Integration) act(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
 	label, pullRequest := "", int64(0)
 	if request.Kind == integration.ActionConsume {
 		if label, pullRequest = deliveredLabel(ctx, request.Delivery); label == "" {
-			return nil
+			return integration.Published{}, nil
 		}
 	}
 	if len(request.ChangeProposal) != 0 {
 		changeProposal, err := DecodePullRequest(request.ChangeProposal)
 		if err != nil {
-			return fmt.Errorf("%w: %w", integration.ErrPermanent, err)
+			return integration.Published{}, fmt.Errorf("%w: %w", integration.ErrPermanent, err)
 		}
 		pullRequest = changeProposal.Number
 	}
+	if request.Kind == integration.ActionSafetyReport && !linked(request.WorkItem) {
+		return integration.Published{Message: safetyReport(request)}, nil
+	}
 	issue, err := provider.issue(ctx, request.Delivery, request.WorkItem, pullRequest)
 	if err != nil {
-		return err
+		return integration.Published{}, err
+	}
+	message := func(text string, err error) (integration.Published, error) {
+		return integration.Published{Message: text, ChangeProposal: pullRequest}, err
 	}
 	switch request.Kind {
 	case ActionLabelAdd:
-		return issue.addLabel(ctx, request.Value)
+		return integration.Published{}, issue.addLabel(ctx, request.Value)
 	case ActionLabelRemove:
-		return issue.removeLabel(ctx, request.Value)
+		return integration.Published{}, issue.removeLabel(ctx, request.Value)
 	case integration.ActionConsume:
-		return issue.remove(ctx, label)
+		return integration.Published{}, issue.remove(ctx, label)
 	case integration.ActionUnbind:
-		return issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
+		return integration.Published{}, issue.removeLabel(ctx, webhook.WorkflowBindingLabelPrefix+request.Value)
+	case integration.ActionKeepOpen:
+		return integration.Published{}, issue.removeClosingLine(ctx)
 	case ActionComment:
 		marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: request.WorkItem.ID, OperationID: request.Key})
 		if err != nil {
-			return err
+			return integration.Published{}, err
 		}
-		return issue.comment(ctx, request.WorkItem.ID, request.Key, func(comments []githubapi.IssueComment) (string, error) {
+		_, err = issue.comment(ctx, request.WorkItem.ID, request.Key, func(comments []githubapi.IssueComment) (string, error) {
 			// Only a Stage output keeps the mentions of the Issue's human
 			// participants (decision 0093); any other text mentions nobody.
 			var live mentionable
@@ -116,36 +129,37 @@ func (provider *Integration) act(ctx context.Context, request integration.Action
 			}
 			return body, nil
 		})
-	case ActionDescriptionUpdate:
-		return issue.replaceBody(ctx, request)
-	case ActionIssueCreate:
-		return issue.createIssue(ctx, request)
+		return message(request.Value, err)
 	case integration.ActionSafetyReport:
-		return issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(safetyReport(turnexecution.ExhaustedJobKind(request.Value))))
+		return message(issue.comment(ctx, request.WorkItem.ID, request.Key, fixedText(safetyReport(request))))
 	}
-	return fmt.Errorf("the action kind %s is not the GitHub provider's", request.Kind)
+	return integration.Published{}, fmt.Errorf("the action kind %s is not the GitHub provider's", request.Kind)
 }
 
-// safetyReport is the text of the safety report of an exhausted Job of
-// kind (decision 0074).
-func safetyReport(kind turnexecution.ExhaustedJobKind) string {
-	failing := "complete the work of an Agent Turn on this Issue"
-	switch kind {
+// safetyReport is the text of the safety report of the exhausted Job whose
+// kind is the request's value (decision 0074).
+func safetyReport(request integration.ActionRequest) string {
+	failing := "complete the work of an Agent Turn"
+	switch turnexecution.ExhaustedJobKind(request.Value) {
 	case turnexecution.ExhaustedResultDelivery:
-		failing = "apply the result of an Agent Turn on this Issue"
+		failing = "apply the result of an Agent Turn"
 	case turnexecution.ExhaustedRuntimeStop:
-		failing = "stop the Runtime Process of an interrupted Agent Turn on this Issue"
+		failing = "stop the Runtime Process of an interrupted Agent Turn"
 	case turnexecution.ExhaustedMutationReconciliation:
-		failing = "reconcile the GitHub changes of an interrupted Agent Turn on this Issue"
+		failing = "reconcile the GitHub changes of an interrupted Agent Turn"
 	}
-	return fmt.Sprintf("Omnigrex repeatedly failed to %s. It keeps retrying, at least every 15 minutes, and the Workflow goes on once a retry succeeds; "+
-		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing)
+	return fmt.Sprintf("Omnigrex repeatedly failed to %s on this %s. It keeps retrying, at least every 15 minutes, and the Workflow goes on once a retry succeeds; "+
+		"nothing about the Workflow's state has changed. An operator should check the Omnigrex logs for the failure.", failing, subjectNoun(request.WorkItem))
 }
 
 // issue is the Issue of a Work Item, or its Pull Request of number
 // pullRequest if not 0, as the Developer App changes it.
 func (provider *Integration) issue(ctx context.Context, delivery string, workItem integration.WorkItemReference, pullRequest int64) (issueOf, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	needed := linkedTo
+	if pullRequest != 0 {
+		needed = inRepository
+	}
+	subject, err := needed(workItem)
 	if err != nil {
 		return issueOf{}, err
 	}
@@ -189,7 +203,7 @@ type issueOf struct {
 // participants returns the logins of the human participants of the Work
 // Item's Issue, whose mentions a Stage output keeps live (decision 0093):
 // its author, its assignees, and the authors of its comments, each only
-// when GitHub reports a User, as the issue input attributes comments
+// when GitHub reports a User, as the work_item input attributes comments
 // (attributedComments), so no App or bot is ever mentioned. Listed are the
 // comments of the Issue or Pull Request that issue names, which it reuses
 // when that is the Work Item's Issue.
@@ -217,6 +231,16 @@ func (issue issueOf) participants(ctx context.Context, listed []githubapi.IssueC
 		}
 	}
 	return live, nil
+}
+
+// mentionable reads the participants of the Work Item's Issue with its comments.
+func (issue issueOf) mentionable(ctx context.Context) (mentionable, error) {
+	repository, number := issue.repository, int(issue.workItemIssue)
+	comments, err := issue.provider.config.GitHub.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number)
+	if err != nil {
+		return nil, fmt.Errorf("read the comments of Issue #%d: %w", number, err)
+	}
+	return issue.participants(ctx, comments)
 }
 
 // labels returns the Issue's labels, spelt as GitHub reports them.
@@ -277,43 +301,63 @@ func (issue issueOf) removeLabel(ctx context.Context, label string) error {
 	return issue.remove(ctx, name)
 }
 
+// removeClosingLine takes the line with which Omnigrex closes the Work Item's
+// Issue out of the body of the Pull Request. A try whose response was lost
+// leaves nothing to write.
+func (issue issueOf) removeClosingLine(ctx context.Context) error {
+	repository := issue.repository
+	pullRequest, err := issue.provider.config.GitHub.GetPullRequest(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number))
+	if err != nil {
+		return fmt.Errorf("read the %s: %w", issue.noun, err)
+	}
+	body := githubapi.WithoutClosingLine(pullRequest.Body, int(issue.workItemIssue))
+	if body == pullRequest.Body {
+		return nil
+	}
+	if _, err := issue.provider.config.GitHub.UpdateIssue(ctx, issue.credential, repository.Owner, repository.Name, int(issue.number), githubapi.IssueUpdate{Body: &body}); err != nil {
+		return fmt.Errorf("take the closing line out of the %s: %w", issue.noun, err)
+	}
+	return nil
+}
+
 // comment posts a comment on the Issue once, with the Omnigrex marker of
 // the Work Item and the operation: a comment of the Developer App that
 // already carries the marker was posted by an earlier try whose response
 // was lost, so nothing is rendered or posted again. Anyone can copy a
 // marker into a comment of their own, so only the Developer App's comments
 // count. Render renders the comment's text from the comments of the Issue
-// or Pull Request, which comment reads once.
-func (issue issueOf) comment(ctx context.Context, workItem, operation string, render func([]githubapi.IssueComment) (string, error)) error {
+// or Pull Request, which comment reads once. It returns the text of the
+// comment without its marker.
+func (issue issueOf) comment(ctx context.Context, workItem, operation string, render func([]githubapi.IssueComment) (string, error)) (string, error) {
 	repository := issue.repository
 	github, number := issue.provider.config.GitHub, int(issue.number)
 	developer, err := issue.provider.developerLogin(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	comments, err := github.ListIssueComments(ctx, issue.credential, repository.Owner, repository.Name, number)
 	if err != nil {
-		return fmt.Errorf("read the %s comments: %w", issue.noun, err)
+		return "", fmt.Errorf("read the %s comments: %w", issue.noun, err)
 	}
 	for _, comment := range comments {
 		if strings.EqualFold(comment.User.Login, developer) && slices.ContainsFunc(githubapi.ParseMarkers(comment.Body), func(marker githubapi.Marker) bool {
 			return marker.WorkflowID == workItem && marker.OperationID == operation
 		}) {
-			return nil
+			return unmarked(stored(comment.Body)), nil
 		}
 	}
 	text, err := render(comments)
 	if err != nil {
-		return err
+		return "", err
 	}
 	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workItem, OperationID: operation})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err := github.CreateIssueComment(ctx, issue.credential, repository.Owner, repository.Name, number, githubapi.CommentRequest{Body: text, Marker: marker}); err != nil {
-		return fmt.Errorf("comment on the %s: %w", issue.noun, err)
+		return "", fmt.Errorf("comment on the %s: %w", issue.noun, err)
 	}
-	return nil
+	return text, nil
 }
 
 // fixedText renders the text of a comment that is the same whatever the

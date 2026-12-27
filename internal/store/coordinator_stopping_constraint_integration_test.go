@@ -30,7 +30,7 @@ func TestPostgresStoppingConstraint(t *testing.T) {
 			}
 		})
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE coordinator_activations SET stopping = true, capabilities = '{get_issue}' WHERE work_item_id = $1 AND id = $2`,
+	if _, err := pool.Exec(t.Context(), `UPDATE coordinator_activations SET stopping = true, capabilities = '{get_work_item}' WHERE work_item_id = $1 AND id = $2`,
 		item.ID, developmentActivationID); err != nil {
 		t.Fatalf("UPDATE of the ENDED activation with a Turn grant to stopping: %v, want it to satisfy every CHECK", err)
 	}

@@ -57,7 +57,7 @@ func bot(login string) githubapi.User   { return githubapi.User{Login: login, Ty
 func participantsProvider(fake *participantsGitHub) *Integration {
 	return &Integration{config: Config{
 		GitHub:         fake,
-		Credential:     func(context.Context, string, string) (string, error) { return "token", nil },
+		Credential:     func(context.Context, string, string, int64) (string, error) { return "token", nil },
 		DeveloperLogin: func(context.Context) (string, error) { return "developer[bot]", nil },
 	}}
 }
@@ -66,18 +66,17 @@ func participantsProvider(fake *participantsGitHub) *Integration {
 // that shows output, on the Pull Request pullRequest unless it is 0.
 func outputComment(t *testing.T, output string, pullRequest int64) integration.ActionRequest {
 	t.Helper()
-	reference, err := NewSubject(Repository{ID: 1, Owner: "acme", Name: "app"}, Issue{ID: 30, Number: 3}).Reference()
-	if err != nil {
-		t.Fatal(err)
-	}
+	reference := integration.WorkItemReference{ID: "work-item-1", Number: 1, Repository: Repository{ID: 1, Owner: "acme", Name: "app"}, Issue: Issue{ID: 30, Number: 3}}
 	request := integration.ActionRequest{
 		Kind: ActionComment, Key: "k", WorkItem: reference, Value: "The plan.", IncludeAgentOutput: true, Unredacted: true,
 		Context: integration.ActionContext{AgentOutput: "Planned.", Output: output},
 	}
 	if pullRequest != 0 {
-		if request.ChangeProposal, err = EncodePullRequest(PullRequest{ID: 70, Number: pullRequest}); err != nil {
+		encoded, err := EncodePullRequest(PullRequest{ID: 70, Number: pullRequest})
+		if err != nil {
 			t.Fatal(err)
 		}
+		request.ChangeProposal = encoded
 	}
 	return request
 }
@@ -114,7 +113,7 @@ func TestCommentOnTheChangeProposalMentionsTheIssuesParticipants(t *testing.T) {
 			7: {{User: human("eve")}},
 		},
 	}
-	if err := participantsProvider(fake).Act(t.Context(), outputComment(t, "Thanks @alice and @bob, not @eve or @mallory.", 7)); err != nil {
+	if _, err := participantsProvider(fake).Act(t.Context(), outputComment(t, "Thanks @alice and @bob, not @eve or @mallory.", 7)); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.posted[7]) != 1 {
@@ -133,7 +132,7 @@ func TestCommentReadsParticipantsOnlyBeforePostingAndRetriesTheirReads(t *testin
 		t.Fatal(err)
 	}
 	posted := &participantsGitHub{comments: map[int][]githubapi.IssueComment{3: {{User: bot("developer[bot]"), Body: "The plan.\n\n" + marker}}}}
-	if err := participantsProvider(posted).Act(t.Context(), outputComment(t, "Thanks @alice.", 0)); err != nil {
+	if _, err := participantsProvider(posted).Act(t.Context(), outputComment(t, "Thanks @alice.", 0)); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"comments 3"}; !slices.Equal(posted.reads, want) || len(posted.posted) != 0 {
@@ -146,7 +145,7 @@ func TestCommentReadsParticipantsOnlyBeforePostingAndRetriesTheirReads(t *testin
 		"the Issue's comments beside #7": {failListing: map[int]error{3: unavailable}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := participantsProvider(fake).Act(t.Context(), outputComment(t, "Thanks @alice.", 7))
+			_, err := participantsProvider(fake).Act(t.Context(), outputComment(t, "Thanks @alice.", 7))
 			if !errors.Is(err, unavailable) || errors.Is(err, integration.ErrPermanent) {
 				t.Errorf("Act() error = %v, want the read's failure, retryable", err)
 			}

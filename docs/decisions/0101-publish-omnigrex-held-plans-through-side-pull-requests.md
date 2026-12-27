@@ -51,5 +51,7 @@ Recorded heads are those an activation of the Stage pushed and the commits that 
 A branch that moved between the two polls to a head the Stage recorded gets the commit created again on that head; one that moved anywhere else hands off.
 A refusal of any of these writes that is not temporary, such as a ruleset's or push protection's, for example with 403, 404, 409, or 422, hands off at once with GitHub's answer, except two 422 answers: a branch update that is no fast-forward, which builds the commit again or hands off as above, and "Reference already exists" on the branch's creation, which waits or hands off for a name conflict.
 
+2026-12-23: [decision 0106](0106-own-work-items-in-omnigrex.md) (UI-Q32) renames the Side Pull Request branch to `omnigrex/publish/w-<n>/<stage>`, and the Change Proposal branch to `omnigrex/w-<n>`, after the reference of the Work Item instead of the number of its Issue.
+
 ## Links
 [M7 plan](../plans/m7-dispatcher.md), [decision 0100](0100-pin-plans-by-reference-and-read-them-through-get-plan.md).

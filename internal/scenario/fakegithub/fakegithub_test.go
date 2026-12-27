@@ -419,14 +419,14 @@ func TestPullRequestsReviewsAndCheckRunsMatchTheClientAndNormalizer(t *testing.T
 	issue, err := fixture.fake.CreateIssue(alice, "Add widgets", "Please add widgets.")
 	fixture.must(err)
 	base := fixture.fake.DefaultBranchHead()
-	head, err := fixture.fake.PushBranch(alice, "omnigrex/issue-1", map[string]string{"widgets.go": "package widgets\n"})
+	head, err := fixture.fake.PushBranch(alice, "omnigrex/w-1", map[string]string{"widgets.go": "package widgets\n"})
 	fixture.must(err)
 
 	workflowID := "70000000-0000-4000-8000-000000000001"
 	marker, err := githubapi.RenderMarker(githubapi.Marker{WorkflowID: workflowID})
 	fixture.must(err)
 	opened, err := fixture.client.OpenPullRequest(ctx, fixture.token, owner, repository, githubapi.OpenPullRequestRequest{
-		Title: "Add widgets", Body: "Adds widgets.", Head: "omnigrex/issue-1", Base: "main", IssueNumber: issue, Marker: marker,
+		Title: "Add widgets", Body: "Adds widgets.", Head: "omnigrex/w-1", Base: "main", IssueNumber: issue, Marker: marker,
 	})
 	if err != nil {
 		t.Fatalf("OpenPullRequest() error = %v", err)
@@ -466,7 +466,7 @@ func TestPullRequestsReviewsAndCheckRunsMatchTheClientAndNormalizer(t *testing.T
 		t.Fatalf("projection Pull Requests = %+v, want one", projection.PullRequests)
 	}
 	pullRequest := projection.PullRequests[0]
-	if pullRequest.Number != 2 || pullRequest.State != "open" || pullRequest.Author != developerBot || pullRequest.Head != "omnigrex/issue-1" ||
+	if pullRequest.Number != 2 || pullRequest.State != "open" || pullRequest.Author != developerBot || pullRequest.Head != "omnigrex/w-1" ||
 		pullRequest.HeadSHA != head || pullRequest.Base != "main" ||
 		!slices.Equal(pullRequest.Reviews, []fakegithub.ProjectedReview{{Author: "bob", State: "APPROVED", CommitID: head}}) {
 		t.Fatalf("projected Pull Request = %+v", pullRequest)
@@ -484,7 +484,7 @@ func TestPullRequestsReviewsAndCheckRunsMatchTheClientAndNormalizer(t *testing.T
 		}
 	}
 	for _, want := range []semanticMutation{
-		{actorRequest{developerBot, http.MethodPost, path("/pulls")}, map[string]string{"head": "omnigrex/issue-1", "base": "main"}},
+		{actorRequest{developerBot, http.MethodPost, path("/pulls")}, map[string]string{"head": "omnigrex/w-1", "base": "main"}},
 		{actorRequest{"bob", http.MethodPost, path("/pulls/2/reviews")}, map[string]string{"state": "APPROVED"}},
 		{actorRequest{"github-actions[bot]", http.MethodPost, path("/check-runs")}, map[string]string{"name": "ci/test", "head_sha": head, "status": "completed", "conclusion": "success"}},
 	} {
@@ -494,7 +494,7 @@ func TestPullRequestsReviewsAndCheckRunsMatchTheClientAndNormalizer(t *testing.T
 	fixture.deliver()
 	openedEvent := normalize(t, fixture.delivery("pull_request", "opened"))
 	if openedEvent.PullRequest == nil || openedEvent.PullRequest.Number != 2 || openedEvent.PullRequest.HeadSHA != head || openedEvent.PullRequest.BaseSHA != base ||
-		openedEvent.PullRequest.HeadRef != "omnigrex/issue-1" || openedEvent.PullRequest.WorkflowMarkerID != workflowID || openedEvent.Sender == nil || openedEvent.Sender.Login != developerBot {
+		openedEvent.PullRequest.HeadRef != "omnigrex/w-1" || openedEvent.PullRequest.WorkflowMarkerID != workflowID || openedEvent.Sender == nil || openedEvent.Sender.Login != developerBot {
 		t.Fatalf("normalized pull_request.opened = %+v", openedEvent)
 	}
 	reviewEvent := normalize(t, fixture.delivery("pull_request_review", "submitted"))

@@ -2,9 +2,10 @@ package configurabletarget_test
 
 // Phase-two slice V10 (plan sections 3.5, 3.8, 3.10, and 3.15 LL5; Q16;
 // decisions 0021, 0079, and 0083; orchestrator decisions of 2026-12-11 on
-// the V10 brief's open questions 2, 3, 4, 5, 7, and 8): github_label and
-// github_command fire on the Work Item's Issue or on its current Change
-// Proposal, as the trigger selects with on: change_proposal; label and
+// the V10 brief's open questions 2, 3, 4, 5, 7, and 8): github_label fires on
+// the Work Item's Issue or on its current Change Proposal, as the trigger
+// selects with on: change_proposal; the command of an omnigrex_action fires on
+// either (M8 slice S4, UI-Q11); label and
 // comment actions act on the Issue or, with on: change_proposal, on the
 // current Change Proposal, fixed when the action is queued, and are skipped
 // without one; and omnigrex:run on the current Change Proposal resumes as on
@@ -61,6 +62,8 @@ const (
 	cpReadyLabel     = "work:ready"
 	cpDraftLabel     = "work:draft"
 	cpPublishedLabel = "work:published"
+	// cpDecideLabel starts decide, for a maintainer only.
+	cpDecideLabel = "work:decide"
 	// cpReadyText is the text of the V10 comment actions.
 	cpReadyText = "The Change Proposal is ready."
 	// humanBranch is the branch of a maintainer's own Pull Request.
@@ -83,15 +86,15 @@ func v10Stage(name, inputs, triggers string) string {
 `
 }
 
-// v10Triggers subscribes Stages to the label work:fix and the command notes
-// on the Change Proposal, reactivating, and on the Issue, not reactivating,
-// and to the command decide on the Change Proposal for a maintainer.
+// v10Triggers subscribes Stages to the label work:fix on the Change Proposal,
+// reactivating, and on the Issue, not reactivating, to the action notes,
+// reactivating, and to the label work:decide on the Change Proposal for a
+// maintainer.
 var v10Triggers = v9Chain(
-	v10Stage("pr_fix", "[issue]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
-		v10Stage("issue_fix", "[issue]", "      - github_label: work:fix\n") +
-		v10Stage("pr_notes", "[comment]", "      - github_command: notes\n        on: change_proposal\n        reactivates: true\n") +
-		v10Stage("issue_notes", "[issue]", "      - github_command: notes\n") +
-		v10Stage("decide", "[comment]", "      - github_command: decide\n        on: change_proposal\n        actor: maintain\n        reactivates: true\n"))
+	v10Stage("pr_fix", "[work_item]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
+		v10Stage("issue_fix", "[work_item]", "      - github_label: work:fix\n") +
+		v10Stage("pr_notes", "[comment]", "      - omnigrex_action: notes\n        description: Runs notes.\n        reactivates: true\n") +
+		v10Stage("decide", "[work_item]", "      - github_label: "+cpDecideLabel+"\n        on: change_proposal\n        actor: maintain\n        reactivates: true\n"))
 
 // v10Resumable publishes the Change Proposal, which records its
 // association, and polishes it in a second Stage that may be blocked.
@@ -101,7 +104,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -112,7 +115,7 @@ stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -311,7 +314,7 @@ func TestRunOnChangeProposalResumes(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
 				onIssue, issueRun, _ := resumeFrom(t, target, tc.definition, tc.handOff, workItem)
 				onPull, pullRun, read := resumeFrom(t, target, tc.definition, tc.handOff, pullRequest)
-				if onPull.prompt != onIssue.prompt {
+				if stableIDs(onPull.prompt) != stableIDs(onIssue.prompt) {
 					t.Errorf("the prompt of the Turn resumed from the Change Proposal:\n%s\nwant the Issue resume's:\n%s", onPull.prompt, onIssue.prompt)
 				}
 				if !reflect.DeepEqual(onPull.admissions, onIssue.admissions) {
@@ -336,8 +339,8 @@ func TestRunOnChangeProposalResumes(t *testing.T) {
 // label is consumed from the Pull Request.
 func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 	t.Parallel()
-	for name, play := range map[string]func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string){
-		"a closed Issue": func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string) {
+	for name, play := range map[string]func(t *testing.T, target readableTarget, where int) (*scenario.Run, string, []string){
+		"a closed Issue": func(t *testing.T, target readableTarget, where int) (*scenario.Run, string, []string) {
 			run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
 			handOffDevelopment(t, run, maintainer, issue, read)
 			run.CloseIssue(maintainer, issue)
@@ -350,10 +353,10 @@ func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 			if item := mustRead(t, read); len(item.Attempts) != 1 {
 				t.Errorf("Attempts = %s, want no Attempt 2 of a closed Issue", described(item.Attempts))
 			}
-			return run, developerComments(t, run, refusedAttempt)
+			return run, mustRead(t, read).ID, developerComments(t, run, refusedAttempt)
 		},
-		"a finishing Turn": func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string) {
-			run, maintainer, issue, _ := v5Run(t, target, v5Triggers)
+		"a finishing Turn": func(t *testing.T, target readableTarget, where int) (*scenario.Run, string, []string) {
+			run, maintainer, issue, read := v5Run(t, target, v5Triggers)
 			var receipts []string
 			scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, issue, "/omnigrex notes") }))
 			run.Script(baseline.Developer,
@@ -369,10 +372,10 @@ func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
 			settle(run)
-			return run, receipts
+			return run, mustRead(t, read).ID, receipts
 		},
-		"merged work": func(t *testing.T, target readableTarget, where int) (*scenario.Run, []string) {
-			run, maintainer, issue, _ := v5Run(t, target, v5Fixing)
+		"merged work": func(t *testing.T, target readableTarget, where int) (*scenario.Run, string, []string) {
+			run, maintainer, issue, read := v5Run(t, target, v5Fixing)
 			scriptProposal(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
 			run.Step()
@@ -387,17 +390,17 @@ func TestRunOnChangeProposalIsRefusedAsOnTheIssue(t *testing.T) {
 			run.AddLabel(maintainer, where, legacyStartLabel)
 			run.Step()
 			settle(run)
-			return run, developerComments(t, run, refusedAttempt)
+			return run, mustRead(t, read).ID, developerComments(t, run, refusedAttempt)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
-				_, onIssue := play(t, target, workItem)
-				run, onPull := play(t, target, pullRequest)
-				if len(onIssue) != 1 {
-					t.Fatalf("refusals of omnigrex:run on the Issue = %q, want one", onIssue)
+				_, issueRunItem, onIssue := play(t, target, workItem)
+				run, pullRunItem, onPull := play(t, target, pullRequest)
+				if len(onIssue) != 1 || !strings.Contains(onIssue[0], "workflow="+issueRunItem+" ") {
+					t.Fatalf("refusals of omnigrex:run on the Issue = %q, want one that its marker reports for the Work Item %s", onIssue, issueRunItem)
 				}
-				wantRefusals(t, "omnigrex:run on the Change Proposal", onPull, onIssue)
+				wantRefusals(t, "omnigrex:run on the Change Proposal", onPull, []string{strings.ReplaceAll(onIssue[0], issueRunItem, pullRunItem)})
 				if posted := developerCommentsOn(t, run, pullRequest, refusedAttempt); len(posted) != 0 {
 					t.Errorf("refusals on the Pull Request = %q, want them on the Issue only", posted)
 				}
@@ -554,38 +557,28 @@ func TestLabelOnChangeProposalStartsStage(t *testing.T) {
 	})
 }
 
-// command-on-change-proposal-starts-stage (Q16, Q17): a github_command
-// trigger that selects the Change Proposal fires on a new comment on the
-// current Pull Request, and the comment's text reaches the Stage as V9's
-// comment input, reported, never as a command line; the same command on the
-// Issue activates the Issue's Stage.
+// command-on-change-proposal-starts-stage (Q16, Q17, UI-Q11): the command of
+// an action fires on a new comment on the current Pull Request, and the
+// comment's text reaches the Stage as V9's comment input, reported, never as a
+// command line; the same command on the Issue activates the same Stage.
 func TestCommandOnChangeProposalStartsStage(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		where  int
-		stages []string
-	}{
-		"on the Change Proposal": {pullRequest, []string{"development", "pr_notes", "review"}},
-		"on the Issue":           {workItem, []string{"development", "issue_notes", "review"}},
-	} {
+	for name, where := range map[string]int{"on the Change Proposal": pullRequest, "on the Issue": workItem} {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
 				run, maintainer, issue, _ := v5Run(t, target, v10Triggers)
-				scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, tc.where, "/omnigrex notes\n"+v9Note) }))
+				scriptProposal(run, meanwhile(run, func() { run.Comment(maintainer, where, "/omnigrex notes\n"+v9Note) }))
 				scriptPublication(run, "Added the release notes.")
 				scriptApproval(run)
 				run.AddLabel(maintainer, issue, bindingLabelX)
 				run.Step()
 				wantBound(t, run)
 				settle(run)
-				if stages := admittedStages(run); !slices.Equal(stages, tc.stages) {
-					t.Fatalf("admitted Stages = %q, want %q", stages, tc.stages)
-				}
-				if tc.where != pullRequest {
-					return
+				if stages := admittedStages(run); !slices.Equal(stages, []string{"development", "pr_notes", "review"}) {
+					t.Fatalf("admitted Stages = %q, want development, pr_notes, and review", stages)
 				}
 				prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 1, "Developer")
-				wantReported(t, "the Change Proposal command's text", prompt, v9Note)
+				wantReported(t, "the command's text", prompt, v9Note)
 				for _, line := range strings.Split(prompt, "\n") {
 					if strings.HasPrefix(strings.TrimSpace(line), "/omnigrex") {
 						t.Errorf("the pr_notes prompt has the command line %q, want the command's text reported", line)
@@ -599,7 +592,7 @@ func TestCommandOnChangeProposalStartsStage(t *testing.T) {
 // unauthorized-command-on-change-proposal-ignored (Q16): a command or label
 // on the Change Proposal by an actor below its trigger's actor policy, or by
 // a non-User, does nothing and posts nothing, on the Pull Request or on the
-// Issue; the same command by a maintainer reactivates.
+// Issue; the same label by a maintainer reactivates.
 func TestUnauthorizedCommandOnChangeProposalIgnored(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -618,10 +611,10 @@ func TestUnauthorizedCommandOnChangeProposalIgnored(t *testing.T) {
 		scriptPublication(run, "Applied the decision.")
 		scriptApproval(run)
 		for what, act := range map[string]func(){
-			"a read-only actor's command":     func() { run.Comment(bob, pullRequest, "/omnigrex notes\nPlease.") },
-			"a read-only actor's label":       func() { run.AddLabel(bob, pullRequest, cpFixLabel) },
-			"an Organization's command":       func() { orgComment(t, run, organization, "/omnigrex notes") },
-			"a writer's command for maintain": func() { run.Comment(maintainer, pullRequest, "/omnigrex decide\nShip it.") },
+			"a read-only actor's command":   func() { run.Comment(bob, pullRequest, "/omnigrex notes\nPlease.") },
+			"a read-only actor's label":     func() { run.AddLabel(bob, pullRequest, cpFixLabel) },
+			"an Organization's command":     func() { orgComment(t, run, organization, "/omnigrex notes") },
+			"a writer's label for maintain": func() { run.AddLabel(maintainer, pullRequest, cpDecideLabel) },
 		} {
 			wantNothingMoreFrom(t, run, read, what+" on the Change Proposal", act)
 		}
@@ -629,11 +622,12 @@ func TestUnauthorizedCommandOnChangeProposalIgnored(t *testing.T) {
 			run.BotComment(scenario.ThirdPartyApp, pullRequest, "/omnigrex notes")
 		})
 		carol := run.User("carol", maintain)
-		run.Comment(carol, pullRequest, "/omnigrex decide\nShip it.")
+		run.RemoveLabel(maintainer, pullRequest, cpDecideLabel)
+		run.AddLabel(carol, pullRequest, cpDecideLabel)
 		run.Step()
 		settle(run)
 		if item := mustRead(t, read); len(item.Attempts) != 2 || item.Attempts[1].Activations[0].Stage != "decide" {
-			t.Errorf("Attempts = %s, want a maintainer's decide on the Change Proposal to start Attempt 2 at decide", described(item.Attempts))
+			t.Errorf("Attempts = %s, want a maintainer's work:decide on the Change Proposal to start Attempt 2 at decide", described(item.Attempts))
 		}
 	})
 }
@@ -754,7 +748,7 @@ const v10Actions = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -961,8 +955,8 @@ func TestASkippedChangeProposalActionIsLogged(t *testing.T) {
 // v10ProposalInputs subscribes Stages that require the change_proposal
 // input to the label work:fix and the command notes on the Change Proposal.
 var v10ProposalInputs = v9Chain(
-	v10Stage("pr_fix", "[issue, change_proposal]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
-		v10Stage("pr_notes", "[comment, change_proposal]", "      - github_command: notes\n        on: change_proposal\n        reactivates: true\n"))
+	v10Stage("pr_fix", "[work_item, change_proposal]", "      - github_label: work:fix\n        on: change_proposal\n        reactivates: true\n") +
+		v10Stage("pr_notes", "[comment, change_proposal]", "      - omnigrex_action: notes\n        description: Runs notes.\n        reactivates: true\n"))
 
 // Orchestrator decision of 2026-12-12 on the V10 test author's question 2:
 // a trigger on the Change Proposal provides the change_proposal input, the

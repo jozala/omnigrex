@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,7 +113,7 @@ func TestMutationReconciliationCompletionPublishesRecoveredResult(t *testing.T) 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	lease, mutation, _, stop, reconcile := beginControlledRecovery(t, database, pool, ctx, 1803,
-		"recovered-comment", "comment_on_issue", json.RawMessage(`{"body":"ambiguous"}`))
+		"recovered-comment", "post_message", json.RawMessage(`{"body":"ambiguous"}`))
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +139,45 @@ func TestMutationReconciliationCompletionPublishesRecoveredResult(t *testing.T) 
 	}
 	consumeRecoveredResult(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
 	assertRecoverySettled(t, pool, ctx, lease)
+}
+
+// TestAReconciledPublicationIsAPublishedHead: the outcome of a publication was
+// unknown, and recovery found the pushed head on the branch. A later Turn of the
+// Work Item knows it as published.
+func TestAReconciledPublicationIsAPublishedHead(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 1)
+	database := databases[0]
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	lease, mutation, _, stop, reconcile := beginControlledRecovery(t, database, pool, ctx, 1806,
+		"recovered-publication", "publish_changes", json.RawMessage(`{}`))
+	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, stop); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.Repeat("d", 40)
+	if _, err := database.ReconcileRecoveredMutation(ctx, reconcile, mutation.ID, store.RecoveredMutationOutcome{
+		State: store.MutationSucceeded, Result: json.RawMessage(`{"head":"` + head + `","branch":"omnigrex/w-1806","changed":true}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.CompleteAgentTurnMutationReconciliation(ctx, reconcile); err != nil {
+		t.Fatal(err)
+	}
+	consumeRecoveredResult(t, database, pool, ctx, lease.ID, lease.ExecutionEpoch)
+	turn, err := prepareFixtureAgentTurn(t, database, pool, ctx, fixtureTurnSpec{SessionID: lease.AgentSessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	later, err := claimAndAcquireFixtureAgentTurn(t, database, pool, ctx, turn, "later-runtime", time.Minute, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published, err := database.HasOwnerPublishedHead(ctx, later, head); err != nil || !published {
+		t.Errorf("HasOwnerPublishedHead() = %t, %v, want the reconciled head published", published, err)
+	}
+	if _, err := database.HasOwnerPublishedHead(ctx, lease, head); !errors.Is(err, store.ErrAgentTurnFenceLost) {
+		t.Errorf("HasOwnerPublishedHead() of the ended execution error = %v, want ErrAgentTurnFenceLost", err)
+	}
 }
 
 // TestMutationReconciliationExhaustionPublishesFailureFact covers the final
@@ -265,7 +305,7 @@ func fenceExpiredTurn(t *testing.T, database *store.Store, pool *pgxpool.Pool, c
 	if unresolvedMutation {
 		var err error
 		mutation, err = database.ReserveMutation(ctx, lease, store.MutationSpec{
-			OperationID: "pending-recovery", ToolName: "comment_on_issue",
+			OperationID: "pending-recovery", ToolName: "post_message",
 			Request: json.RawMessage(`{"body":"ambiguous"}`),
 		})
 		if err != nil {

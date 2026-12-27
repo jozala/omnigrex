@@ -56,7 +56,8 @@ type composePort struct {
 }
 
 type composeServiceNetwork struct {
-	Aliases []string `json:"aliases"`
+	Aliases         []string `json:"aliases"`
+	GatewayPriority int      `json:"gw_priority"`
 }
 
 type composeMount struct {
@@ -151,9 +152,12 @@ func TestComposeTopology(t *testing.T) {
 		composeMount{Type: "volume", Source: "mise-data", Target: "/home/omnigrex/.local/share/mise"},
 	)
 
-	assertExactKeys(t, "orchestrator networks", orchestrator.Networks, "agent", "backend")
+	assertExactKeys(t, "orchestrator networks", orchestrator.Networks, "agent", "backend", "ui")
 	if got := orchestrator.Networks["agent"].Aliases; !slices.Equal(got, []string{"omnigrex-mcp"}) {
 		t.Errorf("orchestrator agent-network aliases = %v, want [omnigrex-mcp]", got)
+	}
+	if got := orchestrator.Networks["ui"]; !slices.Equal(got.Aliases, []string{"omnigrex-ui"}) || got.GatewayPriority != 1 {
+		t.Errorf("orchestrator ui network = %+v, want the alias omnigrex-ui and the gateway", got)
 	}
 	if got := orchestrator.Networks["backend"].Aliases; len(got) != 0 {
 		t.Errorf("orchestrator backend-network aliases = %v, want none", got)
@@ -311,9 +315,12 @@ func assertSoleDockerSocketMount(t *testing.T, services map[string]composeServic
 
 func assertStableNetworks(t *testing.T, networks map[string]composeNetwork) {
 	t.Helper()
-	assertExactKeys(t, "networks", networks, "agent", "backend")
+	assertExactKeys(t, "networks", networks, "agent", "backend", "ui")
 	if got := networks["backend"]; got.Name != "omnigrex-backend" || !got.Internal {
 		t.Errorf("backend network = %+v, want stable name omnigrex-backend and internal=true", got)
+	}
+	if got := networks["ui"]; got.Name != "omnigrex-ui" || got.Internal {
+		t.Errorf("ui network = %+v, want stable name omnigrex-ui and internal=false", got)
 	}
 	if got := networks["agent"]; got.Name != "omnigrex-agent" || got.Internal {
 		t.Errorf("agent network = %+v, want stable name omnigrex-agent and internal=false", got)

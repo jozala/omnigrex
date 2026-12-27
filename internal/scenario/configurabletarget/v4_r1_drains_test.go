@@ -133,7 +133,7 @@ type drainOption func(*configurabletarget.Composition)
 // failingCredential makes the drain fail to acquire the Developer App
 // credential.
 func failingCredential(config *configurabletarget.Composition) {
-	config.Provider.Credential = func(context.Context, string, string) (string, error) {
+	config.Provider.Credential = func(context.Context, string, string, int64) (string, error) {
 		return "", errors.New("the installation token could not be minted")
 	}
 }
@@ -148,13 +148,16 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 		t.Fatal(err)
 	}
 	github := &drainGitHub{APIClient: client}
-	credential := func(ctx context.Context, slug string) (string, error) {
+	credential := func(ctx context.Context, slug string, repositoryID int64) (string, error) {
 		app, found := run.GitHub().App(slug)
 		if !found {
 			return "", errors.New("unknown App " + slug)
 		}
-		minted, err := client.CreateInstallationToken(ctx, run.GitHub().AppJWT(slug), app.InstallationID)
+		minted, err := client.CreateInstallationToken(ctx, run.GitHub().AppJWT(slug), app.InstallationID, repositoryID)
 		return minted.Token, err
+	}
+	installed := func(ctx context.Context) (githubapi.InstalledRepositories, error) {
+		return client.InstalledRepositories(ctx, run.GitHub().AppJWT(scenario.DeveloperApp))
 	}
 	catalog, err := configurabletarget.Policies()
 	if err != nil {
@@ -162,7 +165,7 @@ func newDrain(t *testing.T, run *scenario.Run, repositories repository.Repositor
 	}
 	ports := unusedPorts{t: t}
 	config := configurabletarget.Composition{
-		Provider: configurabletarget.ProviderConfig(github, credential, ports),
+		Provider: configurabletarget.ProviderConfig(github, credential, installed, ports),
 		Core: coordinator.Config{
 			Repositories: repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions: ports, Turns: ports, Results: ports, Route: coordinator.ResultRoute,

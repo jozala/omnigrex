@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -49,9 +50,11 @@ func (client *APIClient) CreateIssue(ctx context.Context, installationToken, own
 	if err := client.doJSON(ctx, http.MethodPost, path, installationToken, payload, &issue); err != nil {
 		return Issue{}, err
 	}
-	if issue.ID <= 0 || issue.NodeID == "" || issue.Number <= 0 || issue.Title != input.Title || issue.Body != body ||
-		!resourcePathMatches(issue.HTMLURL, fmt.Sprintf("/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repository), issue.Number)) {
+	if issue.ID <= 0 || issue.NodeID == "" || issue.Number <= 0 || issue.Title != input.Title || issue.Body != body {
 		return Issue{}, fmt.Errorf("%w: created Issue response is incomplete or does not match request", ErrInvalidAPIResponse)
+	}
+	if err := client.isIssue(ctx, installationToken, owner, repository, issue.Number, issue.HTMLURL); err != nil {
+		return Issue{}, err
 	}
 	return issue, nil
 }
@@ -72,6 +75,24 @@ func (client *APIClient) AddSubIssue(ctx context.Context, installationToken, own
 	}{SubIssueID: subIssueID}
 	path := fmt.Sprintf("/repos/%s/%s/issues/%d/sub_issues", url.PathEscape(owner), url.PathEscape(repository), number)
 	return client.doJSON(ctx, http.MethodPost, path, installationToken, payload, nil)
+}
+
+// HasSubIssue reports whether the Issue whose ID, not number, is subIssueID is a
+// sub-issue of the Issue number in the repository. GitHub allows an Issue at most
+// 100 sub-issues, so one page lists them all.
+func (client *APIClient) HasSubIssue(ctx context.Context, installationToken, owner, repository string, number int, subIssueID int64) (bool, error) {
+	if err := validateRepository(owner, repository); err != nil {
+		return false, err
+	}
+	if number <= 0 || subIssueID <= 0 {
+		return false, &ConfigurationError{Cause: ErrInvalidIssue}
+	}
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/sub_issues?per_page=100", url.PathEscape(owner), url.PathEscape(repository), number)
+	var nested []Issue
+	if err := client.doJSON(ctx, http.MethodGet, path, installationToken, nil, &nested); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(nested, func(issue Issue) bool { return issue.ID == subIssueID }), nil
 }
 
 // VisitNewestIssues visits the repository's Issues and Pull Requests, open

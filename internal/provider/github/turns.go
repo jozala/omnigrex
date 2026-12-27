@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
@@ -15,18 +14,26 @@ import (
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
 
-// branch is the Work Item's branch of the Issue of subject, the head branch
-// of the Change Proposal that its Turns open.
-func branch(subject Subject) string {
-	return BranchPrefix + strconv.FormatInt(subject.Issue.Number, 10)
+// branch is the branch of workItem, the head branch of the Change Proposal
+// that its Turns open: omnigrex/w-<number>.
+func branch(workItem integration.WorkItemReference) string {
+	return BranchPrefix + branchName(workItem.Number)
 }
 
+// branchName is how a branch, a path, or a commit message names the Work
+// Item of number (UI-Q32): its reference in lower case, such as w-12.
+func branchName(number int64) string { return strings.ToLower(repository.WorkItemName(number)) }
+
 // CollaborationChannel implements integration.Provider: a Work Item's
-// collaboration is on its Issue (decision 0055).
+// collaboration is on its Linked Issue (decision 0055), and without one on a
+// channel of the Work Item alone, which no comment reaches.
 func (provider *Integration) CollaborationChannel(_ context.Context, workItem integration.WorkItemReference) (repository.CollaborationChannel, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return repository.CollaborationChannel{}, err
+	}
+	if !linked(subject) {
+		return repository.CollaborationChannel{Provider: identity.Name, ID: "work-items/" + subject.ID}, nil
 	}
 	return identity.IssueChannel(subject.Repository.ID, subject.Issue.ID)
 }
@@ -36,7 +43,7 @@ func (provider *Integration) CollaborationChannel(_ context.Context, workItem in
 // its default branch at its current commit, and starts on the Work Item's
 // branch.
 func (provider *Integration) Repository(ctx context.Context, workItem integration.WorkItemReference, redact func(string)) (turnexecution.Repository, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return turnexecution.Repository{}, err
 	}
@@ -62,76 +69,44 @@ func (provider *Integration) Repository(ctx context.Context, workItem integratio
 // RepositoryCredential implements integration.Provider: the Developer App's
 // credential of the Issue's repository.
 func (provider *Integration) RepositoryCredential(ctx context.Context, workItem integration.WorkItemReference) (string, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return "", err
 	}
 	return provider.credential(ctx, subject.Repository)
 }
 
-// TurnContent implements integration.Provider: the prompt names the Issue
-// in its repository and renders the inputs of the Turn's Stage (Q17). The
-// issue input inlines the Issue's title and whole body and its comments,
-// each attributed with its author's kind, read now, the comments bounded
-// (decision 0094), and the review input the triggering review with its
-// inline comments, read now, bounded; the comment input is the text after
-// the triggering command's line, frozen with the activation's request; and
-// the change_proposal input names the Pull Request at its head. A resumed
-// Turn on a new Agent Session picks up the interrupted work from the Issue
-// and its comments; the first Turn of an activation that omnigrex:run
-// resumed from Human Handoff learns what Users commented on the Issue and
-// its Pull Request since (LL5); and a Turn on the Work Item's existing
-// branch learns of the Pull Requests from it that were closed without being
-// merged, so it keeps only what it should (V5 r2 E5). A Turn that takes
-// none of the read inputs and resumes no Human Handoff reads nothing. The
-// reads use the credential of the launch's reads, when the prompt has them.
-func (provider *Integration) TurnContent(ctx context.Context, opened integration.Reads, work integration.TurnWork) (integration.TurnContent, error) {
-	subject, err := DecodeSubject(work.WorkItem.Subject)
+// TurnContent implements integration.Provider: it renders the inputs that a
+// Turn's Stage takes from GitHub (Q17). The comment input is the text of the
+// triggering action, frozen with the activation's request, and the
+// change_proposal input names the Pull Request at its head.
+// A Turn on the Work Item's existing branch learns of the Pull Requests from
+// it that were closed without being merged, so it keeps only what it should
+// (V5 r2 E5).
+func (provider *Integration) TurnContent(work integration.TurnWork) (integration.TurnContent, error) {
+	subject, err := inRepository(work.WorkItem)
 	if err != nil {
 		return integration.TurnContent{}, err
 	}
-	trigger, err := DecodeTriggerInput(work.TriggerInput)
+	trigger, err := integration.DecodeTriggerInput(work.TriggerInput)
 	if err != nil {
 		return integration.TurnContent{}, err
 	}
 	content := integration.TurnContent{
-		Subject: fmt.Sprintf("Issue #%d of %s/%s", subject.Issue.Number, subject.Repository.Owner, subject.Repository.Name),
 		Inputs: map[string]string{
 			definition.InputChangeProposal: "- Change Proposal: the Work Item has no open Change Proposal; open one with open_pr if the Stage calls for one.\n",
 		},
-		Resume: "Your Agent Session is new and holds none of that work; read the Issue and its comments to pick it up.\n",
 	}
-	var pullRequest PullRequest
 	if len(work.ChangeProposal) != 0 {
-		if pullRequest, err = DecodePullRequest(work.ChangeProposal); err != nil {
+		pullRequest, err := DecodePullRequest(work.ChangeProposal)
+		if err != nil {
 			return integration.TurnContent{}, err
 		}
 		content.ChangeProposal = fmt.Sprintf("Pull Request #%d at head %s", pullRequest.Number, work.Head)
 		content.Inputs[definition.InputChangeProposal] = "- Change Proposal: " + content.ChangeProposal + ".\n"
 	}
-	prompt := &turnReads{provider: provider, subject: subject, workItem: work.WorkItem.ID}
-	// The launch's reads carry the credential it resolved, which the
-	// prompt reuses, so it resolves none of its own (read parity).
-	if launched, ok := opened.(*reads); ok && launched.subject.Repository.ID == subject.Repository.ID {
-		prompt.credential = launched.credential
-	}
-	if slices.Contains(work.Sources, definition.InputIssue) {
-		if content.Inputs[definition.InputIssue], err = prompt.issueEntry(ctx); err != nil {
-			return integration.TurnContent{}, err
-		}
-	}
-	if slices.Contains(work.Sources, InputComment) && trigger.Command != nil {
-		content.Inputs[InputComment] = commandEntry(*trigger.Command)
-	}
-	if slices.Contains(work.Sources, InputReview) && trigger.Review != nil {
-		if content.Inputs[InputReview], err = prompt.reviewEntry(ctx, *trigger.Review); err != nil {
-			return integration.TurnContent{}, err
-		}
-	}
-	if !work.HandoffAt.IsZero() {
-		if content.ResumeContext, err = prompt.resumeContext(ctx, work.HandoffAt, pullRequest.Number); err != nil {
-			return integration.TurnContent{}, err
-		}
+	if slices.Contains(work.Sources, definition.InputComment) && trigger.Command != nil {
+		content.Inputs[definition.InputComment] = commandEntry(*trigger.Command)
 	}
 	if work.BranchHead != "" {
 		var text strings.Builder
@@ -144,21 +119,17 @@ func (provider *Integration) TurnContent(ctx context.Context, opened integration
 	return content, nil
 }
 
-// SuppliedInputs implements integration.Provider: a command supplies the
-// comment input, and a review the review input.
+// SuppliedInputs implements integration.Provider: an action supplies the
+// comment input.
 func (provider *Integration) SuppliedInputs(triggerInput json.RawMessage) ([]string, error) {
-	trigger, err := DecodeTriggerInput(triggerInput)
+	trigger, err := integration.DecodeTriggerInput(triggerInput)
 	if err != nil {
 		return nil, err
 	}
-	var sources []string
-	if trigger.Command != nil {
-		sources = append(sources, InputComment)
+	if trigger.Command == nil {
+		return nil, nil
 	}
-	if trigger.Review != nil {
-		sources = append(sources, InputReview)
-	}
-	return sources, nil
+	return []string{definition.InputComment}, nil
 }
 
 // DescribeLoss implements integration.Provider in the words of the Pull
@@ -166,7 +137,7 @@ func (provider *Integration) SuppliedInputs(triggerInput json.RawMessage) ([]str
 func (provider *Integration) DescribeLoss(loss integration.ChangeProposalLoss) (string, error) {
 	switch {
 	case loss.Adopted:
-		subject, err := DecodeSubject(loss.WorkItem.Subject)
+		subject, err := inRepository(loss.WorkItem)
 		if err != nil {
 			return "", err
 		}

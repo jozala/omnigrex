@@ -47,3 +47,25 @@ func (store *Store) listPublicationReads(ctx context.Context, lease AgentTurnLea
 	})
 	return mutations, err
 }
+
+// HasOwnerPublishedHead reports, under the live fence, whether a succeeded
+// publication of any Turn of the lease's owner, over all its Participants,
+// moved the branch to head.
+func (store *Store) HasOwnerPublishedHead(ctx context.Context, lease AgentTurnLease, head string) (bool, error) {
+	published := false
+	err := store.withLockedAgentTurnLease(ctx, lease, "find a published head", func(tx pgx.Tx, turn lockedTurn) error {
+		return tx.QueryRow(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM agent_turns AS self
+    JOIN agent_sessions AS own ON own.id = self.agent_session_id
+    JOIN agent_participants AS participant ON participant.id = own.agent_participant_id
+    JOIN agent_participants AS publisher ON publisher.owner_kind = participant.owner_kind AND publisher.owner_id = participant.owner_id
+    JOIN agent_sessions AS session ON session.agent_participant_id = publisher.id
+    JOIN agent_turns AS turn ON turn.agent_session_id = session.id
+    JOIN tool_invocations AS publication ON publication.agent_turn_id = turn.id
+    WHERE self.id = $1 AND publication.kind = 'MUTATION' AND publication.tool_name = 'publish_changes'
+      AND publication.state = 'SUCCEEDED' AND publication.result @> jsonb_build_object('changed', true, 'head', $2::text)
+)`, turn.ID, head).Scan(&published)
+	})
+	return published, err
+}

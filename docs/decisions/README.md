@@ -28,7 +28,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0018: Gate Pi publication on both backend deployments](0018-gate-pi-publication-on-both-backend-deployments.md) | Superseded by 0020; publication gates retained | 2026-10-11 |
 | [0019: Separate Pi startup readiness from ordinary RPC deadlines](0019-separate-pi-startup-readiness-from-rpc-deadlines.md) | Proposed | 2026-10-12 |
 | [0020: Finish Pi-only runtime selection and neutral outcome evidence](0020-finish-pi-only-runtime-and-neutral-outcome-evidence.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-13 |
-| [0021: Activate from the current Change Proposal](0021-activate-from-current-change-proposal.md) | Accepted | 2026-10-04 |
+| [0021: Activate from the current Change Proposal](0021-activate-from-current-change-proposal.md) | Accepted; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) | 2026-10-04 |
 | [0022: Track heads without resuming work](0022-track-heads-without-resuming-work.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-10-07 |
 | [0023: Expose scoped CI failure diagnostics with orchestrator-owned credentials](0023-scoped-ci-failure-diagnostics.md) | Proposed | 2026-10-06 |
 | [0024: Establish a clean supported release baseline](0024-establish-a-clean-supported-release-baseline.md) | Accepted | 2026-10-16 |
@@ -61,7 +61,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0052: Carry current Human Handoff publication across tracking revisions](0052-carry-current-handoff-publication-across-tracking-revisions.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) | 2026-10-28 |
 | [0053: Export live budget observations in the orchestrator](0053-export-live-budget-observations-in-the-orchestrator.md) | Accepted; budget handoff counter replaced by [0088](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) | 2026-10-27 |
 | [0054: Designate manual pre-1.0 product releases](0054-manual-product-releases.md) | Accepted | 2026-10-30 |
-| [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted; Omnigrex 2.0 replacements noted in the record | 2026-11-01 |
+| [0055: Serialize Work Item clarification at Turn boundaries](0055-serialize-work-item-clarification-at-turn-boundaries.md) | Accepted; Omnigrex 2.0 replacements noted in the record; amended 2026-12-23 for the options of questions | 2026-11-01 |
 | [0056: Bound collaboration prompt projections without truncating history](0056-bound-collaboration-prompt-projections.md) | Accepted | 2026-11-01 |
 | [0057: Fence retrieval-only input on durable read coverage](0057-fence-retrieval-only-input-on-durable-read-coverage.md) | Accepted | 2026-11-01 |
 | [0058: Retain paired planning checkpoints in collaboration](0058-retain-paired-planning-checkpoints-in-collaboration.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) | 2026-11-03 |
@@ -127,27 +127,27 @@ Do not copy an existing ADR into a second record.
 
 - [0076: Continue a waiting activation in the same Session, fenced by pending input](0076-continue-waiting-activations-in-the-same-session.md) - Accepted, 2026-12-09; with 0084, supersedes 0059.
 
-- [0077: End Work Items on Issue close and retry infrastructure failures within a deployment limit](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) - Accepted, 2026-12-09; closure rule amended by [0099](0099-merge-change-proposals-through-a-github-merge-stage.md).
+- [0077: End Work Items on Issue close and retry infrastructure failures within a deployment limit](0077-end-work-items-on-issue-close-and-retry-infrastructure-failures.md) - Accepted, 2026-12-09; closure rule amended by [0099](0099-merge-change-proposals-through-a-github-merge-stage.md); amended by [0110](0110-run-workflows-one-after-another.md).
 
-- [0078: Own Workflow Definitions in the repository and snapshot them per Attempt](0078-own-workflow-definitions-in-the-repository.md) - Accepted, 2026-12-10.
+- [0078: Own Workflow Definitions in the repository and snapshot them per Attempt](0078-own-workflow-definitions-in-the-repository.md) - Accepted, 2026-12-10; amended by [0110](0110-run-workflows-one-after-another.md).
 
-- [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10.
+- [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) and [0109](0109-own-reviews-in-omnigrex.md).
 
-- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md) and [0093](0093-show-a-stage-output-on-github-through-definition-actions.md).
+- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md), [0093](0093-show-a-stage-output-on-github-through-definition-actions.md), and [0109](0109-own-reviews-in-omnigrex.md); amended 2026-12-27 to let an earlier Turn's publication count until it is reported.
 
 - [0081: Bind agent Stages to named Agent Profiles](0081-bind-agent-stages-to-named-agent-profiles.md) - Accepted, 2026-12-10.
 
 - [0082: Keep one Agent Participant per Workflow and Agent Profile](0082-keep-one-participant-per-workflow-and-agent-profile.md) - Accepted, 2026-12-10; supersedes 0048.
 
-- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md); amended by [0093](0093-show-a-stage-output-on-github-through-definition-actions.md) and [0095](0095-show-an-idle-attempt-through-its-own-indicator.md); extended by [0096](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md).
+- [0083: Own Workflow states in the coordinator and project them on GitHub](0083-own-workflow-states-and-project-them-on-github.md) - Accepted, 2026-12-10; settings-file part superseded by [0089](0089-declare-state-indicators-in-the-workflow-definition.md); amended by [0093](0093-show-a-stage-output-on-github-through-definition-actions.md) and [0095](0095-show-an-idle-attempt-through-its-own-indicator.md); extended by [0096](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md); Human Handoff notice and the Change Proposal of an action amended by [0106](0106-own-work-items-in-omnigrex.md).
 
 - [0084: Cut over to the configurable coordinator by fresh installation on a clean baseline](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) - Accepted, 2026-12-10; supersedes 0052, 0058, 0059, and 0067.
 
-- [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md) - Accepted, 2026-12-10.
+- [0085: Reactivate from named finished states and restart dormant Work Items with any reactivating trigger](0085-reactivate-from-named-states-and-restart-dormant-work-items.md) - Accepted, 2026-12-10; amended by [0110](0110-run-workflows-one-after-another.md).
 
 - [0086: Hand off between Stages only through Stage outcomes](0086-hand-off-between-stages-only-through-stage-outcomes.md) - Accepted, 2026-12-11; supersedes 0004; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md).
 
-- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11.
+- [0087: Keep the coordinator core behind a neutral provider boundary](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md) - Accepted, 2026-12-11; amended by [0106](0106-own-work-items-in-omnigrex.md), [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md), and [0109](0109-own-reviews-in-omnigrex.md).
 
 - [0088: Observe the configurable coordinator by Attempt state and Human Handoff](0088-observe-the-configurable-coordinator-by-attempt-state-and-human-handoff.md) - Accepted, 2026-12-11; amends 0053.
 
@@ -155,27 +155,27 @@ Do not copy an existing ADR into a second record.
 
 - [0090: Record the Agent Profile content hash per Turn instead of its canonical configuration](0090-record-the-agent-profile-content-hash-per-turn.md) - Accepted, 2026-12-11; amends ADR 0011 and 0081.
 
-- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003; comment filter clause and Issue body bound superseded by [0094](0094-inline-every-issue-comment-with-its-author-and-kind.md).
+- [0091: Inline bounded Stage inputs and the resume context, and keep Stage-independent guidance in the Roles](0091-complete-stage-inputs-and-the-resume-context.md) - Accepted, 2026-12-12; amends 0003; comment filter clause and Issue body bound superseded by [0094](0094-inline-every-issue-comment-with-its-author-and-kind.md); amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) and [0109](0109-own-reviews-in-omnigrex.md).
 
 - [0092: Build the Planner from generic Stage primitives](0092-build-the-planner-from-generic-stage-primitives.md) - Accepted, 2026-12-15; amends 0080 and 0086.
 
-- [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md) - Accepted, 2026-12-15, amended the same day for the mentions an output keeps and for the requirement instructions of `development.yaml`; amends 0080 and 0083.
+- [0093: Show a Stage output on GitHub through Definition actions](0093-show-a-stage-output-on-github-through-definition-actions.md) - Accepted, 2026-12-15, amended the same day for the mentions an output keeps and for the requirement instructions of `development.yaml`; amends 0080 and 0083; amended 2026-12-24 to publish a plan on the Work Item, which its Issue follows; amended 2026-12-26 to let a person's request for changes start the Developer in the shipped development Workflows.
 
-- [0094: Inline every Issue comment with its author and kind](0094-inline-every-issue-comment-with-its-author-and-kind.md) - Accepted, 2026-12-15; supersedes the comment filter clause and the Issue body bound of 0091.
+- [0094: Inline every Issue comment with its author and kind](0094-inline-every-issue-comment-with-its-author-and-kind.md) - Accepted, 2026-12-15; supersedes the comment filter clause and the Issue body bound of 0091; amended by [0107](0107-store-the-work-item-conversation.md).
 
 - [0095: Show an idle Attempt through its own indicator](0095-show-an-idle-attempt-through-its-own-indicator.md) - Accepted, 2026-12-15; amends 0083 and 0089.
 
-- [0096: Let a provider action kind own its options and know its try](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md) - Accepted, 2026-12-15; extends 0083.
+- [0096: Let a provider action kind own its options and know its try](0096-let-a-provider-action-kind-own-its-options-and-know-its-try.md) - Accepted, 2026-12-15; extends 0083; amended 2026-12-24, as the actions that create and describe Work Items became kinds of the core.
 
-- [0097: Let a Dispatcher start Work Items that the started Workflow admits](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md) - Accepted, 2026-12-20; extends 0093; amended 2026-12-21 to show `state_since` and a Human Handoff's `active_stage` in `list_work_items`.
+- [0097: Let a Dispatcher start Work Items that the started Workflow admits](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md) - Accepted, 2026-12-20; extends 0093; amended 2026-12-21 to show `state_since` and a Human Handoff's `active_stage` in `list_work_items`; amended 2026-12-24 to create a Started Work Item in one write, with an Issue that follows.
 
 - [0098: Report to the Source Work Item through events and route exhausted budgets](0098-report-to-the-source-work-item-through-events.md) - Accepted, 2026-12-20; extends 0086 and amends the hook rules of 0083.
 
-- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, to settle a closure of the Issue during a merge, and to read the Issue again after a Human Handoff that ends the Stage before its deferred poll; amends 0077.
+- [0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md) - Accepted, 2026-12-20; amended 2026-12-21 to merge the latest approval across the Work Item's Attempts, to decide a behind head from the comparison of base and head, to settle a closure of the Issue during a merge, and to read the Issue again after a Human Handoff that ends the Stage before its deferred poll; amends 0077; amended by [0110](0110-run-workflows-one-after-another.md).
 
-- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded.
+- [0100: Pin plans by reference and read them through `get_plan`](0100-pin-plans-by-reference-and-read-them-through-get-plan.md) - Accepted, 2026-12-20; clarified 2026-12-21 that pins are those of the latest `create_work_item` call before the Started Work Item is recorded; amended 2026-12-24, as the pins are stored with the Started Work Item.
 
-- [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20; amended 2026-12-21 to build on and merge only heads the Stage recorded, which it records before the branch points at them, replacing an earlier rule that also accepted a commit of its lost write's exact shape and message, for the side branch `omnigrex/publish/issue-<number>/<stage>`, and to refuse a `message` with a closing reference.
+- [0101: Publish Omnigrex-held plans through Side Pull Requests](0101-publish-omnigrex-held-plans-through-side-pull-requests.md) - Accepted, 2026-12-20; amended 2026-12-21 to build on and merge only heads the Stage recorded, which it records before the branch points at them, replacing an earlier rule that also accepted a commit of its lost write's exact shape and message, for the side branch `omnigrex/publish/issue-<number>/<stage>`, and to refuse a `message` with a closing reference; branch renamed to `omnigrex/publish/w-<n>/<stage>` by [0106](0106-own-work-items-in-omnigrex.md).
 
 - [0102: Deliver a milestone through a Dispatcher and accept it by its Planner](0102-deliver-a-milestone-through-a-dispatcher-and-accept-it-by-its-planner.md) - Accepted, 2026-12-20.
 
@@ -185,18 +185,20 @@ Do not copy an existing ADR into a second record.
 
 - [0105: Skip code qualification for documentation and website Pull Requests](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) - Accepted, 2026-12-22; amends 0036.
 
-- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0087 and supersedes ADR 0001 in part.
+- [0106: Own Work Items in Omnigrex and mirror them on an optional Linked Issue](0106-own-work-items-in-omnigrex.md) - Accepted, 2026-12-23; amends 0083 and 0087 and supersedes ADR 0001 in part; amended the same day with how mirroring works; amended 2026-12-24 with the Issues of Work Items that Workflows create, and with what turning GitHub collaboration off means; amended 2026-12-25 with the repositories that Omnigrex offers and with the creation of Work Items by people.
 
-- [0107: Store the Work Item conversation and build prompts from it](0107-store-the-work-item-conversation.md) - Accepted, 2026-12-23; amends 0094.
+- [0107: Store the Work Item conversation and build prompts from it](0107-store-the-work-item-conversation.md) - Accepted, 2026-12-23; amends 0094; amended the same day with what the implementation settled, and 2026-12-24 to let the provider alone recognize the texts that Omnigrex wrote on an Issue, and without the read after the binding of a Started Work Item.
 
-- [0108: Trigger Stages by hand through one `omnigrex_action`](0108-trigger-stages-by-hand-through-omnigrex-action.md) - Accepted, 2026-12-23; amends 0079 and 0087.
+- [0108: Trigger Stages by hand through one `omnigrex_action`](0108-trigger-stages-by-hand-through-omnigrex-action.md) - Accepted, 2026-12-23; amends 0021, 0079, 0087, and 0091; amended the same day with what the implementation settled, and 2026-12-25 with the refusal of an amendment that nobody would read, closing and reopening in the query of the actions, and what a repeated key tells.
 
-- [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0080.
+- [0109: Own Reviews in Omnigrex](0109-own-reviews-in-omnigrex.md) - Accepted, 2026-12-23; amends 0079, 0080, 0087, and 0091; amended the same day with what the implementation settled, and 2026-12-25 with the commit that a Review names.
 
-- [0110: Run Workflows one after another on a Work Item and close it after a merge](0110-run-workflows-one-after-another.md) - Accepted, 2026-12-23; amends 0077 and 0085.
+- [0110: Run Workflows one after another on a Work Item and close it after a merge](0110-run-workflows-one-after-another.md) - Accepted, 2026-12-23; amends 0077, 0078, 0085, and 0099; amended 2026-12-24 with what the implementation settled, and 2026-12-25 with the recorded end of a Change Proposal and what is possible while GitHub cannot be read.
 
-- [0111: Serve a REST API and the UI from the orchestrator behind an authentication proxy](0111-serve-the-ui-behind-an-authentication-proxy.md) - Accepted, 2026-12-23.
+- [0111: Serve a REST API and the UI from the orchestrator behind an authentication proxy](0111-serve-the-ui-behind-an-authentication-proxy.md) - Accepted, 2026-12-23; amended 2026-12-25 with the network of the UI, the Docker versions that it needs, what telemetry holds, the hosts of the single-user mode, the writes, and the live updates.
 
-- [0112: Store model usage per Turn](0112-store-model-usage-per-turn.md) - Accepted, 2026-12-23; amends 0039.
+- [0112: Store model usage per Turn](0112-store-model-usage-per-turn.md) - Accepted, 2026-12-23; amends 0039; amended 2026-12-25 to keep each model call and add them up when somebody reads them.
 
 - [0113: Drop the metric reader's own shutdown cancellation](0113-drop-the-metric-readers-own-shutdown-cancellation.md) - Accepted, 2026-12-23; amends 0104.
+
+- [0114: Show agents the refusals of Omnigrex](0114-show-agents-the-refusals-of-omnigrex.md) - Accepted, 2026-12-26.

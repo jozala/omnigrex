@@ -71,6 +71,13 @@ mise run test-pi-integration
 OMNIGREX_MICROSANDBOX_KVM_GID=<host-kvm-group> mise run test-pi-microsandbox-integration
 ```
 
+## Failed Omnigrex tools
+
+An agent reads why Omnigrex refused a tool call: `mcp-extension.mjs` passes on the error text with which the MCP gateway answered the call, when it is one text of at most 1,024 bytes without control characters and without the credential of the Turn ([decision 0114](../decisions/0114-show-agents-the-refusals-of-omnigrex.md)).
+Every other failure, such as an HTTP or JSON-RPC error, reads `Omnigrex MCP operation failed or was rejected`, and a CI tool shows only its known codes.
+The extension is part of the Pi bundle, so agents read refusals once a bundle that was built with it is [qualified](#qualify-an-unselected-bundle-before-adoption) and selected; an agent on an earlier Agent Image sees only the fixed text.
+`mcp-boundary.test.mjs` tests this rule, and the configuration gate also has an agent read a refusal of the real gateway.
+
 ## Owned RPC event projection
 
 The owned runner qualifies Pi 1.10.0's public runtime/Session subscription boundary, not a replacement RPC implementation.
@@ -81,14 +88,18 @@ Only the RPC subscriber receives projected events; the real Session, extensions,
 | --- | --- |
 | `agent_end` | Type and `willRetry`; no `messages` access or serialization |
 | `message_start` | Type and role only; a rejected request can contain unsanitized error text before finalization |
-| `message_end` | Type, message role, stop reason, sanitized error marker, provider generation, bounded provider diagnostic |
+| `message_end` | Type, message role, stop reason, sanitized error marker, provider generation, bounded provider diagnostic; for an assistant message that used tokens also `usage`: an identity of the call, provider and model, four token counts, and the cost |
 | `message_update` | Type, role, delta kind/index; stock Pi conversion retains tool-call start identity without the partial message; no text/thinking/argument deltas |
 | `turn_end`, `entry_appended`, `queue_update`, `bash_execution_update` | Event type only; redundant message/tool/entry/queued-text/output bodies stay in the Session owner |
 | `tool_execution_start/update/end` | Type, bounded diagnostic identity/parent identity, allowlisted name, boolean error flag, and optional valid native terminal `durationMs`; no arguments/results |
 | `omnigrex_provider_request_failed` (owned request observer) | Closed failure class and revalidated diagnostic only; delivered to the RPC subscriber without adding Session messages, including native summary requests |
-| `compaction_start`, `compaction_end` | Type and reason; end includes aborted/retry flags and a fixed failure marker, never a summary or raw provider error |
+| `compaction_start`, `compaction_end` | Type and reason; end includes aborted/retry flags and a fixed failure marker, never a summary or raw provider error; a finished summary also has `usage`, with the Session's model |
 | `omnigrex_temporary_filesystems` (owned asynchronous sampler) | At most two fixed resource/statfs records, no filenames, file bodies, or error prose; separate optional coalescing slot, no budget/settlement evidence |
 | Retry, settlement, other lifecycle and unknown events | Unchanged; required fields are not truncated |
+
+`usage` is what the UI shows as usage and estimated cost ([decision 0112](../decisions/0112-store-model-usage-per-turn.md)).
+Only the event that finishes a call carries it, although Pi repeats the message in `turn_end` and `agent_end`.
+The projection is part of the Pi bundle, so a deployment reports no usage until a bundle that was built with it is [qualified](#qualify-an-unselected-bundle-before-adoption) and selected; a Turn on an earlier Agent Image runs as before and reports none.
 
 The orchestrator still bounds every JSONL record to 1 MiB and fails closed on malformed/oversized required records.
 Command responses are not filtered or re-correlated; production History Replay uses the separate bounded metadata operation, not native transcript-returning RPC queries.

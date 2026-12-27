@@ -42,7 +42,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -58,7 +58,8 @@ var v9RefusedNotes = v9Idle(`  notes:
     instructions: Add release notes to the Change Proposal.
     inputs: [comment]
     triggers:
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs notes.
     outcomes:
       published:
         kind: change_proposal_published
@@ -70,7 +71,7 @@ var v9RefusedFix = v9Idle(`  human_fix:
     instructions: Address the changes a maintainer requested.
     inputs: [change_proposal, review]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published
@@ -153,7 +154,7 @@ func TestAResumeAfterARefusedTriggerReceivesTheRefusedTriggersInput(t *testing.T
 var v9LabelFix = v9Idle(`  fix:
     profile: developer
     instructions: Fix what the maintainer asks for.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - github_label: work:fix
     outcomes:
@@ -169,9 +170,10 @@ var v9LabelFix = v9Idle(`  fix:
 var v9CommandFix = v9Idle(`  fix:
     profile: developer
     instructions: Fix what the maintainer asks for.
-    inputs: [issue, comment]
+    inputs: [work_item, comment]
     triggers:
-      - github_command: fix
+      - omnigrex_action: fix
+        description: Runs fix.
         reactivates: true
     outcomes:
       published:

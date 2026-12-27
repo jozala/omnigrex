@@ -92,6 +92,10 @@ var (
 // maxMemberNameLength bounds Stage, outcome, and Agent Profile names.
 const maxMemberNameLength = 64
 
+// memberCloseOnMerge says whether Omnigrex closes the Work Item after its
+// Change Proposal was merged (UI-Q30).
+const memberCloseOnMerge = "close_on_merge"
+
 const (
 	// defaultMaxActivations is the activation budget of a Stage without
 	// max_activations_per_attempt.
@@ -121,7 +125,14 @@ type Definition struct {
 	states map[string]Indicator
 	// startedBy is what may start the Workflow (M7-Q23).
 	startedBy startedBy
+	// keepOpenOnMerge says that the Work Item stays open after its Change
+	// Proposal was merged: close_on_merge is false (UI-Q30).
+	keepOpenOnMerge bool
 }
+
+// ClosesOnMerge reports whether Omnigrex closes the Work Item after its
+// Change Proposal was merged (UI-Q30).
+func (definition Definition) ClosesOnMerge() bool { return !definition.keepOpenOnMerge }
 
 // Stage is one validated Stage of a Definition.
 type Stage struct {
@@ -236,6 +247,9 @@ func decode(name string, document any) (Definition, error) {
 			return Definition{}, err
 		}
 		definition.startedBy = admission
+	}
+	if closes, present := members[memberCloseOnMerge]; present {
+		definition.keepOpenOnMerge = !closes.(bool)
 	}
 	return definition, nil
 }
@@ -551,10 +565,12 @@ func (definition Definition) emitters() map[string][]emitter {
 // required inputs and those its kind needs (Q17): the Issue and a literal
 // every activation has; the Change Proposal only an event whose every
 // emitter is an outcome that verified its head, a human trigger that
-// carries a revision, or one that fires on the Work Item's current Change
-// Proposal (on: change_proposal); the triggering event only an event that a Stage
-// emits, which no human trigger is; and a provider's source only a trigger
-// of a kind that supplies it (TriggerKind.Inputs), such as a command's text.
+// carries a revision, one that fires on the Work Item's current Change
+// Proposal (on: change_proposal), or an action, which is only admissible with
+// a current Change Proposal then; the triggering event only an event that a Stage
+// emits, which no human trigger is; and any other source only a trigger
+// of a kind that supplies it (TriggerKind.Inputs), such as the text of an
+// action, unless the action takes none.
 // A trigger with from: started provides the event input and no other: its
 // event carries no Change Proposal of the Work Item (M7 plan section 3.5).
 // An optional input needs no trigger to supply it: a trigger that cannot
@@ -571,7 +587,7 @@ func (definition Definition) validateInputs(stage Stage, emitters map[string][]e
 		}
 	}
 	for _, input := range inputs {
-		if input.Optional || input.Source == InputIssue || input.Source == InputLiteral {
+		if input.Optional || input.Source == InputWorkItem || input.Source == InputLiteral {
 			continue
 		}
 		for _, trigger := range stage.triggers {
@@ -580,6 +596,9 @@ func (definition Definition) validateInputs(stage Stage, emitters map[string][]e
 			case trigger.fromStarted && input.Source == InputEvent:
 			case trigger.fromStarted:
 				return fmt.Errorf("the trigger %s with %s: %s cannot provide the %s input: an event from a Started Work Item provides only the event input; mark the input optional to activate the Stage without it", trigger.value, memberFrom, FromStarted, input.Source)
+			case trigger.kind == TriggerAction && input.Source == InputChangeProposal:
+			case trigger.kind == TriggerAction && input.Source == InputComment && trigger.input == ActionInputNone:
+				return fmt.Errorf("the action %s has %s: %s, so it cannot supply the %s input; mark the input optional to activate the Stage without it", trigger.value, memberInput, ActionInputNone, input.Source)
 			case kind.human && input.Source == InputChangeProposal && !kind.providesChangeProposal && !trigger.onChangeProposal:
 				return fmt.Errorf("the %s trigger %s cannot provide the %s input: only a trigger that carries a Change Proposal revision, or one that fires on the Change Proposal, provides it; mark the input optional to activate the Stage without it", trigger.kind, trigger.value, input.Source)
 			case kind.human && input.Source == InputEvent:
@@ -948,32 +967,35 @@ type ClarificationRequest struct {
 // ChangeProposalEvidence is what the coordinator observed for one
 // declaration: whether the Work Item has an associated Change Proposal (Q20),
 // whether it is open, its current head, and the head Omnigrex published to
-// it for the declaring Turn ("" when it published none). Reference is the
-// integration's reference to the associated Change Proposal, a JSON object
-// that the Work Item records as its association once the declaration holds.
+// it for the declaring Turn ("" when it published none). PublishedEarlier
+// says that Omnigrex published Head for an earlier Turn of the Work Item, and
+// Reported that an accepted outcome of KindChangeProposalPublished already
+// verified it; both are observed only of a Head that is not PublishedHead.
+// Reference is the integration's reference to the associated Change Proposal,
+// a JSON object that the Work Item records as its association once the
+// declaration holds.
 type ChangeProposalEvidence struct {
-	Associated, Open    bool
-	Head, PublishedHead string
-	Reference           []byte
+	Associated, Open           bool
+	Head, PublishedHead        string
+	PublishedEarlier, Reported bool
+	Reference                  []byte
 }
-
-// ReviewApproved is the state of a native review that approves.
-const ReviewApproved = "APPROVED"
 
 // ReviewEvidence is what the coordinator observed for a review declaration:
 // whether the Work Item has an associated Change Proposal (Q20), whether it
-// is open, its current head, and the native reviews submitted on it with
-// Reviewer authority, by the Reviewer App, in submission order. A human's
-// review is never among them.
+// is open, its current head, and the Reviews of it that the declaring
+// activation submitted, as Omnigrex recorded them, in their order (UI-Q25).
+// Nobody else's Review is ever among them, and what became of the native
+// review on the Code Host since plays no part (UI-Q53).
 type ReviewEvidence struct {
 	Associated, Open bool
 	Head             string
-	Reviews          []NativeReview
+	Reviews          []Review
 }
 
-// NativeReview is one native review: its state, such as APPROVED or
-// CHANGES_REQUESTED, and the commit it reviewed.
-type NativeReview struct{ State, Commit string }
+// Review is one recorded Review: its verdict, such as ReviewApproved, and the
+// commit it judged.
+type Review struct{ Verdict, Commit string }
 
 // Declare resolves the outcome that a Turn of Role actor declares through
 // complete_stage (Q5, Q18): the named outcome must exist, the actor's Role

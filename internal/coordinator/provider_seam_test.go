@@ -54,7 +54,7 @@ type providerSpy struct {
 	mutex     sync.Mutex
 	actions   []integration.ActionRequest
 	presented int
-	act       func(ctx context.Context, request integration.ActionRequest) error
+	act       func(ctx context.Context, request integration.ActionRequest) (integration.Published, error)
 	present   func(ctx context.Context, presentation integration.Presentation) error
 	evidence  func(evidence []string) []string
 }
@@ -67,7 +67,7 @@ func (spy *providerSpy) DefinitionProvider() definition.Provider {
 	return provider
 }
 
-func (spy *providerSpy) Act(ctx context.Context, request integration.ActionRequest) error {
+func (spy *providerSpy) Act(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
 	spy.mutex.Lock()
 	spy.actions = append(spy.actions, request)
 	act := spy.act
@@ -176,7 +176,7 @@ var onStartActions = strings.Replace(walkingSkeleton, "    profile: developer\n"
 // (Q29), and New rejects a Config without a provider.
 func TestTheCoreConfigurationLeavesGitHubToItsProvider(t *testing.T) {
 	config := reflect.TypeFor[coordinator.Config]()
-	for _, owned := range []string{"GitHub", "Credential", "ReviewerCredential", "Apps", "DeveloperLogin", "ReviewerLogin", "Deliveries"} {
+	for _, owned := range []string{"GitHub", "Credential", "Apps", "DeveloperLogin", "Deliveries"} {
 		if _, found := config.FieldByName(owned); found {
 			t.Errorf("coordinator.Config has the field %s, which the GitHub provider owns", owned)
 		}
@@ -271,8 +271,8 @@ func TestTheCoreRequestsItsActionsFromItsProvider(t *testing.T) {
 		t.Errorf("action request keys = %q and %q, want two distinct keys", requests[0].Key, requests[1].Key)
 	}
 	for _, request := range requests {
-		if request.WorkItem.ID != item.ID || !jsonEqual(request.WorkItem.Subject, item.Subject) {
-			t.Errorf("action request %s references the Work Item %s %s, want %s %s", request.Kind, request.WorkItem.ID, request.WorkItem.Subject, item.ID, item.Subject)
+		if (request.WorkItem != integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: item.Issue}) {
+			t.Errorf("action request %s references the Work Item %+v, want that of %+v", request.Kind, request.WorkItem, item)
 		}
 	}
 	if labels := h.issueLabelsOf(issue); !slices.Contains(labels, startedLabel) {
@@ -299,7 +299,9 @@ func TestTheCoreRequestsItsActionsFromItsProvider(t *testing.T) {
 func TestTheCoreActsOnGitHubOnlyThroughItsProvider(t *testing.T) {
 	h := newHarness(t)
 	h.commitWorkflow(onStartActions)
-	h.spied(&providerSpy{act: func(context.Context, integration.ActionRequest) error { return nil }}, nil)
+	h.spied(&providerSpy{act: func(context.Context, integration.ActionRequest) (integration.Published, error) {
+		return integration.Published{}, nil
+	}}, nil)
 	issue := h.openIssue()
 	delivery := h.labelAsUser(h.maintainer, issue, "omnigrex:workflow:x")
 	if err := h.complete(h.claim(delivery), h.normalized(delivery), 1); err != nil {
@@ -327,10 +329,10 @@ func TestAFailedActionIsRequestedAgainUnderTheSameKey(t *testing.T) {
 	clock := &testClock{at: time.Now()}
 	failed := false
 	spy := &providerSpy{}
-	spy.act = func(ctx context.Context, request integration.ActionRequest) error {
+	spy.act = func(ctx context.Context, request integration.ActionRequest) (integration.Published, error) {
 		if request.Kind == githubprovider.ActionLabelAdd && !failed {
 			failed = true
-			return errors.New("GitHub is unavailable")
+			return integration.Published{}, errors.New("GitHub is unavailable")
 		}
 		return spy.Provider.Act(ctx, request)
 	}

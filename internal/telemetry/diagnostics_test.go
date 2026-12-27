@@ -210,7 +210,13 @@ func TestExportDiagnosticsPreserveErrors(t *testing.T) {
 func TestPeriodicExportFailureIsLoggedOncePerExport(t *testing.T) {
 	cleanEnvironment(t)
 	logs := captureDiagnosticLogs(t)
-	otel.SetErrorHandler(otel.ErrorHandlerFunc(handleGlobalTelemetryError))
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		// The reader counts its interval from its creation, so on a busy host the
+		// first one may pass before the provider registers it, which exports nothing.
+		if !errors.Is(err, sdkmetric.ErrReaderNotRegistered) {
+			handleGlobalTelemetryError(err)
+		}
+	}))
 	raw := &failingMetricExporter{err: io.EOF}
 	reader := sdkmetric.NewPeriodicReader(diagnosticMetricExporter{raw}, sdkmetric.WithInterval(time.Millisecond))
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))

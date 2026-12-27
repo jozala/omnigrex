@@ -32,8 +32,9 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 	attempt, _ := item.ActiveAttempt()
 	checks := claimed.Checks
 	request := integration.EvaluationRequest{
-		WorkItem: referenceOf(item), ChangeProposal: item.ChangeProposal, Stage: claimed.Stage,
+		WorkItem: coordinator.referenceOf(item), ChangeProposal: item.ChangeProposal, Stage: claimed.Stage,
 		Head: checks.Head, Started: checks.Started, Deadline: checks.Deadline, State: checks.State, Now: coordinator.config.Now,
+		StaysOpen: item.Reopening() || item.Mirror.LeftApart,
 	}
 	var evaluation integration.Evaluation
 	request.Unread = integration.UnreadChecks
@@ -57,6 +58,11 @@ func (coordinator *Coordinator) runPoll(ctx context.Context, workItem string) (b
 		evaluation = coordinator.config.Provider.Evaluate(ctx, request)
 		return evaluation.Failure
 	})
+	// The record comes before the state that says that the comment is posted,
+	// so a poll after a failure in between records it.
+	if err := coordinator.recordPosted(ctx, workItem, evaluation.MessageKey, evaluation.Message, 0); err != nil {
+		return true, err
+	}
 	if failure != nil {
 		coordinator.config.Logger.WarnContext(ctx, "a read of the checks of a Work Item failed; the next poll reads them again",
 			"work_item", workItem, "activation", claimed.ID, "error", failure.Error())
@@ -137,6 +143,12 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		checks := activation.Checks
 		checks.Head, checks.Started, checks.State = evaluation.Head, evaluation.Started, slices.Clone(evaluation.State)
 		checks.ClaimedUntil = time.Time{}
+		// The overview tells the verdict on the Change Proposal that the poll
+		// read, also one for which the Stage defines no outcome (UI-Q23). An
+		// evaluation of another head, such as the default branch's, is none.
+		if !checks.ProviderHead && slices.Contains(repository.ChecksOutcomes, evaluation.Verdict) {
+			item.LastChecks = repository.LastChecks{Outcome: evaluation.Verdict, ChangeProposal: slices.Clone(request.ChangeProposal)}
+		}
 		// The poll's own read of the Change Proposal is the live head
 		// against which an outcome that dequeues checks a queued request's
 		// revision (Q15, V5 r1 D1, V5 r2 E3): whenever that read succeeded,
@@ -156,7 +168,7 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 		// as for an agent outcome, since the change that made the save stale
 		// may be a push that queued a request at the new head.
 		if outcome, defined := stageOutcome(stage, evaluation.Outcome); defined && evaluation.Handoff == nil && !outcome.EndsAttempt && !stage.OutcomesVerifyHead() {
-			read, err := coordinator.queueHead(ctx, item, false)
+			read, err := coordinator.queueHead(ctx, coordinator.readsWhenNeeded(ctx, item), item, false)
 			if err != nil {
 				coordinator.config.Logger.WarnContext(ctx, "the coordinator could not read the Change Proposal head for the queue after an evaluated outcome",
 					"work_item", workItem, "activation", claimed.ID, "stage", activation.Stage, "error", err)
@@ -182,9 +194,12 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			if stage.OutcomesVerifyHead() {
 				verified = checks.Head
 			}
-			activation.Outcome, activation.OutcomeHead = outcome.Name, verified
+			activation.Outcome, activation.OutcomeHead, item.DeclaredAt = outcome.Name, verified, engine.now
 			activation.OutcomeSummary, activation.RedactedOutcomeSummary = evaluation.Summary, coordinator.redactedCopy(evaluation.Summary)
 			activation.OutcomeOperation = checksOperation(activation.ID)
+			if stage.Closes(outcome.Name) {
+				recordChangeProposalEnd(&item, integration.ChangeProposalMerged)
+			}
 			// The own plan revision that a Stage published becomes the Work
 			// Item's current plan (M7-Q68).
 			if stage.Publishes() == definition.DocumentPlan {
@@ -192,20 +207,30 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			}
 			engine.end(index, &definition.Declaration{Outcome: outcome.Name, Head: verified, EndsAttempt: outcome.EndsAttempt}, handoffEnding{})
 		}
-		if evaluation.SubjectClosed {
-			if _, err := coordinator.close(ctx, &item, false); err != nil {
+		// After an outcome that merged the Change Proposal, the Work Item is
+		// closed once the outcome's actions ran (closing).
+		ends := (evaluation.SubjectClosed || evaluation.Merged) && !closing(item)
+		if ends {
+			reason := reasonCancelled
+			if evaluation.Merged {
+				reason = reasonMerged
+			}
+			if _, err := coordinator.close(ctx, &item, engine.now, false, reason); err != nil {
 				return err
 			}
+			if evaluation.Merged {
+				coordinator.requestStateWrite(&item)
+			}
 		}
-		_, err = coordinator.saveChange(ctx, item)
+		_, err = coordinator.config.Repositories.WorkItems.Save(ctx, item)
 		if errors.Is(err, repository.ErrStale) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("record the checks poll of activation %s: %w", claimed.ID, err)
 		}
-		if evaluation.SubjectClosed {
-			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed; its Work Item ended after the poll of its evaluated Stage",
+		if ends {
+			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed or a Change Proposal merged; its Work Item ended after the poll of its evaluated Stage",
 				"work_item", workItem, "attempt", attempt.Number, "activation", claimed.ID, "stage", activation.Stage, "state", string(item.Attempts[attempt.Number-1].State))
 		}
 		switch {

@@ -14,7 +14,7 @@ Files: `pi_workflow_integration_test.go` (W), `pi_recovery_integration_test.go` 
 | Assertion | Legacy | Rewritten |
 | --- | --- | --- |
 | Turn completes through the production execution worker, Pi adapter, backend, and gateway | W main loop | W main loop, `requireCompleted` on the delivered result |
-| `no-pr-target`: exactly one PR opened, 3 explicit `no_pr_target` absences before `open_pr` and 3 successful reads after (`get_pull_request`, `list_pull_request_reviews`, `list_review_threads`; since V2 without `get_handoff`, see below) | W `no-pr-target` | W `no-pr-target` |
+| `no-pr-target`: exactly one PR opened, 2 explicit `no_pr_target` absences before `open_pr` and 2 successful reads after (`get_pull_request`, `list_review_threads`; since V2 without `get_handoff`, see below, and since slice S5 of M8 without `list_pull_request_reviews`, which reads no pull request any more) | W `no-pr-target` | W `no-pr-target` |
 | No provider key, repository credential, or MCP token in `session.jsonl` | W `no-pr-target`, main, refresh | W `requireSecretFreeHistory` in all three |
 | Clarification keeps one Participant and Session across three rounds, for Developer and Reviewer | W `clarification` | W `clarification` |
 | Bounded `get_collaboration_record` retrieval with more than 1 MiB of history | W `clarification-large-history` | W `clarification-large-history` |
@@ -193,8 +193,8 @@ Every other coordinated mode keeps the walking skeleton `piGateWorkflow`, so the
 | The native review is submitted once with the Reviewer credential authority (`reviewer-token`) and is `APPROVED` | W main loop, `reviewCalls`, `review.State`, and the fake's credential check |
 | The Reviewer reads CI exactly once, its workspace is discarded, and its long Session history is retained and secret-free | W main loop, unchanged platform assertions, now on the configurable coordinator's Participant |
 
-The gate's native review is attributed to `omnigrex-reviewer[bot]`, the Reviewer App, since the `review_approved` evidence admits only a review with Reviewer authority.
-The configurable coordinator gets the Reviewer App's installation credential through `coordinator.Config.ReviewerCredential`, a V2 API.
+The gate's native review is attributed to `omnigrex-reviewer[bot]`, the Reviewer App, with which `submit_review` posts it.
+The `review_approved` evidence is the Review that `submit_review` recorded, so the coordinator needs no credential of the Reviewer App for it.
 
 ### Fixture work for the implementer
 

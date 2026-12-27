@@ -34,7 +34,8 @@ func (definition Definition) Snapshot(sourceCommit string) (Snapshot, error) {
 }
 
 // canonical is the compact JSON of the Definition with sorted members and
-// every default made explicit.
+// every default of a Stage made explicit; a Workflow member that the
+// Definition leaves at its default is absent.
 func (definition Definition) canonical() ([]byte, error) {
 	stages := map[string]any{}
 	for name, stage := range definition.stages {
@@ -83,6 +84,9 @@ func (definition Definition) canonical() ([]byte, error) {
 	}
 	if definition.startedBy.declared {
 		document[memberStartedBy] = definition.startedBy.encode()
+	}
+	if definition.keepOpenOnMerge {
+		document[memberCloseOnMerge] = false
 	}
 	if len(definition.states) != 0 {
 		states := map[string]any{}

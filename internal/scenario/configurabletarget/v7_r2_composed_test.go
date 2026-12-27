@@ -309,7 +309,7 @@ func (submissions *recordedSubmissions) of(t *testing.T, stage string) []turnexe
 // same request, which the platform accepts idempotently. /omnigrex notes
 // queues notes while development opens Pull Request #2; notes' request
 // carries no revision. Its first submission gets no answer; a maintainer
-// pushes to omnigrex/issue-1 before the effect worker submits it again. The
+// pushes to omnigrex/w-1 before the effect worker submits it again. The
 // two submissions carry the same intent, whose Change Proposal is #2 at the
 // head before the push, and notes runs once.
 func TestARevisionLessTurnKeepsTheHeadItsRequestFroze(t *testing.T) {

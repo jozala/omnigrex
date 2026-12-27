@@ -2,7 +2,7 @@
 
 [Operator guide](README.md) · [Health and diagnostics](health-and-diagnostics.md)
 
-> **Legacy Workflow.** The section [Publication and terminal verification](#publication-and-terminal-verification) describes the legacy code-defined Workflow; Omnigrex 2.0 has no terminal verification.
+> **Legacy Workflow.** The section [Publication and terminal verification](#publication-and-terminal-verification) describes the legacy code-defined Workflow; the configurable Workflows have no terminal verification.
 > See the [current status](../README.md#current-status).
 
 Read the Human Handoff's cause in the orchestrator log `a Work Item moved to Human Handoff` ([application observability](../observability/application.md)) and identify the failed prerequisite or uncertain mutation first.
@@ -14,8 +14,8 @@ Do not manually edit PostgreSQL or retained Session files.
 1. Correct App permissions/access, credentials, exact images, storage, network, provider availability, or repository configuration.
 2. Recreate the orchestrator if image, environment, or mounted configuration changed.
 3. Run repository doctor until every check passes.
-4. Confirm that the Issue is open.
-5. Ask the user to add `omnigrex:run` for a fresh Workflow Attempt.
+4. Confirm that the Work Item is open.
+5. Ask a user to [resume it](../users/human-handoffs.md#resume-the-work), which starts a fresh Workflow Attempt.
 
 Budgets reset without erasing history.
 Retained Sessions are reused when their exact image and state remain available.
@@ -38,12 +38,18 @@ Only exact managed identities authorize adoption or cleanup; do not add labels t
 | Symptom | Next check |
 | --- | --- |
 | No Developer webhook deliveries | App event subscriptions, Recent deliveries, DNS/TLS, proxy logs, firewall, exact path |
+| Agents do not see a comment, an edit of the Issue, or a review by a person or a bot | Whether [GitHub collaboration](github-collaboration.md) is or was off, for what happened on the Issue: Omnigrex missed that, so ask its author to repeat it. Otherwise its webhook, such as `issue_comment`, `issues`, or `pull_request_review`, in the Developer App's Recent deliveries: Omnigrex reads these from webhooks alone, so one it missed stays missing until you redeliver it; when GitHub no longer lists it, ask its author to repeat what matters in a new comment or review |
+| A message, a question, a Human Handoff notice, or a published plan is missing on the Issue, a Work Item that a Workflow created has no Issue although the one it comes from had one then, or a person's Review [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself) on the pull request | Whether [GitHub collaboration](github-collaboration.md) was off, for everything but the Review: nothing of that time appears on the Issue later. Otherwise the error `the mirroring of a Work Item gave something up` in the [application log](../observability/application.md), which names the cause; a temporary failure is tried again for about two hours and not logged before |
 | Delivery HTTP 401 | Exact match between local and GitHub webhook secrets |
 | Readiness fails | PostgreSQL, backend access, protected images/state, compatibility results, healthcheck time budget |
 | Missing Runtime Profile image | Provision the exact digest in the selected backend; do not substitute a mutable tag |
 | Pi startup timeout | Turn/Session startup observations, working-revision tool installation, startup budget, and overall Turn timeout |
 | Repository configuration rejected | Repository owner's [configuration checks](../repository-owners/troubleshooting.md) and operator instruction validation |
-| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access), then resume affected Work Items with `omnigrex:run` |
+| `subscription_auth` or `subscription_quota` | [Inspect and restore subscription access](provider-authentication.md#recover-access), then [resume](../users/human-handoffs.md#resume-the-work) affected Work Items |
+| The UI does not open, or says that Omnigrex did not answer | `OMNIGREX_UI_ADDR` is set and the orchestrator was recreated; the proxy is on the network `omnigrex-ui`; status 401 means that the user header is missing or came twice, and 403 that a write came from another origin or, without a proxy, that the address is neither `localhost`, an IP address, nor the host of `OMNIGREX_UI_URL`; see [The Omnigrex UI](omnigrex-ui.md) |
+| Pages of the UI update late or say that they do not update by themselves | Whether the proxy buffers or cuts `GET /api/events`; see [another proxy](omnigrex-ui.md#another-proxy) |
+| The UI offers no repository for a new Work Item | Whether the Developer App is [installed](github-apps.md#developer-app) there |
+| Usage and cost stay empty | Whether the Agent Image [reports usage](omnigrex-ui.md#usage-and-cost) |
 | `subscription_configuration` | Selected model/account entitlement, supported direct Responses capabilities, and matching qualified orchestrator/Pi images |
 
 INFO-level `Pi startup readiness started` and `Pi startup readiness completed` include Turn/Session identity, budget, duration, and safe outcome after RPC and durable Session preparation.
@@ -132,10 +138,10 @@ Authenticated gateway rejections emit `MCP request rejected` for envelope, initi
 Pre-dispatch failures can lack a tool name, and arbitrary submitted names are never logged.
 Join repeated calls by Turn and `diagnostic_call_id`.
 One rejection emits one entry; a failed read emits one execution entry and, if recording fails too, a `read_recording` entry sharing the ID.
-The generic tool error adds no duplicate rejection entry.
+The tool error that the agent gets adds no duplicate rejection entry.
 `duration_ms` measures from authentication to each event, so the later entry can be larger.
 
-Agent-facing read errors and `tool_invocations.last_error` remain generic for reads.
+`tool_invocations.last_error` is generic for every read, and so is what the agent sees of a failed GitHub read, except a CI diagnostic; `get_plan` and `list_work_items` tell the agent what to do ([decision 0114](../decisions/0114-show-agents-the-refusals-of-omnigrex.md)).
 Diagnostics exclude arguments, response bodies, review text, and raw dependency errors.
 Runtime-local calls and gateway diagnostic IDs have no guaranteed mapping.
 Calls never reaching the gateway and authentication failures without trusted registration scope remain blind spots.
@@ -239,13 +245,16 @@ Restore availability of that exact historical image and canonical ledger contrac
 ## Clarification request rejected without publication
 
 A successful MCP transport with `status: rejected` and `publication: not_applied` means that request did not publish a new question round and is not terminal waiting intent.
+A question round is published in the Work Item's conversation; its comment on the Linked Issue follows through [mirroring](../reference/repository-configuration.md#mirroring-to-the-linked-issue), so a missing comment is no sign of a rejected request.
 The durable operation-specific receipt contains a canonical reason and bounded structural position, not human source bodies.
-For `correct_arguments_new_operation`, the agent should repair its arguments using the existing conversation, preserving exact question bodies or using explicit replacement identities.
+For `correct_arguments_new_operation`, the agent should repair its arguments using the existing conversation, preserving the exact bodies, options, and recommendations of its questions or using explicit replacement identities.
+For `question_shows_credential`, the agent should instead remove the credential from the question at `question_index`, with its options, or from the introduction when that is 0; the question may keep its identity unless the identity shows it.
+`option_limit_exceeded`, `invalid_option_id`, `invalid_option_label`, `duplicate_option`, and `unknown_recommended_option` name what is wrong with the options of the question at `question_index`, counted from 1.
 Do not request another sufficient human answer, approve a technical retry, or repair the database for this condition.
 Identical-operation replay returns the same rejection, not a corrected publication attempt.
 
-`earlier_publication_unsettled` with `reconcile_prior_operation` is different: only the new request is proven not applied; the earlier operation still needs exact-operation/artifact reconciliation.
-An absent comment or omitted history does not settle it, and a fresh request cannot bypass the fence.
+`earlier_publication_unsettled` with `reconcile_prior_operation` is different: only the new request is proven not applied; the earlier operation still needs exact-operation reconciliation.
+An absent comment on the Issue or omitted history does not settle it, and a fresh request cannot bypass the fence.
 Use the existing [Human Handoff recovery procedure](../users/human-handoffs.md) when normal recovery cannot establish the earlier outcome.
 Unexpected tool errors and ambiguous commits are not rejection receipts and retain conservative recovery behavior.
 These contracts do not authorize production state edits or automatic reactivation of historical Work Items.

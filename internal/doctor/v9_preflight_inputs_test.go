@@ -18,7 +18,7 @@ func notesStage(input string) string {
 	return `  notes:
     profile: developer
     instructions: Write release notes for the Change Proposal.
-    inputs: [issue, ` + input + `]
+    inputs: [work_item, ` + input + `]
     triggers:
       - github_label: work:notes
     outcomes:

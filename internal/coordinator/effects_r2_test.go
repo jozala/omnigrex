@@ -100,13 +100,13 @@ func newSkewedHarness(t *testing.T, skew time.Duration) *skewedHarness {
 	h.github = &deadlineGitHub{GitHub: h.config.Provider.GitHub, items: h.created, now: h.clock.now}
 	config := h.config
 	credential := config.Provider.Credential
-	config.Provider.Credential = func(ctx context.Context, owner, repository string) (string, error) {
+	config.Provider.Credential = func(ctx context.Context, owner, repository string, id int64) (string, error) {
 		if h.items.inSkewedTry() {
 			h.mutex.Lock()
 			h.credentials++
 			h.mutex.Unlock()
 		}
-		return credential(ctx, owner, repository)
+		return credential(ctx, owner, repository, id)
 	}
 	config.Core.Repositories.WorkItems, config.Provider.GitHub, config.Core.Now = h.created, h.github, h.clock.now
 	var err error

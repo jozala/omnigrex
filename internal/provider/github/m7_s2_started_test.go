@@ -1,12 +1,10 @@
 package github_test
 
-// M7 slice S2 (M7-Q40, Q64, Q72): the GitHub provider's side of relating
-// Started Work Items. A Started Work Item's Issue shows a "Depends on #N"
-// line for each Work Item it depends on, which counts toward the size that
-// CheckStart checks; it is shown as a sub-issue of the Source Issue by its
-// Issue ID; and the report on a closed Source Issue links the Started Work
-// Items that stay open, once under its key, a refused comment being
-// permanent.
+// M7 slice S2 (M7-Q40, Q64, Q72) as UI-Q33 and UI-Q37 leave it: the GitHub
+// provider nests the Issue of a Work Item that a Workflow created under the
+// Issue of its source, by its ID; the report on a closed Source Issue names the
+// Started Work Items that stay open, once under its key, a refused comment being
+// permanent; and CheckStart refuses a body that no Issue could hold.
 
 import (
 	"context"
@@ -14,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +31,11 @@ type startedGitHub struct {
 	subIssues []string
 	comments  []githubapi.IssueComment
 	err       error
+	nested    bool
+}
+
+func (github *startedGitHub) HasSubIssue(context.Context, string, string, string, int, int64) (bool, error) {
+	return github.nested, nil
 }
 
 func (github *startedGitHub) AddSubIssue(_ context.Context, credential, owner, repository string, number int, subIssue int64) error {
@@ -73,40 +77,52 @@ var startedRepository = githubprovider.Repository{ID: 9123, Owner: "acme", Name:
 
 func issueReference(t *testing.T, id, number int64) integration.WorkItemReference {
 	t.Helper()
-	reference, err := githubprovider.NewSubject(startedRepository, githubprovider.Issue{ID: id, Number: number}).Reference()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return reference
-}
-
-func TestNestStartedWorkItemAddsItsIssueAsASubIssueByID(t *testing.T) {
-	t.Parallel()
-	github := &startedGitHub{}
-	provider := startedProvider(t, github)
-	link := integration.StartedLink{Source: issueReference(t, 7001, 1), Key: "S1", Workflow: "slice", Started: issueReference(t, 7002, 2)}
-	if err := provider.NestStartedWorkItem(t.Context(), link); err != nil {
-		t.Fatalf("NestStartedWorkItem() error = %v", err)
-	}
-	if want := []string{"installation-token acme/widgets#1 <- 7002"}; strings.Join(github.subIssues, "\n") != strings.Join(want, "\n") {
-		t.Errorf("sub-issues added = %q, want %q", github.subIssues, want)
-	}
-	github.err = &githubapi.APIError{StatusCode: http.StatusForbidden, Message: "Resource not accessible by integration"}
-	if err := provider.NestStartedWorkItem(t.Context(), link); err == nil || !strings.Contains(err.Error(), "add Issue #2 as a sub-issue of Issue #1") {
-		t.Errorf("NestStartedWorkItem() of a refused sub-issue error = %v, want it to name both Issues", err)
+	return integration.WorkItemReference{
+		ID: fmt.Sprintf("work-item-%d", id), Number: number + 10, Repository: startedRepository, Issue: githubprovider.Issue{ID: id, Number: number},
 	}
 }
 
-func TestReportOpenStartedLinksTheOpenStartedWorkItemsOnce(t *testing.T) {
+// An Issue is nested by its ID. GitHub refuses one that is nested already with
+// the status of any other refusal, so only then its sub-issues are read.
+func TestNestIssueAddsTheIssueAsASubIssueOnce(t *testing.T) {
+	t.Parallel()
+	parent := githubprovider.Issue{ID: 7001, Number: 1}
+	unprocessable := &githubapi.APIError{StatusCode: http.StatusUnprocessableEntity, Message: "Validation Failed"}
+	for name, test := range map[string]struct {
+		refused          error
+		nested           bool
+		fails, isLasting bool
+	}{
+		"it is nested now":           {},
+		"an earlier try nested it":   {refused: unprocessable, nested: true},
+		"GitHub refuses it":          {refused: unprocessable, fails: true, isLasting: true},
+		"the App may not nest it":    {refused: &githubapi.APIError{StatusCode: http.StatusForbidden}, nested: true, fails: true},
+		"GitHub is not available":    {refused: &githubapi.APIError{StatusCode: http.StatusBadGateway}, nested: true, fails: true},
+		"the source's Issue is gone": {refused: &githubapi.APIError{StatusCode: http.StatusNotFound}, fails: true, isLasting: true},
+	} {
+		github := &startedGitHub{err: test.refused, nested: test.nested}
+		err := startedProvider(t, github).NestIssue(t.Context(), issueReference(t, 7002, 2), parent)
+		if (err != nil) != test.fails || errors.Is(err, integration.ErrPermanent) != test.isLasting {
+			t.Errorf("%s: NestIssue() = %v, want a failure: %t, for good: %t", name, err, test.fails, test.isLasting)
+		}
+		if err != nil && !strings.Contains(err.Error(), "add Issue #2 as a sub-issue of Issue #1") {
+			t.Errorf("%s: NestIssue() = %v, want both Issues named", name, err)
+		}
+		if want := []string{"installation-token acme/widgets#1 <- 7002"}; !slices.Equal(github.subIssues, want) {
+			t.Errorf("%s: sub-issues added = %q, want %q", name, github.subIssues, want)
+		}
+	}
+}
+
+func TestReportOpenStartedNamesTheOpenStartedWorkItemsOnce(t *testing.T) {
 	t.Parallel()
 	github := &startedGitHub{}
 	provider := startedProvider(t, github)
-	report := integration.OpenStartedReport{Key: "act.1.1:started.1:0", Source: issueReference(t, 7001, 1), Open: []integration.StartedLink{
-		{Key: "S1", Workflow: "slice", Started: issueReference(t, 7002, 2)},
-		{Key: "S3", Workflow: "feature", Started: issueReference(t, 7004, 4)},
+	report := integration.OpenStartedReport{Key: "act.1.1:started.1:0", Source: issueReference(t, 7001, 1), Open: []integration.OpenStarted{
+		{Number: 12, Key: "S1", Workflow: "slice"}, {Number: 14, Key: "S3", Workflow: "feature"},
 	}}
 	for range 2 {
-		if err := provider.ReportOpenStarted(t.Context(), report); err != nil {
+		if _, err := provider.ReportOpenStarted(t.Context(), report); err != nil {
 			t.Fatalf("ReportOpenStarted() error = %v", err)
 		}
 	}
@@ -114,7 +130,7 @@ func TestReportOpenStartedLinksTheOpenStartedWorkItemsOnce(t *testing.T) {
 		t.Fatalf("comments = %+v, want one: the report is posted once under its key", github.comments)
 	}
 	body := github.comments[0].Body
-	for _, want := range []string{"- #2, `S1` in the Workflow `slice`", "- #4, `S3` in the Workflow `feature`", "stay open", "closes none of the Work Items"} {
+	for _, want := range []string{"- W-12, `S1` in the Workflow `slice`", "- W-14, `S3` in the Workflow `feature`", "stay open", "closes none of the Work Items"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the report %q does not say %q", body, want)
 		}
@@ -124,21 +140,21 @@ func TestReportOpenStartedLinksTheOpenStartedWorkItemsOnce(t *testing.T) {
 	}
 
 	refused := &startedGitHub{err: &githubapi.APIError{StatusCode: http.StatusUnprocessableEntity, Message: "Validation Failed"}}
-	if err := startedProvider(t, refused).ReportOpenStarted(t.Context(), report); !errors.Is(err, integration.ErrPermanent) {
+	if _, err := startedProvider(t, refused).ReportOpenStarted(t.Context(), report); !errors.Is(err, integration.ErrPermanent) {
 		t.Errorf("ReportOpenStarted() on a Source Issue that refuses comments error = %v, want ErrPermanent", err)
 	}
 	unavailable := &startedGitHub{err: &githubapi.APIError{StatusCode: http.StatusBadGateway, Message: "Bad Gateway"}}
-	if err := startedProvider(t, unavailable).ReportOpenStarted(t.Context(), report); err == nil || errors.Is(err, integration.ErrPermanent) {
+	if _, err := startedProvider(t, unavailable).ReportOpenStarted(t.Context(), report); err == nil || errors.Is(err, integration.ErrPermanent) {
 		t.Errorf("ReportOpenStarted() on an unavailable GitHub error = %v, want a failure that a retry may cure", err)
 	}
 }
 
-// The "Depends on #N" lines count toward the size of the new Issue's body,
-// which is refused, never cut, when it would not publish whole.
-func TestCheckStartCountsTheDependsOnLines(t *testing.T) {
+// A body that its Issue could not publish whole, beside what Omnigrex adds there,
+// is refused and never cut.
+func TestCheckStartRefusesABodyThatItsIssueCannotHold(t *testing.T) {
 	t.Parallel()
 	provider := startedProvider(t, &startedGitHub{})
-	start := integration.WorkItemStart{Source: issueReference(t, 7001, 1), Key: "S3", Body: strings.Repeat("a", githubapi.MaxPostedBodyLength)}
+	start := integration.WorkItemStart{Body: strings.Repeat("a", githubapi.MaxPostedBodyLength)}
 	reason := provider.CheckStart(start)
 	size := regexp.MustCompile(`publish it in (\d+) bytes`).FindStringSubmatch(reason)
 	if size == nil {
@@ -149,8 +165,8 @@ func TestCheckStartCountsTheDependsOnLines(t *testing.T) {
 	if reason := provider.CheckStart(start); reason != "" {
 		t.Fatalf("CheckStart() of a body that fits exactly = %q, want it accepted", reason)
 	}
-	start.DependsOn = []integration.WorkItemReference{issueReference(t, 7002, 2)}
+	start.Body += "a"
 	if reason := provider.CheckStart(start); !strings.Contains(reason, "the body is too large") {
-		t.Errorf("CheckStart() of the same body with a Depends on line = %q, want it refused as too large", reason)
+		t.Errorf("CheckStart() of one byte more = %q, want it refused as too large", reason)
 	}
 }

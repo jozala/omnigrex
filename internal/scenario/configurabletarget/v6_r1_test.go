@@ -60,7 +60,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -78,7 +78,7 @@ const (
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -89,7 +89,7 @@ const (
   follow_up:
     profile: developer
     instructions: Check the Change Proposal once more.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -168,9 +168,10 @@ func TestAnAnswerAcceptedBeforeTheWaitContinuesTheActivationAtOnce(t *testing.T)
 		if labels := projectedIssue(t, run.Effects()).Labels; !slices.Equal(labels, []string{completedLabel, bindingLabelX}) {
 			t.Errorf("Issue labels = %q, want %s and the binding", labels, completedLabel)
 		}
-		wantClasses := []string{developerBot + " omnigrex", baseline.Maintainer + " unmarked", developerBot + " omnigrex"}
-		if got := commentClasses(t, run); !slices.Equal(got, wantClasses) {
-			t.Errorf("Issue comments = %q, want the question, the answer, and its one receipt", got)
+		// The question is mirrored on its own (UI-Q41), here after the answer.
+		wantClasses := []string{baseline.Maintainer + " unmarked", developerBot + " omnigrex", developerBot + " omnigrex"}
+		if got := commentClasses(t, run); !slices.Equal(got, wantClasses) || len(developerComments(t, run, "## Questions")) != 1 {
+			t.Errorf("Issue comments = %q, want the answer, its one receipt, and the one question", got)
 		}
 	})
 }

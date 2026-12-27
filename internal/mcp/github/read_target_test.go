@@ -14,7 +14,7 @@ func TestPublicationReadTargetValidatesExactEvidenceChain(t *testing.T) {
 	const first = "1123456789abcdef0123456789abcdef01234567"
 	const final = "2123456789abcdef0123456789abcdef01234567"
 	scope := TurnScope{ToolScope: mcp.ToolScope{AgentTurnID: "turn", ExecutionEpoch: 2}, Scope: Scope{Role: role.Developer,
-		Repository: RepositoryScope{ID: 123, Owner: "acme", Name: "widgets"}, Branch: "omnigrex/issue-115", DefaultBranch: "main", HeadSHA: base}}
+		Repository: RepositoryScope{ID: 123, Owner: "acme", Name: "widgets"}, Branch: "omnigrex/w-115", DefaultBranch: "main", HeadSHA: base}}
 	publish := func(number int64, before, after string) PublicationRecord {
 		raw, _ := json.Marshal(map[string]any{"head": after, "branch": scope.Branch, "changed": before != after})
 		return PublicationRecord{MutationReservation: mcp.MutationReservation{ID: "publish", Provenance: mcp.MutationProvenance{AgentTurnID: scope.AgentTurnID, ExecutionEpoch: 2},
@@ -23,7 +23,7 @@ func TestPublicationReadTargetValidatesExactEvidenceChain(t *testing.T) {
 	}
 	open := PublicationRecord{MutationReservation: mcp.MutationReservation{ID: "open", Provenance: mcp.MutationProvenance{AgentTurnID: scope.AgentTurnID, ExecutionEpoch: 2},
 		ToolName: mcp.ToolOpenPR, State: mcp.MutationSucceeded, Metadata: mcp.MutationMetadata{ExternalService: "github", ExternalResourceID: "123:" + scope.Branch + ":main", ExpectedSHA: first},
-		Result: json.RawMessage(`{"version":1,"repository_id":123,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"omnigrex/issue-115","status":"OPEN","pull_request_id":456,"node_id":"PR_456","number":23,"html_url":"https://github.test/pull/23","head_sha":"` + first + `"}`)}, InvocationNumber: 2}
+		Result: json.RawMessage(`{"version":1,"repository_id":123,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"omnigrex/w-115","status":"OPEN","pull_request_id":456,"node_id":"PR_456","number":23,"html_url":"https://github.test/pull/23","head_sha":"` + first + `"}`)}, InvocationNumber: 2}
 	backend := &Provider{}
 	chain := []PublicationRecord{publish(1, base, first), open, publish(3, first, final)}
 	target, err := backend.resolvePublicationRead(scope, chain)
@@ -51,7 +51,7 @@ func TestPublicationReadTargetValidatesExactEvidenceChain(t *testing.T) {
 			s.PullRequest = &PullRequestScope{ID: 999, Number: 99}
 		}},
 		{"unrelated PR head", func(_ *TurnScope, m []PublicationRecord) {
-			m[1].Result = json.RawMessage(`{"version":1,"repository_id":123,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"omnigrex/issue-115","status":"OPEN","pull_request_id":456,"node_id":"PR_456","number":23,"html_url":"https://github.test/pull/23","head_sha":"` + base + `"}`)
+			m[1].Result = json.RawMessage(`{"version":1,"repository_id":123,"repository_owner":"acme","repository_name":"widgets","base_ref":"main","base_sha":"0123456789abcdef0123456789abcdef01234567","head_ref":"omnigrex/w-115","status":"OPEN","pull_request_id":456,"node_id":"PR_456","number":23,"html_url":"https://github.test/pull/23","head_sha":"` + base + `"}`)
 		}},
 	}
 	for _, test := range tests {

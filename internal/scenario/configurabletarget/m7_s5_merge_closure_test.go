@@ -135,8 +135,9 @@ func TestMergeStageKeepsMergedWhenTheMergeClosesTheIssueDuringBranchDeletion(t *
 }
 
 // The merge's closure of the Issue that arrives after the merge Stage
-// recorded merged, while the comment of merged still waits for a retry,
-// completes the Attempt that merged ends, and the comment still posts.
+// recorded merged, while the comment of merged still waits for a retry, ends
+// nothing: the Attempt that merged ends is COMPLETED, the comment still posts,
+// and the Work Item is closed after it (UI-Q30).
 func TestMergeStageCompletesWhenTheIssueClosesWhileMergedStillComments(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -148,13 +149,16 @@ func TestMergeStageCompletesWhenTheIssueClosesWhileMergedStillComments(t *testin
 		run.Step()
 
 		item := mustRead(t, read)
-		if hits() != 1 || !item.Closed || len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
-			t.Fatalf("after the failed comment (%d tries): closed %t, Attempts %s; want it closed with its Attempt COMPLETED", hits(), item.Closed, described(item.Attempts))
+		if hits() != 1 || item.Closed || len(item.Attempts) != 1 || item.Attempts[0].State != repository.AttemptCompleted {
+			t.Fatalf("after the failed comment (%d tries): closed %t, Attempts %s; want it open with its Attempt COMPLETED", hits(), item.Closed, described(item.Attempts))
 		}
 		settle(run)
 		wantMergedOnce(t, run, read, *approved)
 		if bodies := omnigrexCommentBodies(t, run); !slices.ContainsFunc(bodies, func(body string) bool { return strings.Contains(body, mergedComment) }) {
 			t.Errorf("Omnigrex comments = %q, want the comment of merged", bodies)
+		}
+		if item := mustRead(t, read); !item.Closed {
+			t.Error("Work Item is open after the comment of merged, want it closed")
 		}
 	})
 }
@@ -212,14 +216,43 @@ func TestMergeStageIsCancelledWhenAHumanClosesTheIssue(t *testing.T) {
 }
 
 // A merge whose response GitHub lost, on a Pull Request whose merge closes
-// no Issue, waits for the next poll, which finds the Change Proposal merged
-// at the approved head, deletes its head branch, and decides merged without
-// merging again; the Issue stays open.
+// no Issue, is found by the next poll, which the merge's own event makes due
+// (UI-Q30): it finds the Change Proposal merged at the approved head, deletes
+// its head branch, and decides merged without merging again. Omnigrex then
+// closes the Work Item and its Issue.
 func TestMergeStageCompletesALostMergeWhoseIssueStaysOpen(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := mergeRun(t, target)
 		run.GitHub().KeepReferencedIssuesOpen()
+		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: mergePath, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
+		scriptProposal(run)
+		approved := approveWith(run)
+		run.AddLabel(maintainer, issue, bindingLabelX)
+		run.Step()
+
+		wantMergedAt(t, run, *approved)
+		if got := merges(run); len(got) != 1 {
+			t.Errorf("merge calls = %+v, want exactly one", got)
+		}
+		attempt := wantCompleted(t, run, read)
+		merge := activationsOf(attempt, "merge")
+		if len(merge) != 1 || merge[0].Outcome != "merged" || !strings.Contains(merge[0].OutcomeSummary, "was merged at") {
+			t.Errorf("merge activations = %+v, want merged with a summary that does not claim the merge method", merge)
+		}
+		if item := mustRead(t, read); !item.Closed || issueState(run) != "closed" {
+			t.Errorf("Work Item closed %t, Issue %s, want both closed", item.Closed, issueState(run))
+		}
+	})
+}
+
+// The same for a Workflow with close_on_merge: false: the merge's event does
+// nothing, so the scheduled poll alone finds the merge at the approved head. The
+// Work Item and its Issue stay open.
+func TestMergeStageFindsALostMergeWithItsNextPoll(t *testing.T) {
+	t.Parallel()
+	onReadableTargets(t, func(t *testing.T, target readableTarget) {
+		run, maintainer, issue, read := readableRun(t, target, workflowFile(keptOpen(mergeWorkflow)))
 		run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodPut, Path: mergePath, Status: http.StatusBadGateway, AfterApply: true, Times: 1})
 		scriptProposal(run)
 		approved := approveWith(run)
@@ -410,9 +443,6 @@ func TestMergeStageCancelsWhenThePullRequestCannotBeReadAfterTheIssueClosed(t *t
 
 		unreadable := run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2", Status: http.StatusBadGateway, Times: -1})
 		if err := run.GitHub().MergePullRequest(maintainer, pullRequest); err != nil {
-			t.Fatal(err)
-		}
-		if err := run.GitHub().CloseIssue(maintainer, issue); err != nil {
 			t.Fatal(err)
 		}
 		run.Step()

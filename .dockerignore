@@ -15,3 +15,7 @@ website/*
 !website/scripts/
 website/scripts/*
 !website/scripts/deploy.sh
+# The images build the application themselves.
+internal/ui/application/dist
+ui/test-results
+ui/playwright-report

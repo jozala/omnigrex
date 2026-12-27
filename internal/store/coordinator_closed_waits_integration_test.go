@@ -26,6 +26,7 @@ func storeWaiting(t *testing.T, repositories repository.Repositories, item repos
 	declared := item.Clone()
 	activation := &declared.Attempts[0].Activations[0]
 	activation.Outcome, activation.OutcomeSummary, activation.OutcomeOperation = "needs_input", "Which greeting?", "operation-ask"
+	declared.DeclaredAt = time.Now()
 	declared, err := repositories.WorkItems.Save(ctx, declared)
 	if err != nil {
 		t.Fatalf("record the declaration: %v", err)
@@ -53,7 +54,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -81,7 +82,7 @@ func clarifyingWorkItem(t *testing.T, repositories repository.Repositories) repo
 		t.Fatalf("Put() error = %v", err)
 	}
 	created, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{
-		ID: "work-item-1", Subject: []byte(`{"integration":"github","issue_id":1001,"repository_id":9123}`), Workflow: "x",
+		ID: "work-item-1", Repository: storedRepository, Issue: repository.LinkedIssue{ID: 1001, Number: 1}, Texts: storedTexts(), Workflow: "x",
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: clarifyingSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive,
 			Activations: []repository.Activation{{

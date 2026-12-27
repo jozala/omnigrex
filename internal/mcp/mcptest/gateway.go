@@ -47,6 +47,7 @@ type Scope struct {
 	AgentProfileName     string
 	Model                string
 	Repository           mcpgithub.RepositoryScope
+	WorkItem             string
 	Issue                mcpgithub.IssueScope
 	PullRequest          *mcpgithub.PullRequestScope
 	Branch               string
@@ -66,8 +67,9 @@ func ValidScope(now time.Time) Scope {
 		Role:             role.Developer,
 		AgentProfileName: "implementation-specialist",
 		Repository:       mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
+		WorkItem:         "W-7",
 		Issue:            mcpgithub.IssueScope{ID: 456, Number: 12},
-		Branch:           "omnigrex/issue-12",
+		Branch:           "omnigrex/w-7",
 		DefaultBranch:    "main",
 		HeadSHA:          HeadSHA,
 		AllowedTools:     BuiltinRoleGrant(role.Developer),

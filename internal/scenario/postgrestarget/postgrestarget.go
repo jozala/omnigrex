@@ -160,12 +160,9 @@ type target struct {
 	// coordinator's clock and move back with the persisted times.
 	github  *fakegithub.Server
 	adapter *configurabletarget.Adapter
-	// executions is the production binding of the coordinator's claimed
-	// Turns and recovered mutations.
-	executions store.CoordinatorExecutions
-	runtime    *scriptedagent.Runtime
-	handler    http.Handler
-	workers    []scenario.Worker
+	runtime *scriptedagent.Runtime
+	handler http.Handler
+	workers []scenario.Worker
 
 	mutex      sync.Mutex
 	receipts   []scenario.Receipt
@@ -204,7 +201,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, err
 	}
-	api, err := githubapi.NewAPIClient(faultyGitHub{doer: http.DefaultClient, probe: probe}, environment.GitHub.URL())
+	api, err := githubapi.NewAPIClient(faultyGitHub{doer: environment.GitHub.Client(), probe: probe}, environment.GitHub.URL())
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: GitHub API client: %w", err)
 	}
@@ -263,19 +260,19 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	inbox := database.WebhookInbox()
 	repositories := database.CoordinatorRepositories()
 	repositories.WorkItems = faultyWorkItems{WorkItems: repositories.WorkItems, probe: probe}
+	repositories.Collaboration = probe.wrapped(repositories.Collaboration)
 	repositories.StartedWorkItems = faultyStartedWorkItems{StartedWorkItems: repositories.StartedWorkItems, probe: probe}
 	built.adapter, err = configurabletarget.NewAdapter(configurabletarget.Platform{
 		Repositories: repositories, Inbox: inbox,
 		Sessions: database.CoordinatorSessions(scriptedProfile), Retention: faultyRetention{Retention: database.CoordinatorRetention(), probe: probe},
 		Turns: admittingRequests{TurnRequests: database.TurnRequests(), target: built}, Results: database.ResultDeliveries(),
-		Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token,
+		Exhaustions: database.Exhaustions(), Route: coordinator.ResultRoute, Gateway: gateway, GitHub: api, Credential: apps.token, Installed: apps.installed,
 		Now: platformNow, Deployment: environment.Deployment, ProviderCredential: providerCredential,
 	}, observed)
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: coordinator: %w", err)
 	}
-	built.executions = store.CoordinatorExecutions{Coordinator: built.adapter.Coordinator()}
-	bindings := observedExecutions{CoordinatorExecutions: built.executions, probe: probe}
+	bindings := observedExecutions{target: built, probe: probe}
 
 	launcher, err := turnexecution.NewLauncher(turnexecution.LauncherConfig{
 		Registry: runtimeRegistry, Workspace: runtime, Gateway: gateway, States: runtime, Execution: runtime,
@@ -285,7 +282,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return nil, fmt.Errorf("postgrestarget: Runtime Process Launcher: %w", err)
 	}
 	executions, err := turnexecution.NewExecutionWorker(turnexecution.ExecutionWorkerDependencies{
-		Turns: database.TurnSource(bindings), Launcher: launcher, Workspace: runtime,
+		Turns: database.TurnSource(bindings), Launcher: launcher, Workspace: runtime, AgentEventSink: built.adapter.AgentEvents(),
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: claimOwner + ":execute-agent-turn", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
 		IdlePollInterval: pollInterval, TurnTimeout: time.Hour, CleanupTimeout: 10 * time.Second, ConcurrencyLimit: 1,
@@ -323,6 +320,12 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		return recovered != 0, err
 	}))
 	return built, nil
+}
+
+// executions is the production binding of the claimed Turns and recovered
+// mutations to the coordinator that runs now (configurabletarget.Intake.Restart).
+func (target *target) executions() store.CoordinatorExecutions {
+	return store.CoordinatorExecutions{Coordinator: target.adapter.Coordinator()}
 }
 
 func (target *target) Webhooks() http.Handler { return target.handler }
@@ -476,16 +479,24 @@ type appCredentials struct {
 	client *githubapi.APIClient
 }
 
-func (apps appCredentials) token(ctx context.Context, slug string) (string, error) {
+func (apps appCredentials) token(ctx context.Context, slug string, repositoryID int64) (string, error) {
+	var repositoryIDs []int64
+	if repositoryID != 0 {
+		repositoryIDs = []int64{repositoryID}
+	}
 	app, found := apps.github.App(slug)
 	if !found {
 		return "", fmt.Errorf("postgrestarget: unknown App %q", slug)
 	}
-	minted, err := apps.client.CreateInstallationToken(ctx, apps.github.AppJWT(slug), app.InstallationID)
+	minted, err := apps.client.CreateInstallationToken(ctx, apps.github.AppJWT(slug), app.InstallationID, repositoryIDs...)
 	if err != nil {
 		return "", err
 	}
 	return minted.Token, nil
+}
+
+func (apps appCredentials) installed(ctx context.Context) (githubapi.InstalledRepositories, error) {
+	return apps.client.InstalledRepositories(ctx, apps.github.AppJWT(scenario.DeveloperApp))
 }
 
 func (apps appCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {
@@ -496,10 +507,14 @@ func (apps appCredentials) ReviewerCredential(ctx context.Context, repository mc
 	return apps.repositoryToken(ctx, repository, scenario.ReviewerApp)
 }
 
-// repositoryToken mints a token only for the scenario repository.
+func (appCredentials) ReviewerLogin(context.Context) (string, error) {
+	return scenario.ReviewerApp + "[bot]", nil
+}
+
+// repositoryToken mints a token only for a repository of the fake GitHub.
 func (apps appCredentials) repositoryToken(ctx context.Context, repository mcpgithub.RepositoryScope, slug string) (string, error) {
-	if repository.Owner != scenario.Owner || repository.Name != scenario.Repository {
+	if !apps.github.HasRepository(repository.Owner, repository.Name) {
 		return "", fmt.Errorf("postgrestarget: no installation on repository %s/%s", repository.Owner, repository.Name)
 	}
-	return apps.token(ctx, slug)
+	return apps.token(ctx, slug, repository.ID)
 }

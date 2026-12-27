@@ -20,8 +20,8 @@
 // recovery (integration.Provider); and it uses the Work Item and snapshot
 // repositories, the execution platform's Turn requests and result
 // deliveries, the MCP gateway, and the Agent Session provisioning of the
-// platform binding. It imports no provider package: a Work Item's subject,
-// Change Proposal, and provider states are opaque to it.
+// platform binding. It imports no provider package: a Work Item's
+// Change Proposal reference and provider states are opaque to it.
 package coordinator
 
 import (
@@ -30,6 +30,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/agentinstructions"
@@ -125,9 +127,13 @@ type Config struct {
 	// triggers to the core (Receive). Its Definition provider declares the
 	// presentation labels that every Attempt records until V12.
 	Provider integration.Provider
-	Sessions Sessions
-	Turns    turnexecution.TurnRequests
-	Results  turnexecution.ResultDeliveries
+	// CollaborationOff turns GitHub collaboration off (UI-Q13): the
+	// core treats every Work Item as one without a Linked Issue (issueOf), and
+	// asks for nothing to be written to one.
+	CollaborationOff bool
+	Sessions         Sessions
+	Turns            turnexecution.TurnRequests
+	Results          turnexecution.ResultDeliveries
 	// Exhaustions are the platform's exhaustion notices of the irreversible
 	// Jobs of the route's Turn requests, which the coordinator reports as
 	// safety reports (ReportExhaustions, decision 0074); a platform without
@@ -185,8 +191,16 @@ type Coordinator struct {
 	// resumptions backs off the Work Items whose resumption failed in the
 	// effect worker.
 	resumptions *resumptionBackoff
-	// completion is the effect worker's completion of Started Work Items.
-	completion *startCompletion
+	// activity is what goes on now, for the UI.
+	activity *activity
+	// finding is held while FindRepositories runs, and guards foundAt, when it last
+	// succeeded, or the zero time after a failure.
+	finding sync.Mutex
+	foundAt time.Time
+	// gaps are the owners of whom the stored list may lack repositories, since
+	// FindRepositories could not read theirs. It is nil until this process listed
+	// them, and changes only while finding is held.
+	gaps atomic.Pointer[[]integration.UnreadRepositories]
 }
 
 // New validates config and returns the coordinator.
@@ -217,7 +231,7 @@ func New(config Config) (*Coordinator, error) {
 		definitions: definition.NewLoader(config.Policies, config.Provider.DefinitionProvider()),
 		profiles:    agentprofile.NewLoader(config.Policies, config.PathEnvironmentAllowlist...),
 		resumptions: &resumptionBackoff{failed: map[string]resumptionFailure{}},
-		completion:  &startCompletion{backoff: &resumptionBackoff{failed: map[string]resumptionFailure{}}, missed: map[string]time.Time{}, gone: map[string]time.Time{}},
+		activity:    newActivity(config.Repositories),
 	}, nil
 }
 
@@ -227,7 +241,24 @@ func (coordinator *Coordinator) reads(ctx context.Context, delivery string, work
 	return coordinator.config.Provider.Reads(ctx, delivery, workItem)
 }
 
+// issueOf is the Linked Issue of item, or none. While GitHub
+// collaboration is off, no Work Item has one, whatever is stored (UI-Q42).
+func (coordinator *Coordinator) issueOf(item repository.WorkItem) repository.LinkedIssue {
+	if coordinator.config.CollaborationOff {
+		return repository.LinkedIssue{}
+	}
+	return item.Issue
+}
+
+// withoutIssue is why issueOf returns none, for the log.
+func (coordinator *Coordinator) withoutIssue() string {
+	if coordinator.config.CollaborationOff {
+		return "GitHub collaboration is off"
+	}
+	return "the Work Item has no Linked Issue"
+}
+
 // referenceOf is the provider's reference of a stored Work Item.
-func referenceOf(item repository.WorkItem) integration.WorkItemReference {
-	return integration.WorkItemReference{ID: item.ID, Subject: item.Subject}
+func (coordinator *Coordinator) referenceOf(item repository.WorkItem) integration.WorkItemReference {
+	return integration.WorkItemReference{ID: item.ID, Number: item.Number, Repository: item.Repository, Issue: coordinator.issueOf(item)}
 }

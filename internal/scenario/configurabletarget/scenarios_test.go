@@ -28,8 +28,8 @@ import (
 // rejected binding label, rendered by omnigrexMutations.
 var (
 	publication = []string{
-		"PUSH /repos/acme/widgets/git/refs/heads/omnigrex/issue-1 branch=\"omnigrex/issue-1\"",
-		"POST /repos/acme/widgets/pulls base=\"main\" head=\"omnigrex/issue-1\"",
+		"PUSH /repos/acme/widgets/git/refs/heads/omnigrex/w-1 branch=\"omnigrex/w-1\"",
+		"POST /repos/acme/widgets/pulls base=\"main\" head=\"omnigrex/w-1\"",
 	}
 	completion = "POST /repos/acme/widgets/issues/1/labels labels=\"omnigrex:completed\""
 	report     = "POST /repos/acme/widgets/issues/1/comments class=\"omnigrex\""
@@ -182,10 +182,9 @@ func TestInvalidDefinitionNoActivation(t *testing.T) {
 }
 
 // conflicting-binding-labels-rejected: a Work Item bound to Workflow x that
-// gets the binding label of Workflow y, while its Attempt is active and
-// again after it completed, keeps its binding (Q9): each conflicting label
-// is rejected and reported, never used to switch Workflows silently, and no
-// Turn of Workflow y starts.
+// gets the binding label of Workflow y while its Attempt is active keeps its
+// binding (Q9, UI-Q28): the conflicting label is rejected and reported, never
+// used to switch Workflows silently, and no Turn of Workflow y starts.
 func TestConflictingBindingLabelsRejected(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
@@ -201,12 +200,6 @@ func TestConflictingBindingLabelsRejected(t *testing.T) {
 		wantCompletedWalkingSkeleton(t, run)
 		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 1)
 		wantOmnigrexMutations(t, run, append(slices.Clone(publication), removal(bindingLabelY), report, completion)...)
-
-		run.AddLabel(maintainer, issue, bindingLabelY)
-		run.Step()
-		wantCompletedWalkingSkeleton(t, run)
-		wantIssue(t, run, []string{completedLabel, bindingLabelX}, 2)
-		wantOmnigrexMutations(t, run, append(slices.Clone(publication), removal(bindingLabelY), report, completion, removal(bindingLabelY), report)...)
 	})
 }
 
@@ -280,6 +273,7 @@ func wantNoOmnigrexEffect(t *testing.T, run *scenario.Run) {
 
 // wantIssue checks the Work Item Issue's labels and that it has exactly
 // reports Omnigrex comments, all by the Developer App, and no other comment.
+// The mirrored notice of a Human Handoff is one of them (UI-Q33).
 func wantIssue(t *testing.T, run *scenario.Run, labels []string, reports int) {
 	t.Helper()
 	issue := projectedIssue(t, run.Effects())

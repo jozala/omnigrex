@@ -91,7 +91,7 @@ func (*workerTurn) Correlation() session.Correlation {
 }
 
 func (turn *workerTurn) Refresh(ctx context.Context, extension time.Duration) (time.Time, error) {
-	turn.ops.add("heartbeat")
+	operations := turn.ops.add("heartbeat")
 	turn.mutex.Lock()
 	defer turn.mutex.Unlock()
 	if turn.heartbeatCtx == nil {
@@ -103,7 +103,7 @@ func (turn *workerTurn) Refresh(ctx context.Context, extension time.Duration) (t
 		default:
 		}
 	}
-	if turn.heartbeatErrAfterOperation != "" && containsOperation(turn.ops.list(), turn.heartbeatErrAfterOperation) {
+	if turn.heartbeatErrAfterOperation != "" && containsOperation(operations, turn.heartbeatErrAfterOperation) {
 		if turn.heartbeatFailure != nil {
 			close(turn.heartbeatFailure)
 			turn.heartbeatFailure = nil
@@ -675,6 +675,7 @@ type workerFixture struct {
 	connection   *workerConnection
 	workspace    *workerWorkspace
 	subscription turnexecution.SubscriptionAccess
+	events       agentevent.Sink
 	config       turnexecution.ExecutionWorkerConfig
 }
 
@@ -688,7 +689,7 @@ func newWorkerFixture() *workerFixture {
 		},
 		repository: turnexecution.Repository{
 			URL: "https://git.example.test/acme/widgets.git", Credential: launchCredential,
-			DefaultBranch: "trunk", DefaultRevision: launchRevision, InitialBranch: "omnigrex/issue-17",
+			DefaultBranch: "trunk", DefaultRevision: launchRevision, InitialBranch: "omnigrex/w-17",
 		},
 		phaseCredentials: []string{launchCredential},
 		session: session.Record{
@@ -715,6 +716,7 @@ func newWorkerFixture() *workerFixture {
 func (fixture *workerFixture) dependencies() turnexecution.ExecutionWorkerDependencies {
 	return turnexecution.ExecutionWorkerDependencies{
 		Turns: fixture.source, Launcher: fixture.launcher, Workspace: fixture.workspace, Subscription: fixture.subscription,
+		AgentEventSink: fixture.events,
 	}
 }
 

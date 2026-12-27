@@ -25,7 +25,7 @@ stages:
   planning:
     profile: planner
     instructions: Investigate the milestone and write its plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -34,14 +34,15 @@ stages:
   publish_plan:
     kind: repository_publish
     document: plan
-    path: docs/plans/milestone-{issue}.md
-    message: "Add the plan for #{issue}"
+    path: docs/plans/milestone-{work_item}.md
+    message: "Add the plan for {work_item}"
 `
 	if merge {
 		definition += "    merge: {method: squash, deadline: 2h}\n"
 	}
 	return definition + `    triggers:
-      - github_command: publish
+      - omnigrex_action: publish
+        description: Runs publish.
     outcomes:
       published:
         ends_attempt: true

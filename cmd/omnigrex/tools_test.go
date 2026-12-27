@@ -109,3 +109,7 @@ func (unusedCredentials) DeveloperCredential(context.Context, mcpgithub.Reposito
 func (unusedCredentials) ReviewerCredential(context.Context, mcpgithub.RepositoryScope) (string, error) {
 	return "", errors.New("no credential in this test")
 }
+
+func (unusedCredentials) ReviewerLogin(context.Context) (string, error) {
+	return "", errors.New("no App in this test")
+}

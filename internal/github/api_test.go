@@ -515,6 +515,26 @@ func TestAPIClientRejectsCrossOriginPagination(t *testing.T) {
 	}
 }
 
+// GitHub redirects the requests of an Issue that was transferred, so the
+// comments are those of an Issue of another repository.
+func TestAPIClientTellsTheCommentsOfATransferredIssue(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/repos/acme/widgets/issues/17/comments" {
+			http.Redirect(writer, request, "/repositories/2/issues/4/comments", http.StatusMovedPermanently)
+			return
+		}
+		_, _ = fmt.Fprint(writer, `[{"id":501,"node_id":"IC_501","body":"First","html_url":"https://github.test/acme/other/issues/4#issuecomment-501","issue_url":"https://api.github.test/repos/acme/other/issues/4","user":{"id":7,"login":"octocat"},"created_at":"2026-09-03T10:00:00Z","updated_at":"2026-09-03T10:00:00Z"}]`)
+	}))
+	defer server.Close()
+	client, err := githubapi.NewAPIClient(server.Client(), server.URL)
+	if err != nil {
+		t.Fatalf("NewAPIClient() error = %v", err)
+	}
+	if _, err := client.ListIssueComments(context.Background(), "installation-token", "acme", "widgets", 17); !errors.Is(err, githubapi.ErrOtherResource) || !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		t.Errorf("ListIssueComments() error = %v, want ErrOtherResource", err)
+	}
+}
+
 func TestAPIClientRejectsMalformedIssueURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(writer, `{"id":1700,"node_id":"I_1700","number":17,"title":"Issue","state":"open","html_url":"not a URL"}`)
@@ -572,8 +592,9 @@ func TestAPIClientGetsPullRequestAndListsReviewsAcrossAllPages(t *testing.T) {
 	}
 }
 
-// Phase-two V9 (Q17): the review input reads the triggering review and its
-// inline comments, each validated against the request.
+// The record of a review reads the review and its inline comments with their
+// lines and sides, which GitHub tells in the list of the Pull Request's inline
+// comments alone (UI-Q25), from every page of it.
 func TestAPIClientGetsPullRequestReviewAndListsItsComments(t *testing.T) {
 	const headSHA = "0123456789abcdef0123456789abcdef01234567"
 	var server *httptest.Server
@@ -581,18 +602,20 @@ func TestAPIClientGetsPullRequestReviewAndListsItsComments(t *testing.T) {
 		switch request.URL.Path {
 		case "/repos/acme/widgets/pulls/23/reviews/302":
 			_, _ = fmt.Fprintf(writer, `{"id":302,"node_id":"PRR_302","user":{"id":9,"login":"reviewer","type":"User"},"body":"Please revise","state":"CHANGES_REQUESTED","html_url":"https://github.test/acme/widgets/pull/23#pullrequestreview-302","pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","submitted_at":"2026-09-03T11:00:00Z","commit_id":%q}`, headSHA)
-		case "/repos/acme/widgets/pulls/23/reviews/302/comments":
+		case "/repos/acme/widgets/pulls/23/comments":
 			if request.URL.Query().Get("per_page") != "100" {
 				t.Errorf("per_page = %q", request.URL.Query().Get("per_page"))
 			}
+			// The author of the second comment has no account any more.
 			if request.URL.Query().Get("page") == "2" {
-				_, _ = fmt.Fprint(writer, `[{"id":42,"node_id":"PRRC_42","pull_request_review_id":302,"body":"And here.","path":"b.go","line":3,"pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
+				_, _ = fmt.Fprint(writer, `[{"id":43,"node_id":"PRRC_43","pull_request_review_id":303,"body":"Another review's.","path":"a.go","line":1,"original_line":1,"side":"RIGHT","pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":null},`+
+					`{"id":42,"node_id":"PRRC_42","pull_request_review_id":302,"body":"And here.","path":"b.go","line":null,"original_line":3,"side":"LEFT","pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
 				return
 			}
-			writer.Header().Set("Link", fmt.Sprintf(`<%s/repos/acme/widgets/pulls/23/reviews/302/comments?per_page=100&page=2>; rel="next"`, server.URL))
-			_, _ = fmt.Fprint(writer, `[{"id":41,"node_id":"PRRC_41","pull_request_review_id":302,"body":"Rename this.","path":"a.go","line":7,"pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
-		case "/repos/acme/widgets/pulls/23/reviews/303/comments":
-			_, _ = fmt.Fprint(writer, `[{"id":43,"node_id":"PRRC_43","pull_request_review_id":302,"body":"Another review's.","path":"a.go","pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
+			writer.Header().Set("Link", fmt.Sprintf(`<%s/repos/acme/widgets/pulls/23/comments?per_page=100&page=2>; rel="next"`, server.URL))
+			_, _ = fmt.Fprint(writer, `[{"id":41,"node_id":"PRRC_41","pull_request_review_id":302,"body":"Rename this.","path":"a.go","line":7,"original_line":7,"start_line":5,"original_start_line":5,"start_side":"LEFT","side":"RIGHT","pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
+		case "/repos/acme/widgets/pulls/24/comments":
+			_, _ = fmt.Fprint(writer, `[{"id":44,"node_id":"PRRC_44","pull_request_review_id":302,"body":"Another Pull Request's.","path":"a.go","pull_request_url":"https://api.github.test/repos/acme/widgets/pulls/23","user":{"id":9,"login":"reviewer"}}]`)
 		default:
 			http.NotFound(writer, request)
 		}
@@ -614,11 +637,12 @@ func TestAPIClientGetsPullRequestReviewAndListsItsComments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPullRequestReviewComments() error = %v", err)
 	}
-	if len(comments) != 2 || comments[0].Path != "a.go" || *comments[0].Line != 7 || comments[1].Body != "And here." {
+	if len(comments) != 2 || comments[0].Path != "a.go" || *comments[0].OriginalLine != 7 || *comments[0].OriginalStartLine != 5 || comments[0].StartSide != "LEFT" || comments[0].Side != "RIGHT" ||
+		comments[1].Body != "And here." || comments[1].Line != nil || *comments[1].OriginalLine != 3 || comments[1].Side != "LEFT" {
 		t.Errorf("ListPullRequestReviewComments() = %#v", comments)
 	}
-	if _, err := client.ListPullRequestReviewComments(context.Background(), "installation-token", "acme", "widgets", 23, 303); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
-		t.Errorf("ListPullRequestReviewComments() of a comment of another review error = %v, want ErrInvalidAPIResponse", err)
+	if _, err := client.ListPullRequestReviewComments(context.Background(), "installation-token", "acme", "widgets", 24, 302); !errors.Is(err, githubapi.ErrInvalidAPIResponse) {
+		t.Errorf("ListPullRequestReviewComments() with a comment of another Pull Request error = %v, want ErrInvalidAPIResponse", err)
 	}
 	if _, err := client.GetPullRequestReview(context.Background(), "installation-token", "acme", "widgets", 23, 404); err == nil {
 		t.Error("GetPullRequestReview() of a missing review succeeded")
@@ -1505,7 +1529,7 @@ func TestAPIClientOpensLinkedPullRequestAndCreatesMarkedComments(t *testing.T) {
 				Base  string `json:"base"`
 			}
 			decodeRequestJSON(t, request, &body)
-			wantBody := "Implements API primitives.\n\nCloses #17\n\n" + marker
+			wantBody := "Implements API primitives.\n\nWork Item: W-5\n\nCloses #17\n\n" + marker
 			if body.Title != "Implement GitHub primitives" || body.Body != wantBody || body.Head != "feature/github-api" || body.Base != "main" {
 				t.Errorf("open Pull Request body = %#v", body)
 			}
@@ -1542,7 +1566,7 @@ func TestAPIClientOpensLinkedPullRequestAndCreatesMarkedComments(t *testing.T) {
 	}
 
 	pullRequest, err := client.OpenPullRequest(context.Background(), "installation-token", "acme", "widgets", githubapi.OpenPullRequestRequest{
-		Title: "Implement GitHub primitives", Body: "Implements API primitives.", Head: "feature/github-api", Base: "main", IssueNumber: 17, Marker: marker,
+		Title: "Implement GitHub primitives", Body: "Implements API primitives.", Head: "feature/github-api", Base: "main", WorkItem: "W-5", IssueNumber: 17, Marker: marker,
 	})
 	if err != nil || pullRequest.Number != 23 || pullRequest.Head.SHA != headSHA {
 		t.Fatalf("OpenPullRequest() = %#v, %v", pullRequest, err)
@@ -1745,10 +1769,10 @@ func TestAPIClientRejectsInvalidRequestsAsPermanentConfigurationErrors(t *testin
 			},
 		},
 		{
-			name:  "Pull Request without linked Issue",
+			name:  "Pull Request with a negative Issue number",
 			cause: githubapi.ErrInvalidIssueNumber,
 			call: func() error {
-				_, err := client.OpenPullRequest(context.Background(), "token", "acme", "widgets", githubapi.OpenPullRequestRequest{Title: "title", Head: "feature", Base: "main"})
+				_, err := client.OpenPullRequest(context.Background(), "token", "acme", "widgets", githubapi.OpenPullRequestRequest{Title: "title", Head: "feature", Base: "main", IssueNumber: -1})
 				return err
 			},
 		},

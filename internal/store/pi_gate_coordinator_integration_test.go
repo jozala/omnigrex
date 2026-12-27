@@ -64,7 +64,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the controlled Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -87,7 +87,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the controlled Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -98,7 +98,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the controlled Change Proposal and approve it when it is right.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -123,7 +123,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the controlled Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -149,7 +149,7 @@ stages:
   ci_fix:
     profile: developer
     instructions: Repair the failing checks of the controlled Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: ci.failed
     outcomes:
@@ -160,7 +160,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the controlled Change Proposal and approve it when it is right.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     triggers:
       - omnigrex_event: ci.passed
     outcomes:
@@ -287,19 +287,16 @@ func (f *piWorkflowFixture) composeConfigurable(t *testing.T, allowedPaths []str
 	// deliveries, and its webhook intake is the Processor's coordinator.
 	provider, err := githubprovider.New(githubprovider.Config{
 		GitHub: prerequisiteResolutions{f.github},
-		Credential: func(context.Context, string, string) (string, error) {
+		Credential: func(context.Context, string, string, int64) (string, error) {
 			return "developer-token", nil
 		},
-		// V2: the Reviewer App's installation credential, the Reviewer
-		// credential authority of submit_review.
-		ReviewerCredential: func(context.Context, string, string) (string, error) {
-			return "reviewer-token", nil
+		Installed: func(context.Context) (githubapi.InstalledRepositories, error) {
+			return githubapi.InstalledRepositories{}, nil
 		},
 		Apps: func(context.Context) ([]string, error) {
 			return []string{"omnigrex-developer[bot]", "omnigrex-reviewer[bot]"}, nil
 		},
 		DeveloperLogin: func(context.Context) (string, error) { return "omnigrex-developer[bot]", nil },
-		ReviewerLogin:  func(context.Context) (string, error) { return "omnigrex-reviewer[bot]", nil },
 		Deliveries:     inbox,
 		RemoteBase:     remote,
 	})
@@ -607,6 +604,11 @@ func (g *workflowQualificationGitHub) UpdateIssueBody(context.Context, string, s
 	return githubapi.Issue{}, errors.New("the Pi gate fake does not model Issue description updates")
 }
 
+// UpdateIssue is not modeled: nobody edits the gate's Work Item in Omnigrex.
+func (g *workflowQualificationGitHub) UpdateIssue(context.Context, string, string, string, int, githubapi.IssueUpdate) (githubapi.Issue, error) {
+	return githubapi.Issue{}, errors.New("the Pi gate fake does not model Issue updates")
+}
+
 // MergePullRequest and DeleteBranch are not modeled: the Pi gate's
 // Definitions merge no Change Proposal.
 func (g *workflowQualificationGitHub) MergePullRequest(context.Context, string, string, string, int, string, string) (string, error) {
@@ -619,6 +621,10 @@ func (g *workflowQualificationGitHub) DeleteBranch(context.Context, string, stri
 
 func (g *workflowQualificationGitHub) AddSubIssue(context.Context, string, string, string, int, int64) error {
 	return errors.New("the Pi gate fake does not model sub-issues")
+}
+
+func (g *workflowQualificationGitHub) HasSubIssue(context.Context, string, string, string, int, int64) (bool, error) {
+	return false, errors.New("the Pi gate fake does not model sub-issues")
 }
 
 func (g *workflowQualificationGitHub) CommitsBehind(context.Context, string, string, string, string, string) (int, error) {

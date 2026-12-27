@@ -32,7 +32,7 @@ func runDueEffectsAfterAnIgnoredFailure(t *testing.T, binding Binding) {
 			{"work-item-after-an-ignored-failure", []repository.Effect{failed(true), next}},
 			{"work-item-after-a-failure", []repository.Effect{failed(false), next}},
 		} {
-			item := activeAttempt(repositories, t, createWithSubject(t, repositories, queue.id, issue+1))
+			item := activeAttempt(repositories, t, createWithIssue(t, repositories, queue.id, issue+1))
 			for index, queued := range queue.effects {
 				queued.ID = queue.id + "-effect-" + string(rune('1'+index))
 				item.Effects = append(item.Effects, queued)

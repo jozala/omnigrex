@@ -16,17 +16,17 @@ import (
 // WorkflowID and Role are the opaque owner correlation and Role identity that
 // markers and credential selection use, as in Scope.
 type Recovery struct {
-	WorkflowID     string
-	Role           role.ID
-	Repository     RepositoryScope
+	WorkflowID string
+	Role       role.ID
+	Repository RepositoryScope
+	// WorkItem is the reference of the Work Item, as in Scope.
+	WorkItem       string
 	Issue          IssueScope
 	ChangeProposal *RecoveredChangeProposal
 	// TurnChangeProposalID and ExpectedHeadSHA are the Change Proposal and
 	// starting head that the Turn was pinned to.
 	TurnChangeProposalID string
 	ExpectedHeadSHA      string
-	// ReviewerActorID is the bootstrapped reviewer actor, or zero.
-	ReviewerActorID int64
 }
 
 // RecoveredChangeProposal is the current Change Proposal of a recovered Turn.

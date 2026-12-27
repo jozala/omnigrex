@@ -38,6 +38,28 @@ Adapters verify actor authorization and source identity; they cannot independent
 The JSON aggregate favors a small, auditable application boundary over independently queryable normalized message tables; future indexing or retention changes require an explicit migration and preservation of accepted history.
 Accepted does not establish release qualification; delivery and verification remain part of Work Item 163.
 
+## Amendment (2026-12-23)
+Milestone M8 gives a question optional options and a recommended one (UI-Q9, [M8 plan, section 2.9](../plans/m8-native-work-items.md#29-structured-questions)), and the implementation settled what the design left open.
+A question has at most 20 options; an option's ID follows the rules of a question's ID, and its label is one line of at most 200 characters.
+A label needs a visible character, and two options of a question whose labels differ in no more than surrounding spaces are rejected as duplicates like two with one ID, because people and agents see only the label of a chosen option.
+The bounds of options are in the prose of the tool's schema and not in its constraints, so that a violation returns the rejection that names the question instead of a masked schema error.
+The options and the recommendation belong to the content of a question identity like the body, because an answer may agree with the recommendation; another recommendation needs another question ID.
+An accepted answer holds either one text for the round or the answers to single questions, with each chosen option by its ID.
+Omnigrex renders the latter for agents when they read it, with every label and text quoted, in the order of the round, and names the questions left open; it never answers one, also not with the recommendation.
+The Turn's prompt names the answered questions and the open ones too, and says that the answer does not settle an open one unless what the person wrote does.
+Of an amendment, it names the input that is amended and the questions that the answer at the start of the amendments left open, and no question as answered.
+It quotes the IDs of the questions, because an agent chooses them and may do so by a text that it read.
+Omnigrex still accepts such an answer as evidence for a question that it left open, because a resolution is the agent's own recorded interpretation with an explanation, as for one text, and a note on one question may settle another.
+People give answers to single questions in Omnigrex, as one submission with one idempotency key ([decision 0108](0108-trigger-stages-by-hand-through-omnigrex-action.md)); an answer on GitHub stays one text for the round.
+Two people who answer the same round both count, each as the author of an answer, and the agent settles what they answered differently.
+An answer to a single question without an option and a text is refused instead of taken as open, so an incomplete submission never passes for a decision to leave a question open.
+An amendment is free text whatever it amends: agents see the unchanged answer with its options and the amendment as an input of its own.
+On GitHub, a question's body stays Markdown, and its options are a list of their own under the line "Options:", because GitHub would add them to a list at the end of the body otherwise.
+A label stands there in a code span, so it shows exactly as written and forms no link, mention, or checkbox, and the recommended option carries the word in bold after the code span, which no label can imitate.
+A round with an Omnigrex marker in a label is refused before it is recorded, like one with a marker in a question.
+The comment that mirrors answers to single questions names each question by its number in the comment with the round, because that comment does not show the IDs, and shows a chosen option by its label in a code span.
+A credential of the Turn in the ID of a question, in the ID that it replaces, or in the label or the ID of an option refuses the round like one in the text of the question ([decision 0106](0106-own-work-items-in-omnigrex.md)).
+
 ## Omnigrex 2.0
 Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
 Omnigrex 2.0 keeps the collaboration aggregate, its rounds and reservations, the frozen input batch, and the input fence.

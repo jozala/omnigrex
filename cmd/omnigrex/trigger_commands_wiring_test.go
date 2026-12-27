@@ -24,11 +24,13 @@ import (
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/github/webhook"
+	"github.com/jozala/omnigrex/internal/store"
 )
 
 // triggerConsumer is a webhook consumer that decides its own trigger
-// commands, as the configurable coordinator does.
-type triggerConsumer struct{}
+// commands and records the conversations, as the configurable coordinator
+// does.
+type triggerConsumer struct{ webhook.Conversation }
 
 func (triggerConsumer) ApplyPending(context.Context) (bool, error) { return false, nil }
 
@@ -64,7 +66,7 @@ func TestTheProcessorsCollaborationTakesTheCoordinatorsTriggerCommands(t *testin
 		GitHubReviewerAppID: reviewerID, GitHubReviewerPrivateKeyFile: reviewerKey,
 		GitHubWebhookSecretFile: secret,
 		WebhookLeaseDuration:    30 * time.Second, WebhookPollInterval: time.Second, WorkflowEffectRetryDelay: 5 * time.Second,
-	}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, &store.Store{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("configureGitHub() error = %v", err)
 	}
@@ -84,5 +86,9 @@ func TestTheProcessorsCollaborationTakesTheCoordinatorsTriggerCommands(t *testin
 	triggers := issue.Elem().FieldByName("Triggers")
 	if triggers.IsNil() || triggers.Elem().Type() != reflect.TypeFor[triggerConsumer]() {
 		t.Errorf("the Issue collaboration's Triggers = %v, want the consumer's trigger commands", triggers)
+	}
+	conversation := issue.Elem().FieldByName("Conversation")
+	if conversation.IsNil() || conversation.Elem().Type() != reflect.TypeFor[triggerConsumer]() {
+		t.Errorf("the Issue collaboration's Conversation = %v, want the consumer's conversation", conversation)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/store/migrations"
 )
 
@@ -16,6 +18,8 @@ type Store struct {
 	pool *pgxpool.Pool
 	// resultRoutes are the result routes the Store admits and delivers.
 	resultRoutes map[AgentTurnResultRoute]bool
+	// changes tells of the writes through every CoordinatorRepositories.
+	changes repository.Changes
 }
 
 // Config contains the deployment semantics required by a writable Store.

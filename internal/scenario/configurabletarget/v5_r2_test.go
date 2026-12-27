@@ -169,9 +169,9 @@ func TestAHandedOffTurnCannotAskForClarification(t *testing.T) {
 var v5GatedFix = v4Workflow + `  human_fix:
     profile: developer
     instructions: Address the changes a maintainer requested.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published
@@ -225,7 +225,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -234,11 +234,12 @@ stages:
   notes:
     profile: developer
     instructions: Add release notes to the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     on_limit_exhausted:
       - github_comment: The release notes reached their limit.
     triggers:
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs notes.
     outcomes:
       published:
         kind: change_proposal_published
@@ -328,7 +329,7 @@ func TestAReactivationDoesNotCarryAClosedChangeProposal(t *testing.T) {
 func TestAResumeOfAMergedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Fixing)
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Fixing))
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
@@ -710,8 +711,8 @@ func TestAResumedActivationTakesTheInterruptedActivationsEvent(t *testing.T) {
 	t.Parallel()
 	const maxTries = 8
 	withEvent := strings.Replace(effectFailureWorkflow,
-		"    inputs: [issue, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n",
-		"    inputs: [issue, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1)
+		"    inputs: [work_item, change_proposal]\n    status: {github_label: omnigrex:reviewing}\n",
+		"    inputs: [work_item, change_proposal, event]\n    status: {github_label: omnigrex:reviewing}\n", 1)
 	if withEvent == effectFailureWorkflow {
 		t.Fatal("the Workflow's review has no inputs to extend")
 	}

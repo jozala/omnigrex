@@ -9,6 +9,7 @@ package store_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
@@ -22,6 +23,7 @@ func TestCoordinatorWaitsChangeOnlyOnceByTheirContinuation(t *testing.T) {
 	declared := item.Clone()
 	activation := &declared.Attempts[0].Activations[0]
 	activation.Outcome, activation.OutcomeSummary, activation.OutcomeOperation = "needs_input", "Which greeting?", "operation-ask"
+	declared.DeclaredAt = time.Now()
 	declared, err := repositories.WorkItems.Save(ctx, declared)
 	if err != nil {
 		t.Fatalf("record the declaration: %v", err)

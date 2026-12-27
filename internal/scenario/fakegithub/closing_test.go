@@ -45,15 +45,20 @@ func TestAnAppsMergeIntoTheDefaultBranchClosesTheReferencedIssue(t *testing.T) {
 	}
 }
 
-// A human merge through the fake's helper closes no Issue, so scenarios of
-// a merged Change Proposal on an open Issue keep the Issue open.
-func TestAHumanMergeThroughTheHelperClosesNoIssue(t *testing.T) {
-	fixture := newFixture(t)
-	opened, _ := openPullRequest(fixture)
-	bob := fixture.fake.AddUser("bob", fakegithub.Write)
-	fixture.must(fixture.fake.MergePullRequest(bob, opened.Number))
-	if state := issueState(fixture.fake, 1); state != "open" {
-		t.Errorf("Issue #1 after a human merge through the helper is %s, want open", state)
+// A human merge closes the referenced Issue as an App's does, unless the
+// scenario keeps referenced Issues open.
+func TestAHumanMergeClosesTheReferencedIssue(t *testing.T) {
+	for want, keep := range map[string]bool{"closed": false, "open": true} {
+		fixture := newFixture(t)
+		opened, _ := openPullRequest(fixture)
+		if keep {
+			fixture.fake.KeepReferencedIssuesOpen()
+		}
+		bob := fixture.fake.AddUser("bob", fakegithub.Write)
+		fixture.must(fixture.fake.MergePullRequest(bob, opened.Number))
+		if state := issueState(fixture.fake, 1); state != want {
+			t.Errorf("Issue #1 after a human merge is %s, want %s", state, want)
+		}
 	}
 }
 
@@ -62,11 +67,11 @@ func TestAHumanMergeThroughTheHelperClosesNoIssue(t *testing.T) {
 func TestAHookRunsOnceBeforeTheMatchingCall(t *testing.T) {
 	fixture := newFixture(t)
 	openPullRequest(fixture)
-	branch := path("/git/refs/heads/omnigrex/issue-1")
+	branch := path("/git/refs/heads/omnigrex/w-1")
 	runs := 0
 	fixture.fake.BeforeCall(http.MethodDelete, branch, func() {
 		runs++
-		if _, found := fixture.fake.Branch("omnigrex/issue-1"); !found {
+		if _, found := fixture.fake.Branch("omnigrex/w-1"); !found {
 			t.Error("the branch was deleted before the hook ran")
 		}
 	})

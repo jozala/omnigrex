@@ -188,7 +188,7 @@ func TestAChangedChangeProposalHandsTheGateOff(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			onReadableTargets(t, func(t *testing.T, target readableTarget) {
-				run, maintainer, issue, read := readableRun(t, target, v3Files(v4Workflow))
+				run, maintainer, issue, read := readableRun(t, target, v3Files(keptOpen(v4Workflow)))
 				scriptProposal(run)
 				run.Script(baseline.Reviewer, scriptedagent.Finish(baseline.OutcomeApproved, "CI passed and the greeting is right."))
 				run.AddLabel(maintainer, issue, bindingLabelX)

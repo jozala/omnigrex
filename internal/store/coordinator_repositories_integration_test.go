@@ -32,11 +32,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/coordinator/repository/repositorytest"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -68,6 +72,32 @@ func TestPostgresCoordinatorRepositoriesConform(t *testing.T) {
 	repositorytest.Run(t, binding)
 	t.Run("ProjectionAndGrants", func(t *testing.T) { repositorytest.RunProjectionAndGrants(t, binding) })
 	t.Run("ChecksEvaluation", func(t *testing.T) { repositorytest.RunChecksEvaluation(t, binding) })
+}
+
+// The database itself keeps what identifies a Review that was given on the
+// Code Host, whose evidence it is, and what it judged: only its text changes,
+// with the edit there (UI-Q6, Q25).
+func TestPostgresKeepsWhatAReviewJudged(t *testing.T) {
+	database, pool := openCleanStore(t, conformanceRoute)
+	repositories := database.CoordinatorRepositories()
+	item := coordinatorWorkItem(t, repositories)
+	if _, err := repositories.Conversation.Record(t.Context(), item.ID, repository.Entry{
+		Kind: repository.EntryReview, Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "4101"}, At: time.Now(), Text: "Good.",
+		Operation: "review-1", Activation: "activation-1", ChangeProposal: 12, URL: "https://example.test/review", Review: &repository.Review{Verdict: definition.ReviewApproved, Commit: "c1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{
+		"activation_id = 'activation-2'", "change_proposal = 13", "operation = 'review-2'", "url = 'https://example.test/other'", "url = ''",
+		`review = '{"verdict":"changes_requested"}'`, "author_name = 'bob'",
+	} {
+		if _, err := pool.Exec(t.Context(), "UPDATE work_item_conversation SET "+change); err == nil || !strings.Contains(err.Error(), "the entries of a conversation are kept") {
+			t.Errorf("UPDATE of %s error = %v, want the refusal of the conversation's guard", change, err)
+		}
+	}
+	if _, err := pool.Exec(t.Context(), "UPDATE work_item_conversation SET text = 'Better.', edited = true"); err != nil {
+		t.Errorf("UPDATE of the text error = %v, want none", err)
+	}
 }
 
 // TestPostgresCoordinatorSaveFencedRechecksTheLeaseInItsTransaction: once
@@ -118,6 +148,32 @@ func TestPostgresCoordinatorSaveFencedRechecksTheLeaseInItsTransaction(t *testin
 	}
 	if saved.Revision != before.Revision+1 || saved.Attempts[0].Activations[0].OutcomeOperation != "operation-1" {
 		t.Fatalf("SaveFenced() with a live execution = %+v, want the declaration at revision %d", saved, before.Revision+1)
+	}
+}
+
+// A stored revision of a Work Item's title and description, and its Linked
+// Issue, never change and are never deleted, whatever writes to the tables
+// (UI-Q5, Q15).
+func TestPostgresWorkItemRevisionsAndLinkedIssuesNeverChange(t *testing.T) {
+	database, pool := openCleanStore(t, conformanceRoute)
+	item := coordinatorWorkItem(t, database.CoordinatorRepositories())
+	for _, statement := range []string{
+		`UPDATE work_item_revisions SET title = 'Another title' WHERE work_item_id = $1`,
+		`DELETE FROM work_item_revisions WHERE work_item_id = $1`,
+		`UPDATE work_item_linked_issues SET issue_number = issue_number + 1 WHERE work_item_id = $1`,
+		`DELETE FROM work_item_linked_issues WHERE work_item_id = $1`,
+	} {
+		var refused *pgconn.PgError
+		if _, err := pool.Exec(t.Context(), statement, item.ID); !errors.As(err, &refused) || refused.Code != "P0001" {
+			t.Errorf("%s: error = %v, want the table's trigger to refuse it", statement, err)
+		}
+	}
+	got, err := database.CoordinatorRepositories().WorkItems.Get(t.Context(), item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Issue != item.Issue || !reflect.DeepEqual(got.Texts, item.Texts) {
+		t.Errorf("Work Item = %+v with %+v, want the unchanged %+v with %+v", got.Issue, got.Texts, item.Issue, item.Texts)
 	}
 }
 
@@ -233,6 +289,18 @@ var coordinatorSnapshot = func() repository.DefinitionSnapshot {
 	return repository.DefinitionSnapshot{Hash: sha256Hex(canonical), Canonical: []byte(canonical)}
 }()
 
+// storedRepository is the repository of the Work Items of these tests.
+var storedRepository = repository.CodeRepository{ID: 9123, Owner: "acme", Name: "widgets"}
+
+// storedTexts is the first revision of the title and description of a Work
+// Item of these tests.
+func storedTexts() []repository.TextRevision {
+	return []repository.TextRevision{{
+		Title: "Add a greeting", Description: "Greet new contributors.", At: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC),
+		Author: repository.Person{Kind: repository.PersonGitHubUser, Name: "alice", ExternalID: "4101"},
+	}}
+}
+
 // coordinatorWorkItem stores a Work Item bound to Workflow x with an active
 // Attempt whose development activation has not declared yet.
 func coordinatorWorkItem(t *testing.T, repositories repository.Repositories) repository.WorkItem {
@@ -241,7 +309,7 @@ func coordinatorWorkItem(t *testing.T, repositories repository.Repositories) rep
 		t.Fatalf("Put() error = %v", err)
 	}
 	created, err := repositories.WorkItems.Create(t.Context(), repository.WorkItem{
-		ID: "work-item-1", Subject: []byte(`{"integration":"github","issue_id":1001,"repository_id":9123}`), Workflow: "x",
+		ID: "work-item-1", Repository: storedRepository, Issue: repository.LinkedIssue{ID: 1001, Number: 1}, Texts: storedTexts(), Workflow: "x",
 		Attempts: []repository.Attempt{{
 			Number: 1, Definition: coordinatorSnapshot.Hash, SourceCommit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", State: repository.AttemptActive,
 			Activations: []repository.Activation{{
@@ -264,6 +332,7 @@ func cloneDeclaring(item repository.WorkItem) repository.WorkItem {
 	activation := &declaring.Attempts[0].Activations[0]
 	activation.Outcome, activation.OutcomeHead = "published", "cccccccccccccccccccccccccccccccccccccccc"
 	activation.OutcomeSummary, activation.OutcomeOperation = "Added the greeting.", "operation-1"
+	declaring.DeclaredAt = time.Now()
 	return declaring
 }
 

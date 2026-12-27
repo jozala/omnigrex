@@ -52,7 +52,7 @@ func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) 
 		t.Fatal(err)
 	}
 	inFlight, err := databases[0].ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "startup-in-flight", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "startup-in-flight", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) 
 		t.Fatal(err)
 	}
 	reserved, err := databases[0].ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "startup-reserved", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "startup-reserved", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *te
 		t.Fatal(err)
 	}
 	inFlight, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "duplicate-live-in-flight", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "duplicate-live-in-flight", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *te
 		t.Fatal(err)
 	}
 	reserved, err := database.ReserveMutation(ctx, lease, store.MutationSpec{
-		OperationID: "duplicate-live-reserved", ToolName: "comment_on_issue", Request: json.RawMessage(`{}`),
+		OperationID: "duplicate-live-reserved", ToolName: "post_message", Request: json.RawMessage(`{}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -592,9 +592,8 @@ func TestPeriodicExpiredTurnMonitorLeavesLiveOwnerThenRecoversAfterLeaseExpiry(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaseDuration := 250 * time.Millisecond
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "live-at-startup", leaseDuration, 1); err != nil {
+	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "live-at-startup", time.Minute, 1); err != nil {
 		t.Fatal(err)
 	}
 	identity := store.AgentTurnRuntimeIdentity{
@@ -613,6 +612,7 @@ func TestPeriodicExpiredTurnMonitorLeavesLiveOwnerThenRecoversAfterLeaseExpiry(t
 	go func() { done <- monitor.Run(monitorCtx) }()
 	time.Sleep(50 * time.Millisecond)
 	assertRuntimeDisposition(t, databases[0], ctx, identity, store.AgentTurnRuntimeLive)
+	expireAgentTurnExecution(t, pool, ctx, job.ID, turn.ID)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

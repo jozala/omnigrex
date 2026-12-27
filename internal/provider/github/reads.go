@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/integration"
+	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	githubapi "github.com/jozala/omnigrex/internal/github"
 )
 
@@ -21,7 +22,7 @@ import (
 // (deliveryCredential), and a fresh one otherwise. Within its delivery the
 // reads name the repository as the delivery's event does now.
 func (provider *Integration) Reads(ctx context.Context, delivery string, workItem integration.WorkItemReference) (integration.Reads, error) {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +38,7 @@ func (provider *Integration) Reads(ctx context.Context, delivery string, workIte
 	if err != nil {
 		return nil, err
 	}
-	return &reads{provider: provider, credential: credential, subject: subject, workItem: workItem.ID}, nil
+	return &reads{provider: provider, credential: credential, subject: subject, workItem: workItem.ID, cached: delivery == ""}, nil
 }
 
 // reads are the reads of one Work Item's Issue and repository with one
@@ -45,8 +46,13 @@ func (provider *Integration) Reads(ctx context.Context, delivery string, workIte
 type reads struct {
 	provider   *Integration
 	credential string
-	subject    Subject
+	subject    integration.WorkItemReference
 	workItem   string
+	// cached is whether the content at head, the head of the default branch that these
+	// reads read last, may come from the contentCache. While the core applies a
+	// delivery it does not.
+	cached bool
+	head   atomic.Pointer[string]
 }
 
 var _ integration.Reads = (*reads)(nil)
@@ -55,18 +61,39 @@ func (reads *reads) github() GitHub { return reads.provider.config.GitHub }
 
 // DefaultBranchCommit implements definition.Content.
 func (reads *reads) DefaultBranchCommit(ctx context.Context) (string, error) {
-	return reads.content().DefaultBranchCommit(ctx)
+	head, err := reads.content().DefaultBranchCommit(ctx)
+	if err != nil {
+		reads.head.Store(nil)
+		return "", err
+	}
+	reads.head.Store(&head)
+	return head, nil
+}
+
+// kept is the key of the contentCache for path at commitSHA, and whether the reads may
+// take that from there.
+func (reads *reads) kept(path, commitSHA string, directory bool) (contentKey, bool) {
+	head, repository := reads.head.Load(), reads.subject.Repository.ID
+	return contentKey{repository: repository, commit: commitSHA, path: path, directory: directory}, reads.cached && repository != 0 && head != nil && *head == commitSHA
 }
 
 // ListDirectoryFiles implements definition.Content: a directory that the
 // commit does not hold is empty.
 func (reads *reads) ListDirectoryFiles(ctx context.Context, directory, commitSHA string) ([]string, error) {
-	return reads.content().ListDirectoryFiles(ctx, directory, commitSHA)
+	list := func() ([]string, error) { return reads.content().ListDirectoryFiles(ctx, directory, commitSHA) }
+	if key, kept := reads.kept(directory, commitSHA, true); kept {
+		return reads.provider.contents.names(ctx, key, list)
+	}
+	return list()
 }
 
 // FetchFile implements definition.Content.
 func (reads *reads) FetchFile(ctx context.Context, path, commitSHA string) ([]byte, error) {
-	return reads.content().FetchFile(ctx, path, commitSHA)
+	fetch := func() ([]byte, error) { return reads.content().FetchFile(ctx, path, commitSHA) }
+	if key, kept := reads.kept(path, commitSHA, false); kept {
+		return reads.provider.contents.file(ctx, key, fetch)
+	}
+	return fetch()
 }
 
 // content is the content of the Work Item's repository.
@@ -78,20 +105,56 @@ func (reads *reads) content() definition.Content {
 // Open reads whether the Issue is open now; an Issue number that names
 // another Issue is an error.
 func (reads *reads) Open(ctx context.Context) (bool, error) {
+	issue, err := reads.issue(ctx)
+	return issue.State == "open", err
+}
+
+// Texts implements integration.Reads: the author is the account that opened
+// the Issue (Integration.person).
+func (reads *reads) Texts(ctx context.Context) (bool, repository.TextRevision, error) {
+	issue, err := reads.issue(ctx)
+	if err != nil || issue.State != "open" {
+		return false, repository.TextRevision{}, err
+	}
+	texts, err := reads.provider.texts(ctx, issue)
+	return err == nil, texts, err
+}
+
+// Comments implements integration.Reads.
+func (reads *reads) Comments(ctx context.Context) ([]integration.Comment, error) {
+	repo, number := reads.subject.Repository, reads.subject.Issue.Number
+	comments, err := reads.github().ListIssueComments(ctx, reads.credential, repo.Owner, repo.Name, int(number))
+	if err != nil {
+		return nil, fmt.Errorf("read the comments of Issue #%d: %w", number, err)
+	}
+	written := make([]integration.Comment, 0, len(comments))
+	for _, comment := range comments {
+		entry, origin, err := reads.provider.commentEntry(ctx, comment)
+		if err != nil {
+			return nil, err
+		}
+		written = append(written, integration.Comment{Entry: entry, Origin: origin})
+	}
+	return written, nil
+}
+
+// issue reads the Work Item's Issue; an Issue that is gone, or a number that
+// names another Issue, is integration.ErrPermanent.
+func (reads *reads) issue(ctx context.Context) (githubapi.Issue, error) {
 	repository, issue := reads.subject.Repository, reads.subject.Issue
 	read, err := reads.github().GetIssue(ctx, reads.credential, repository.Owner, repository.Name, int(issue.Number))
 	if err != nil {
 		err = fmt.Errorf("read the state of Issue #%d: %w", issue.Number, err)
 		var apiError *githubapi.APIError
 		if errors.As(err, &apiError) && (apiError.StatusCode == http.StatusNotFound || apiError.StatusCode == http.StatusGone) {
-			return false, gone{err}
+			return githubapi.Issue{}, gone{err}
 		}
-		return false, err
+		return githubapi.Issue{}, err
 	}
 	if read.ID != issue.ID {
-		return false, gone{fmt.Errorf("issue #%d is no longer the Issue %d", issue.Number, issue.ID)}
+		return githubapi.Issue{}, gone{fmt.Errorf("issue #%d is no longer the Issue %d", issue.Number, issue.ID)}
 	}
-	return read.State == "open", nil
+	return read, nil
 }
 
 // gone is the failure to read a subject that no longer exists as the one
@@ -153,10 +216,8 @@ func changeProposalOf(pullRequest githubapi.PullRequest) integration.ChangePropo
 	return read
 }
 
-// branch is the Work Item's branch, omnigrex/issue-<number>.
-func (reads *reads) branch() string {
-	return BranchPrefix + strconv.FormatInt(reads.subject.Issue.Number, 10)
-}
+// branch is the Work Item's branch.
+func (reads *reads) branch() string { return branch(reads.subject) }
 
 // Branch reads the Pull Requests of the Work Item's branch that the
 // Developer App opened with the Work Item's Omnigrex marker, from the branch
@@ -204,6 +265,7 @@ func (reads *reads) Branch(ctx context.Context) (integration.Branch, error) {
 		adoptable, err := EncodePullRequest(PullRequest{
 			ID: pullRequest.ID, Number: int64(pullRequest.Number),
 			HeadRef: pullRequest.Head.Ref, BaseRef: pullRequest.Base.Ref, BaseRepositoryID: pullRequest.Base.Repository.ID,
+			URL: pullRequest.HTMLURL,
 		})
 		if err != nil {
 			return integration.Branch{}, err
@@ -227,39 +289,19 @@ func (reads *reads) BranchHead(ctx context.Context) (string, error) {
 	return head, nil
 }
 
-// EvidenceState captures the review watermark (ReviewWatermark) of the
-// Pull Request of reference: its ID and the greatest ID of a native review
-// of it visible now.
-func (reads *reads) EvidenceState(ctx context.Context, reference json.RawMessage) (json.RawMessage, error) {
-	association, err := DecodePullRequest(reference)
-	if err != nil {
-		return nil, err
-	}
-	repository := reads.subject.Repository
-	reviews, err := reads.github().ListPullRequestReviews(ctx, reads.credential, repository.Owner, repository.Name, int(association.Number))
-	if err != nil {
-		return nil, fmt.Errorf("read the Change Proposal's reviews: %w", err)
-	}
-	watermark := ReviewWatermark{ChangeProposal: association.ID}
-	for _, review := range reviews {
-		watermark.Review = max(watermark.Review, review.ID)
-	}
-	return json.Marshal(watermark)
-}
-
 // Claims implements integration.Provider: the Pull Request a review, a
 // label, or a command is on may be the Work Item's Change Proposal only
 // when it is in the Work Item's repository, from the Work Item's branch, as
 // far as the event tells, and, once the Work Item has an association, its
 // associated Pull Request.
 func (provider *Integration) Claims(workItem integration.WorkItemReference, association, changeProposal json.RawMessage) bool {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return false
 	}
 	reference, err := DecodeChangeProposalReference(changeProposal)
 	if err != nil || reference.Repository.ID != subject.Repository.ID ||
-		reference.HeadRef != "" && reference.HeadRef != BranchPrefix+strconv.FormatInt(subject.Issue.Number, 10) {
+		reference.HeadRef != "" && reference.HeadRef != branch(subject) {
 		return false
 	}
 	if len(association) == 0 {
@@ -285,7 +327,7 @@ func sameChangeProposal(reference ChangeProposalReference, associated PullReques
 // or the Work Item's branch for an association without one, in the Work
 // Item's repository (V5 r1 D12).
 func (provider *Integration) Associated(workItem integration.WorkItemReference, association, changeProposal json.RawMessage) bool {
-	subject, err := DecodeSubject(workItem.Subject)
+	subject, err := inRepository(workItem)
 	if err != nil {
 		return false
 	}
@@ -302,62 +344,7 @@ func (provider *Integration) Associated(workItem integration.WorkItemReference, 
 	}
 	head := associated.HeadRef
 	if head == "" {
-		head = BranchPrefix + strconv.FormatInt(subject.Issue.Number, 10)
+		head = branch(subject)
 	}
 	return reference.HeadRef == head
-}
-
-// ObserveReview implements integration.Provider: it observes the review
-// evidence of a declaration (Q5) on GitHub through the Reviewer App's
-// credential: the Work Item's associated Pull Request, whether it is open,
-// its current head, and the native reviews whose author is the Reviewer
-// App, in submission order. Only a review submitted after the activation
-// started, one whose ID is greater than the activation's review watermark
-// (ReviewWatermark), is evidence of its declaration: a review of an earlier
-// Turn never stands in for this one's. An activation without a watermark of
-// the associated Pull Request, because the Work Item had no Change Proposal
-// or another one when its Turn was first submitted, has no review evidence
-// at all.
-func (provider *Integration) ObserveReview(ctx context.Context, workItem integration.WorkItemReference, association, evidenceState json.RawMessage) (definition.ReviewEvidence, error) {
-	subject, err := DecodeSubject(workItem.Subject)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	associated, err := DecodePullRequest(association)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	watermark, err := DecodeReviewWatermark(evidenceState)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	if watermark.ChangeProposal != associated.ID {
-		return definition.ReviewEvidence{}, fmt.Errorf("%w: the activation recorded no review watermark of the Work Item's associated Change Proposal, so no review of it is evidence of this activation",
-			definition.ErrOutcomeEvidence)
-	}
-	reviewer, err := provider.reviewerLogin(ctx)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	repository := subject.Repository
-	credential, err := provider.reviewerCredential(ctx, repository)
-	if err != nil {
-		return definition.ReviewEvidence{}, err
-	}
-	github := provider.config.GitHub
-	pullRequest, err := readPullRequest(ctx, github, credential, repository, associated)
-	if err != nil || pullRequest == nil {
-		return definition.ReviewEvidence{}, err
-	}
-	evidence := definition.ReviewEvidence{Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged, Head: pullRequest.Head.SHA}
-	reviews, err := github.ListPullRequestReviews(ctx, credential, repository.Owner, repository.Name, int(associated.Number))
-	if err != nil {
-		return definition.ReviewEvidence{}, fmt.Errorf("read the Change Proposal's reviews: %w", err)
-	}
-	for _, review := range reviews {
-		if strings.EqualFold(review.User.Login, reviewer) && review.ID > watermark.Review {
-			evidence.Reviews = append(evidence.Reviews, definition.NativeReview{State: review.State, Commit: review.CommitID})
-		}
-	}
-	return evidence, nil
 }

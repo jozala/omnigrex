@@ -91,7 +91,7 @@ func TestRunExecutesMigrationsExactlyOnceUnderConcurrentCalls(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE schema_migrations SET checksum = decode(repeat('00', 32), 'hex')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrations.Run(ctx, pool); err == nil || !strings.Contains(err.Error(), "differs from recorded history") {
+	if err := migrations.Run(ctx, pool); err == nil || !strings.Contains(err.Error(), migrations.ErrLegacyMigrationHistory.Error()) {
 		t.Fatalf("changed history accepted: %v", err)
 	}
 }

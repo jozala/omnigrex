@@ -1,6 +1,6 @@
 package fakegithub_test
 
-// M6 P4 (M6 plan section 3.4): the github_issue_description_update action
+// M6 P4 (M6 plan section 3.4): the work_item_description_update action
 // replaces an Issue's body through PATCH /repos/{owner}/{repo}/issues/{number}
 // with a "body" field, and a human may edit the description meanwhile. The
 // fake records either change with Details "class", the marker class of the
@@ -64,8 +64,8 @@ func TestIssueBodyEditsByAnAppAndAHuman(t *testing.T) {
 	if status := fixture.patchIssue(issue, map[string]string{"body": "A human edit."}); status != http.StatusOK {
 		t.Fatalf("PATCH of the same Issue body = %d, want 200", status)
 	}
-	if status := fixture.patchIssue(issue, map[string]string{"title": "Renamed"}); status != http.StatusUnprocessableEntity {
-		t.Errorf("PATCH Issue title = %d, want 422: the fake models only the state and the body", status)
+	if status := fixture.patchIssue(issue, map[string]string{"milestone": "1"}); status != http.StatusUnprocessableEntity {
+		t.Errorf("PATCH Issue milestone = %d, want 422: the fake models only the state, the title, and the body", status)
 	}
 	fixture.deliver()
 

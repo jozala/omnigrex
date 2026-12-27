@@ -28,6 +28,7 @@ type repositoryInstallationAPI struct {
 	resolveErr        error
 	tokenJWT          string
 	tokenID           int64
+	tokenRepositories []int64
 	tokenPermissions  githubapi.InstallationPermissions
 	tokenErr          error
 }
@@ -48,8 +49,8 @@ func (api *repositoryInstallationAPI) VerifyRepositoryInstallation(ctx context.C
 	return nil
 }
 
-func (api *repositoryInstallationAPI) CreateInstallationToken(_ context.Context, jwt string, installationID int64) (githubapi.InstallationToken, error) {
-	api.tokenJWT, api.tokenID = jwt, installationID
+func (api *repositoryInstallationAPI) CreateInstallationToken(_ context.Context, jwt string, installationID int64, repositoryIDs ...int64) (githubapi.InstallationToken, error) {
+	api.tokenJWT, api.tokenID, api.tokenRepositories = jwt, installationID, repositoryIDs
 	if api.tokenErr != nil {
 		return githubapi.InstallationToken{}, api.tokenErr
 	}
@@ -113,7 +114,7 @@ func TestRepositoryInstallationCredentialProviderRequiresExactRolePermissions(t 
 				t.Fatal(err)
 			}
 
-			credential, err := provider.RepositoryCredential(context.Background(), "acme", "widgets")
+			credential, err := provider.RepositoryCredential(context.Background(), "acme", "widgets", 0)
 			if test.wantError {
 				if credential != "" || !githubapi.ExtractSafeErrorMetadata(err).Permanent || !strings.Contains(err.Error(), githubapi.ErrInstallationPermissions.Error()) {
 					t.Fatalf("RepositoryCredential() = (%q, %v), want permanent permission configuration error", credential, err)
@@ -139,12 +140,12 @@ func TestRepositoryInstallationCredentialProviderDoesNotCacheRejectedPermissions
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.RepositoryCredential(context.Background(), "acme", "widgets"); err == nil || !githubapi.ExtractSafeErrorMetadata(err).Permanent {
+	if _, err := provider.RepositoryCredential(context.Background(), "acme", "widgets", 0); err == nil || !githubapi.ExtractSafeErrorMetadata(err).Permanent {
 		t.Fatalf("first RepositoryCredential() error = %v, want permission rejection", err)
 	}
 
 	api.tokenPermissions = githubapi.ReviewerAppPermissions()
-	credential, err := provider.RepositoryCredential(context.Background(), "acme", "widgets")
+	credential, err := provider.RepositoryCredential(context.Background(), "acme", "widgets", 0)
 	if err != nil || credential != "installation-token" {
 		t.Fatalf("second RepositoryCredential() = (%q, %v), want recovered credential", credential, err)
 	}
@@ -179,7 +180,7 @@ func TestRepositoryInstallationCredentialProviderResolvesInstallationAndUsesToke
 	}
 
 	for range 2 {
-		credential, err := provider.RepositoryCredential(context.Background(), "acme", "widgets")
+		credential, err := provider.RepositoryCredential(context.Background(), "acme", "widgets", 0)
 		if err != nil || credential != "installation-token" {
 			t.Fatalf("RepositoryCredential() = (%q, %v), want installation-token", credential, err)
 		}
@@ -236,7 +237,7 @@ func TestRepositoryInstallationCredentialProviderRedactsAppJWTFromErrors(t *test
 		t.Fatal(err)
 	}
 
-	_, err = provider.RepositoryCredential(context.Background(), "acme", "widgets")
+	_, err = provider.RepositoryCredential(context.Background(), "acme", "widgets", 0)
 	if strings.Contains(err.Error(), "app-jwt") {
 		t.Fatalf("RepositoryCredential() leaked App JWT: %v", err)
 	}
@@ -252,7 +253,7 @@ func TestRepositoryInstallationCredentialProviderRedactsTokenCreationJWTFromErro
 		t.Fatal(err)
 	}
 
-	_, err = provider.RepositoryCredential(context.Background(), "acme", "widgets")
+	_, err = provider.RepositoryCredential(context.Background(), "acme", "widgets", 0)
 	if strings.Contains(err.Error(), "token-jwt") || strings.Contains(err.Error(), "resolve-jwt") {
 		t.Fatalf("RepositoryCredential() leaked App JWT: %v", err)
 	}
@@ -316,7 +317,7 @@ func TestRepositoryInstallationCredentialProviderPreservesOnlySafeErrorMetadata(
 				t.Fatal(err)
 			}
 
-			_, err = provider.RepositoryCredential(context.Background(), "acme", "widgets")
+			_, err = provider.RepositoryCredential(context.Background(), "acme", "widgets", 0)
 			if got := githubapi.ExtractSafeErrorMetadata(err); got != test.want {
 				t.Fatalf("safe metadata = %#v, want %#v", got, test.want)
 			}

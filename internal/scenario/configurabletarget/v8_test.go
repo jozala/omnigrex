@@ -607,6 +607,13 @@ func TestWaitingStateActions(t *testing.T) {
 		run.Script(baseline.Developer,
 			scriptedagent.AssessInput("The maintainer chose English."),
 			scriptedagent.Ask("question-2", secondQuestion),
+			scriptedagent.Hook(func(ctx context.Context) error {
+				err := run.StepOthers(ctx)
+				if bodies := developerComments(t, run, waitingComment); len(bodies) != 1 {
+					t.Errorf("waiting comments once the second question is published = %q, want the first wait's alone until the activation waits again", bodies)
+				}
+				return err
+			}),
 			scriptedagent.Finish(baseline.OutcomeNeedsInput, secondQuestion))
 		run.Script(baseline.Developer,
 			scriptedagent.AssessInput("The maintainer chose greeting.md."),
@@ -621,13 +628,10 @@ func TestWaitingStateActions(t *testing.T) {
 		}
 		first := onlyComment(t, run, waitingComment)
 		wantQuoted(t, "the first waiting comment", first, baseline.Question)
-		comments := issueComments(t, run)
-		question := slices.IndexFunc(comments, func(comment githubapi.IssueComment) bool {
-			return strings.Contains(comment.Body, baseline.Question) && !strings.Contains(comment.Body, waitingComment)
-		})
-		waiting := slices.IndexFunc(comments, func(comment githubapi.IssueComment) bool { return strings.Contains(comment.Body, waitingComment) })
-		if question < 0 || waiting < question {
-			t.Errorf("the question comment is #%d and the waiting comment #%d, want the waiting state's actions after the question was published", question, waiting)
+		// The question is published in Omnigrex and mirrored on its own, so its
+		// comment may come after the waiting one (UI-Q41).
+		if questions := slices.DeleteFunc(developerComments(t, run, baseline.Question), func(body string) bool { return strings.Contains(body, waitingComment) }); len(questions) != 1 {
+			t.Errorf("question comments = %q, want the one question", questions)
 		}
 
 		run.Comment(maintainer, issue, baseline.Answer)

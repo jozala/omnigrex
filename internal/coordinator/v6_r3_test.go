@@ -83,6 +83,7 @@ func TestAResumptionByAnotherPathClearsTheBackoff(t *testing.T) {
 	waiting := stored.Clone()
 	current := &waiting.Attempts[0].Activations[0]
 	current.Outcome, current.OutcomeSummary, current.OutcomeOperation = "needs_input", "Which variant?", "operation-ask-again"
+	waiting.DeclaredAt = time.Now()
 	if waiting, err = h.config.Core.Repositories.WorkItems.Save(ctx, waiting); err != nil {
 		t.Fatal(err)
 	}

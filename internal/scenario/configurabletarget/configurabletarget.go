@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator"
@@ -45,6 +46,7 @@ import (
 	mcpgithub "github.com/jozala/omnigrex/internal/mcp/github"
 	githubprovider "github.com/jozala/omnigrex/internal/provider/github"
 	"github.com/jozala/omnigrex/internal/role"
+	"github.com/jozala/omnigrex/internal/runtime/agentevent"
 	"github.com/jozala/omnigrex/internal/scenario"
 	"github.com/jozala/omnigrex/internal/scenario/baseline"
 	"github.com/jozala/omnigrex/internal/scenario/memorytarget"
@@ -119,6 +121,7 @@ type Composition struct {
 type Webhooks interface {
 	webhook.Coordinator
 	webhook.TriggerCommands
+	webhook.Conversation
 }
 
 // Composed is a composed coordinator: the core, and the provider's webhook
@@ -155,30 +158,31 @@ func Compose(composition Composition) (Composed, error) {
 	return Composed{Coordinator: built, Webhooks: provider.Intake(receiving)}, nil
 }
 
+// Installed lists the repositories that the Developer App is installed on
+// (githubprovider.Config.Installed).
+type Installed = func(ctx context.Context) (githubapi.InstalledRepositories, error)
+
 // ProviderConfig is the GitHub provider's configuration of a target: the
 // GitHub API client, the installation credentials that credential mints for
-// the Developer and Reviewer Apps, the Apps' bot logins, and the deliveries
-// the intake completes.
-func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string) (string, error), deliveries githubprovider.Deliveries) githubprovider.Config {
-	// The fake GitHub's Git remote base; a scenario's checkouts never fetch
-	// from it.
-	remote, err := gitremote.ParseBaseURL("https://github.test")
+// the Developer App, the repositories that installed lists as those of that App,
+// the Apps' bot logins, and the deliveries the intake completes.
+func ProviderConfig(github githubprovider.GitHub, credential func(ctx context.Context, app string, repositoryID int64) (string, error), installed Installed, deliveries githubprovider.Deliveries) githubprovider.Config {
+	// The fake GitHub's Git remote base, below which its pages are, too; a
+	// scenario's checkouts never fetch from it.
+	remote, err := gitremote.ParseBaseURL("https://github.com")
 	if err != nil {
 		panic(err)
 	}
 	return githubprovider.Config{
 		GitHub: github,
-		Credential: func(ctx context.Context, _, _ string) (string, error) {
-			return credential(ctx, scenario.DeveloperApp)
+		Credential: func(ctx context.Context, _, _ string, repositoryID int64) (string, error) {
+			return credential(ctx, scenario.DeveloperApp, repositoryID)
 		},
-		ReviewerCredential: func(ctx context.Context, _, _ string) (string, error) {
-			return credential(ctx, scenario.ReviewerApp)
-		},
+		Installed: installed,
 		Apps: func(context.Context) ([]string, error) {
 			return []string{scenario.DeveloperApp + "[bot]", scenario.ReviewerApp + "[bot]"}, nil
 		},
 		DeveloperLogin: func(context.Context) (string, error) { return scenario.DeveloperApp + "[bot]", nil },
-		ReviewerLogin:  func(context.Context) (string, error) { return scenario.ReviewerApp + "[bot]", nil },
 		Deliveries:     deliveries,
 		RemoteBase:     remote,
 	}
@@ -203,8 +207,10 @@ type Platform struct {
 	Gateway     *mcp.Gateway
 	// GitHub is the API client of the fake GitHub.
 	GitHub *githubapi.APIClient
-	// Credential mints an installation token of the App slug.
-	Credential func(ctx context.Context, app string) (string, error)
+	// Credential mints an installation token of the App slug for the
+	// repository with repositoryID.
+	Credential func(ctx context.Context, app string, repositoryID int64) (string, error)
+	Installed  Installed
 	Now        func() time.Time
 	// Deployment is the Run's deployment configuration, which the
 	// coordinator is configured with as cmd/omnigrex configures it.
@@ -222,11 +228,18 @@ const participantRetention = 30 * 24 * time.Hour
 // Adapter is the configurable coordinator as a scenario target composes it:
 // the coordinator, the GitHub provider's webhook intake, the real webhook
 // Processor over the target's inbox, the description of accepted Turn
-// requests, and the intent binding.
+// requests, and the intent binding. Intake.Restart starts the first three again.
 type Adapter struct {
-	coordinator *coordinator.Coordinator
-	webhooks    Webhooks
-	processor   *webhook.Processor
+	// platform, inbox, and observed are what NewAdapter was given, which a
+	// Restart composes again.
+	platform Platform
+	inbox    Inbox
+	observed *Intake
+	// running is the composition that runs now, which a Restart replaces.
+	running   atomic.Pointer[process]
+	workItems repository.WorkItems
+	// conversation holds the Reviews that Intake.SubmitReview returns.
+	conversation repository.Conversation
 
 	mutex      sync.Mutex
 	operations int
@@ -241,45 +254,78 @@ func NewAdapter(platform Platform, observed *Intake) (*Adapter, error) {
 	if observed == nil {
 		return nil, errors.New("configurabletarget: an observed Intake is required")
 	}
-	catalog, err := Policies()
-	if err != nil {
+	adapter := &Adapter{
+		platform: platform, inbox: &observingInbox{Inbox: platform.Inbox, observed: observed, claims: map[string]webhook.Claim{}}, observed: observed,
+		workItems: platform.Repositories.WorkItems, conversation: platform.Repositories.Conversation,
+	}
+	if err := adapter.start(platform.Deployment); err != nil {
 		return nil, err
 	}
-	inbox := &observingInbox{Inbox: platform.Inbox, observed: observed, claims: map[string]webhook.Claim{}}
-	composed, err := Compose(Composition{
-		Provider: ProviderConfig(platform.GitHub, platform.Credential, inbox),
+	observed.mutex.Lock()
+	defer observed.mutex.Unlock()
+	observed.adapter = adapter
+	return adapter, nil
+}
+
+// process is one process of the deployment: the composed coordinator with the
+// GitHub provider, and the webhook Processor over them.
+type process struct {
+	Composed
+	processor *webhook.Processor
+}
+
+// start composes the coordinator over the platform with deployment, and runs it
+// instead of the one that ran before, if any. Nothing of that one survives but
+// what the platform stores.
+func (adapter *Adapter) start(deployment scenario.Deployment) error {
+	platform := adapter.platform
+	catalog, err := Policies()
+	if err != nil {
+		return err
+	}
+	provider := ProviderConfig(platform.GitHub, platform.Credential, platform.Installed, adapter.inbox)
+	provider.UIAddress = deployment.UIAddress
+	composition := Composition{
+		Provider: provider,
 		Core: coordinator.Config{
 			Repositories: platform.Repositories, Policies: catalog, Roles: role.BuiltinCatalog(),
 			Sessions:  platform.Sessions,
 			Retention: platform.Retention,
 			Turns:     platform.Turns, Results: platform.Results, Exhaustions: platform.Exhaustions, Route: platform.Route, Gateway: platform.Gateway,
 			Now:                      platform.Now,
-			InfrastructureRetryLimit: platform.Deployment.InfrastructureRetryLimit,
+			InfrastructureRetryLimit: deployment.InfrastructureRetryLimit,
 			ParticipantRetention:     participantRetention,
 			Redact:                   turnexecution.AgentTextRedactor(platform.ProviderCredential, nil),
-			Logger:                   observed.logger(),
+			Logger:                   adapter.observed.logger(),
 		},
-	})
-	if err != nil {
-		return nil, err
 	}
-	built := composed.Coordinator
-	processor, err := webhook.NewProcessor(inbox, webhook.ProcessorConfig{
+	setGitHubCollaboration(&composition, !deployment.GitHubCollaborationOff)
+	composed, err := Compose(composition)
+	if err != nil {
+		return err
+	}
+	processor, err := webhook.NewProcessor(adapter.inbox, webhook.ProcessorConfig{
 		Coordinator: composed.Webhooks, Collaboration: collaborationOf(platform, composed.Webhooks),
 		ClaimOwner:    "scenario-webhook-processor",
 		LeaseDuration: 10 * time.Minute, IdlePollInterval: time.Second, RetryDelay: time.Second,
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &Adapter{coordinator: built, webhooks: composed.Webhooks, processor: processor}, nil
+	adapter.running.Store(&process{Composed: composed, processor: processor})
+	// cmd/omnigrex lists them again later, too, which the scenarios that miss an
+	// event do with a restart.
+	if err := composed.Coordinator.FindRepositories(context.Background()); err != nil {
+		adapter.observed.logger().Warn("find the installed repositories", "error", err)
+	}
+	return nil
 }
 
 // Collaboration is the human answer intake of a target: the real
 // webhook.IssueCollaboration over the Work Item collaboration of store, which
 // checks the answering actor's permission and publishes each receipt with the
 // Developer App's credential that credential mints.
-func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient, credential func(ctx context.Context, app string) (string, error)) *webhook.IssueCollaboration {
+func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient, credential func(ctx context.Context, app string, repositoryID int64) (string, error)) *webhook.IssueCollaboration {
 	return &webhook.IssueCollaboration{Store: store, API: github, Credentials: developerCredentials(credential)}
 }
 
@@ -287,36 +333,67 @@ func Collaboration(store webhook.CollaborationStore, github *githubapi.APIClient
 // subscriptions that the provider's intake reads from the core.
 func collaborationOf(platform Platform, webhooks Webhooks) *webhook.IssueCollaboration {
 	collaboration := Collaboration(platform.Repositories.Collaboration, platform.GitHub, platform.Credential)
-	collaboration.Triggers = webhooks
+	collaboration.Triggers, collaboration.Conversation = webhooks, webhooks
 	return collaboration
 }
 
 // developerCredentials mints the Developer App's credential of every
 // repository.
-type developerCredentials func(ctx context.Context, app string) (string, error)
+type developerCredentials func(ctx context.Context, app string, repositoryID int64) (string, error)
 
-func (credential developerCredentials) RepositoryCredential(ctx context.Context, _, _ string) (string, error) {
-	return credential(ctx, scenario.DeveloperApp)
+func (credential developerCredentials) RepositoryCredential(ctx context.Context, _, _ string, repositoryID int64) (string, error) {
+	return credential(ctx, scenario.DeveloperApp, repositoryID)
 }
 
 // Coordinator is the composed coordinator.
-func (adapter *Adapter) Coordinator() *coordinator.Coordinator { return adapter.coordinator }
+func (adapter *Adapter) Coordinator() *coordinator.Coordinator {
+	return adapter.running.Load().Coordinator
+}
+
+// AgentEvents gives what a target observes of its Turns to the coordinator that
+// runs at that moment, as cmd/omnigrex gives it to its own.
+func (adapter *Adapter) AgentEvents() agentevent.Sink { return agentEvents{adapter} }
+
+type agentEvents struct{ adapter *Adapter }
+
+func (events agentEvents) Emit(ctx context.Context, event agentevent.AgentEvent) error {
+	return events.adapter.Coordinator().AgentEvents().Emit(ctx, event)
+}
 
 // Webhooks is the composed GitHub provider's webhook intake.
-func (adapter *Adapter) Webhooks() Webhooks { return adapter.webhooks }
+func (adapter *Adapter) Webhooks() Webhooks { return adapter.running.Load().Webhooks }
 
 // BindTurn binds the trusted hooks of a claimed Turn.
 func (adapter *Adapter) BindTurn(claimed coordinator.ClaimedTurn) (turnexecution.TurnApplication, error) {
-	return adapter.coordinator.BindTurn(claimed)
+	return adapter.Coordinator().BindTurn(claimed)
 }
 
-// Workers are the webhook Processor, the coordinator's result consumer, and
-// its effect worker.
+// Workers are the webhook Processor and the coordinator's workers, as
+// cmd/omnigrex runs them, but the mirroring, for which nothing waits, does all
+// that is due before the effects go on (Mirrored). Each works for the process
+// that runs at that moment (Intake.Restart).
 func (adapter *Adapter) Workers() []scenario.Worker {
-	return []scenario.Worker{
-		adapter.processor, scenario.WorkerFunc(adapter.coordinator.ConsumeResult), scenario.WorkerFunc(adapter.coordinator.ProcessEffects),
-		scenario.WorkerFunc(adapter.coordinator.ReportExhaustions),
+	core := func(work func(*coordinator.Coordinator, context.Context) (bool, error)) scenario.WorkerFunc {
+		return func(ctx context.Context) (bool, error) { return work(adapter.Coordinator(), ctx) }
 	}
+	return []scenario.Worker{
+		scenario.WorkerFunc(func(ctx context.Context) (bool, error) { return adapter.running.Load().processor.ProcessNext(ctx) }),
+		core((*coordinator.Coordinator).ConsumeResult), Mirrored(core((*coordinator.Coordinator).Mirror)),
+		core((*coordinator.Coordinator).ProcessEffects), core((*coordinator.Coordinator).ReportExhaustions),
+	}
+}
+
+// Mirrored is the mirroring as a worker that does all that is due, so that the
+// Issue of a Work Item that a Workflow started has its number before the first
+// Turn of the Work Item, whose admission names it.
+func Mirrored(mirror func(context.Context) (bool, error)) scenario.Worker {
+	return scenario.WorkerFunc(func(ctx context.Context) (bool, error) {
+		for tries := 0; ; tries++ {
+			if handled, err := mirror(ctx); err != nil || !handled || tries == 100 {
+				return tries != 0, err
+			}
+		}
+	})
 }
 
 // target adapts the coordinator to the memory target's coordinator seam.
@@ -331,7 +408,7 @@ func newTarget(ports memorytarget.Ports, repositories repository.Repositories, o
 		Repositories: repositories, Inbox: deliveries,
 		Sessions: &sessions{ports: ports, provisioned: map[string]string{}},
 		Turns:    ports.Turns, Results: ports.Results, Exhaustions: ports.Exhaustions, Route: route, Gateway: ports.Gateway,
-		GitHub: ports.GitHub, Credential: ports.Credential, Now: ports.Now,
+		GitHub: ports.GitHub, Credential: ports.Credential, Installed: ports.Installed, Now: ports.Now,
 		Deployment: ports.Deployment, ProviderCredential: ports.ProviderCredential,
 	}, observed)
 	if err != nil {
@@ -364,7 +441,7 @@ func (target *target) Bind(claimed memory.Execution) (turnexecution.TurnApplicat
 // references nothing. A Turn resumed on a new Participant identity then
 // receives the Change Proposal and the Human Handoff record; then the
 // answers that a continued Turn's request delivers, by the answering Issue
-// comment.
+// comment, if any.
 func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.Admission, error) {
 	turn, err := coordinator.DecodeTurn(request.Intent)
 	if err != nil {
@@ -379,11 +456,7 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		return scenario.Admission{}, err
 	}
 	admission.ProfileSHA256 = provenance.ProfileSHA256
-	subject, err := githubprovider.DecodeSubject(turn.Subject)
-	if err != nil {
-		return scenario.Admission{}, err
-	}
-	trigger, err := githubprovider.DecodeTriggerInput(turn.TriggerInput)
+	trigger, err := integration.DecodeTriggerInput(turn.TriggerInput)
 	if err != nil {
 		return scenario.Admission{}, err
 	}
@@ -401,8 +474,8 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 	takesChangeProposal := false
 	for _, input := range turn.Inputs {
 		switch input.Source {
-		case definition.InputIssue:
-			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(subject.Issue.Number)))
+		case definition.InputWorkItem:
+			admission.Inputs = append(admission.Inputs, scenario.IssueInput(int(turn.Issue.Number)))
 		case definition.InputChangeProposal:
 			takesChangeProposal = true
 			if turn.ChangeProposal != nil {
@@ -412,11 +485,13 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 			if turn.Event != nil {
 				admission.Inputs = append(admission.Inputs, scenario.EventInput(turn.Event.Name, turn.Event.SourceStage, turn.Event.Revision))
 			}
-		case githubprovider.InputReview:
-			if trigger.Review != nil {
-				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(trigger.Review.ID))
+		case definition.InputReview:
+			if trigger.Review != "" {
+				// A Review that a person gave in Omnigrex has no GitHub ID.
+				id, _ := strconv.ParseInt(strings.TrimPrefix(trigger.Review, "github-review-"), 10, 64)
+				admission.Inputs = append(admission.Inputs, scenario.ReviewInput(id))
 			}
-		case githubprovider.InputComment:
+		case definition.InputComment:
 			if trigger.Command != nil {
 				admission.Inputs = append(admission.Inputs, scenario.CommentInput(trigger.Command.Comment))
 			}
@@ -437,9 +512,14 @@ func (adapter *Adapter) Admission(request turnexecution.TurnRequest) (scenario.A
 		admission.Inputs = append(admission.Inputs, scenario.HandoffInput(turn.Handoff.Attempt))
 	}
 	for _, answer := range turn.Answers {
+		if answer.Source == "" {
+			return scenario.Admission{}, fmt.Errorf("the answer %s has no source", answer.Reference)
+		}
+		// An answer through the core has a source that is no comment, which
+		// the admission shows as the comment 0 (M8 S4).
 		comment, err := strconv.ParseInt(answer.Source, 10, 64)
 		if err != nil {
-			return scenario.Admission{}, fmt.Errorf("the answer %s has no Issue comment source: %w", answer.Reference, err)
+			comment = 0
 		}
 		admission.Inputs = append(admission.Inputs, scenario.AnswerInput(comment))
 	}
@@ -472,7 +552,7 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 	return func(turn scriptedagent.Turn, intent scriptedagent.Intent) ([]scriptedagent.ToolCall, error) {
 		switch intent.Kind {
 		case scriptedagent.KindComment:
-			return []scriptedagent.ToolCall{adapter.call(mcp.ToolCommentOnIssue, map[string]any{"body": intent.Body})}, nil
+			return []scriptedagent.ToolCall{adapter.call(mcp.ToolPostMessage, map[string]any{"body": intent.Body})}, nil
 		case scriptedagent.KindOpenChangeProposal:
 			return []scriptedagent.ToolCall{
 				adapter.call(mcp.ToolPublishChanges, map[string]any{"message": intent.Title}),
@@ -532,14 +612,19 @@ func (adapter *Adapter) Intents() scriptedagent.Binding {
 }
 
 // deliveredInput is one human input line of a Turn's prompt: the input's
-// ID, and the ID and questions of the round it answers, if it answers one,
-// such as an answer and unlike a steering message.
-var deliveredInput = regexp.MustCompile(`(?m)^- Human input \S+ \(id (\S+)\)(?: answers round \S+ \(id (\S+), questions ([^)]+)\))?\.$`)
+// ID, and the ID and quoted questions of the round it answers, if it answers
+// one, such as an answer and unlike a steering message. An amendment has the ID
+// of its round, if it has one, and no questions.
+var (
+	deliveredInput  = regexp.MustCompile(`(?m)^- Human input \S+ \(id (\S+)\)(?: answers round \S+ \(id (\S+), questions (".+")\)| amends \S+(?: of round \S+ \(id (\S+)\))?)?\.$`)
+	quotedQuestions = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+)
 
 // assess binds AssessInput: one assess_human_input of every human input the
 // prompt delivers, each with disposition (changed when "") and explanation,
 // and, unless the disposition is uncertain, one resolve_clarification of each
-// answered round, whose every question the round's answers resolve.
+// answered round, whose every question the round's answers and their
+// amendments resolve.
 func (adapter *Adapter) assess(prompt, explanation, disposition string) ([]scriptedagent.ToolCall, error) {
 	matches := deliveredInput.FindAllStringSubmatch(prompt, -1)
 	if len(matches) == 0 {
@@ -554,14 +639,20 @@ func (adapter *Adapter) assess(prompt, explanation, disposition string) ([]scrip
 	answers := map[string][]any{}
 	questions := map[string][]string{}
 	for _, match := range matches {
-		input, round := match[1], match[2]
+		input, round := match[1], match[2]+match[4]
 		assessments = append(assessments, map[string]any{"input_id": input, "evidence_ids": []any{input}, "disposition": disposition, "explanation": explanation})
 		if round == "" || !resolve {
 			continue
 		}
-		if _, seen := questions[round]; !seen {
+		if match[3] != "" && questions[round] == nil {
 			rounds = append(rounds, round)
-			questions[round] = strings.Split(match[3], ", ")
+			for _, quoted := range quotedQuestions.FindAllString(match[3], -1) {
+				question, err := strconv.Unquote(quoted)
+				if err != nil {
+					return nil, fmt.Errorf("read the question %s of the prompt: %w", quoted, err)
+				}
+				questions[round] = append(questions[round], question)
+			}
 		}
 		answers[round] = append(answers[round], input)
 	}
@@ -635,7 +726,7 @@ func (sessions *sessions) ProvisionSession(ctx context.Context, session coordina
 			return err
 		}
 	}
-	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime}); err != nil {
+	if err := sessions.ports.ProvisionSession(memory.Session{WorkItem: session.WorkItem, ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime}); err != nil {
 		return err
 	}
 	sessions.provisioned[session.Session] = session.Participant

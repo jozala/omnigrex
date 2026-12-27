@@ -50,7 +50,7 @@ stages:
   planning:
     profile: planner
     instructions: Investigate the controlled Issue and write an implementation plan.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:

@@ -1,0 +1,49 @@
+section > button {
+  justify-self: start;
+  min-height: 2.75rem;
+}
+
+.writing select {
+  min-height: 2.75rem;
+}
+
+.page-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem var(--space);
+}
+
+main > .writing {
+  width: 100%;
+  max-width: 60rem;
+}
+
+.writing > button {
+  justify-self: start;
+}
+
+.writing .check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  color: var(--text);
+  font-size: 1rem;
+}
+
+/* One field with its button beside it. */
+.writing.row {
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: end;
+  max-width: 30rem;
+}
+
+.writing.row > p {
+  grid-column: 1 / -1;
+}
+
+.decision .reason {
+  overflow-wrap: anywhere;
+}

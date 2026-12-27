@@ -54,6 +54,7 @@ Only the orchestrator receives the directory; Runtime Processes receive composed
 ## Apply guidance changes
 
 Files are loaded once at orchestrator startup.
+Nothing checks whether they still fit the deployed version, such as the names of agent tools, so read them again before every upgrade.
 After editing them, recreate the orchestrator with the same Compose selection:
 
 ```sh

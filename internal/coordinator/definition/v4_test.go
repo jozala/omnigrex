@@ -69,7 +69,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     status: {github_label: omnigrex:developing}
     triggers:
       - omnigrex_event: workflow.started
@@ -96,7 +96,7 @@ stages:
   ci_fix:
     profile: developer
     instructions: Make the failing checks pass on the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     max_activations_per_attempt: 3
     on_limit_exhausted:
       - github_comment: The CI repair loop reached its limit.
@@ -110,7 +110,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal; approve it or request changes.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     status: {github_label: omnigrex:reviewing}
     max_activations_per_attempt: 3
     triggers:
@@ -126,7 +126,7 @@ stages:
   review_fix:
     profile: developer
     instructions: Address the requested changes on the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     max_activations_per_attempt: 2
     triggers:
       - omnigrex_event: review.changes_requested
@@ -141,7 +141,7 @@ stages:
 const ciFixStage = `  ci_fix:
     profile: developer
     instructions: Make the failing checks pass on the Change Proposal.
-    inputs: [issue, change_proposal, event]
+    inputs: [work_item, change_proposal, event]
     max_activations_per_attempt: 3
     on_limit_exhausted:
       - github_comment: The CI repair loop reached its limit.
@@ -406,7 +406,7 @@ func TestParseRejectsInvalidGithubChecksStages(t *testing.T) {
 func TestChecksOutcomesProvideTheChangeProposalAndTheEvent(t *testing.T) {
 	for name, content := range map[string]string{
 		"the review Stage takes the CI result": ciGate,
-		"ci_fix takes only the event":          v3Replace(t, ciGate, "    instructions: Make the failing checks pass on the Change Proposal.\n    inputs: [issue, change_proposal, event]\n", "    instructions: Make the failing checks pass on the Change Proposal.\n    inputs: [event]\n"),
+		"ci_fix takes only the event":          v3Replace(t, ciGate, "    instructions: Make the failing checks pass on the Change Proposal.\n    inputs: [work_item, change_proposal, event]\n", "    instructions: Make the failing checks pass on the Change Proposal.\n    inputs: [event]\n"),
 		"a timed_out event to ci_fix": v3Replace(t, v3Replace(t, ciGate, ciOutcomes,
 			ciOutcomes+"      timed_out:\n        actions:\n          - omnigrex_event: ci.timed_out\n"),
 			"      - omnigrex_event: ci.failed\n    outcomes:", "      - omnigrex_event: ci.failed\n      - omnigrex_event: ci.timed_out\n    outcomes:"),

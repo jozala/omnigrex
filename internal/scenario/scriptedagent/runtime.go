@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jozala/omnigrex/internal/mcp"
 	"github.com/jozala/omnigrex/internal/repoenvironment"
@@ -244,7 +245,9 @@ func (runtime *Runtime) BuildProcess(profile runtimeprofile.Profile, key executi
 // Configure returns the connection to the scripted agent of one launch.
 func (runtime *Runtime) Configure(_ context.Context, preparation turnlaunch.Preparation) (agent.Connect, error) {
 	return func(_ context.Context, identity agent.SessionIdentity) (agent.Connection, error) {
-		return &connection{runtime: runtime, key: preparation.Key, endpoint: preparation.MCP, identity: identity}, nil
+		return &connection{
+			runtime: runtime, key: preparation.Key, endpoint: preparation.MCP, identity: identity, instructions: preparation.Inputs.Instructions,
+		}, nil
 	}, nil
 }
 
@@ -403,7 +406,11 @@ type connection struct {
 	key      execution.Key
 	endpoint agent.MCPEndpoint
 	identity agent.SessionIdentity
-	nextID   int
+	// instructions are the composed instructions that the launch configured.
+	instructions string
+	nextID       int
+	// events is the context of the Agent Events of the live Turn.
+	events agentevent.Context
 }
 
 func (connection *connection) Prepare(context.Context) (agent.Ready, error) {
@@ -416,7 +423,23 @@ func (connection *connection) Replay(_ context.Context, cursor agent.HistoryCurs
 	return cursor, nil
 }
 
-func (connection *connection) SetAgentEventContext(agentevent.Context) {}
+func (connection *connection) SetAgentEventContext(events agentevent.Context) {
+	connection.events = events
+}
+
+// report gives events to sink as those of the Turn that the connection runs now.
+func (connection *connection) report(ctx context.Context, sink agentevent.Sink, events []agentevent.AgentEvent) error {
+	owner := connection.events
+	for _, event := range events {
+		event.WorkflowID, event.RetryOfTurnID, event.AssignmentID, event.AgentSessionID = owner.WorkflowID, owner.RetryOfTurnID, owner.AssignmentID, owner.AgentSessionID
+		event.TurnID, event.ExecutionEpoch, event.ControlRevision = owner.TurnID, owner.ExecutionEpoch, owner.ControlRevision
+		event.ObservedAt = time.Now().UTC()
+		if err := sink.Emit(ctx, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Cancel stops the live prompt, as a real backend aborts it: it performs
 // none of its remaining intents, unless its script outlasts the stop
@@ -432,7 +455,7 @@ func (connection *connection) Close() error { return nil }
 
 // Prompt performs the next script of the Turn's Agent Profile and completes,
 // unless the Turn's Runtime Process is stopped while it is live.
-func (connection *connection) Prompt(ctx context.Context, prompt string, _ agentevent.Sink) (agent.Outcome, error) {
+func (connection *connection) Prompt(ctx context.Context, prompt string, sink agentevent.Sink) (agent.Outcome, error) {
 	scripted := connection.runtime.agent
 	profile, err := connection.runtime.config.Profile(connection.key)
 	if err != nil {
@@ -446,7 +469,7 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		return agent.Outcome{Status: agent.Unknown}, scripted.fail(err)
 	}
 	connection.runtime.mutex.Lock()
-	turn := Turn{Profile: profile, Prompt: prompt}
+	turn := Turn{Profile: profile, Prompt: prompt, Instructions: connection.instructions}
 	if contract, built := connection.runtime.built[connection.key.AgentTurnID]; built {
 		turn.Runtime = &contract
 	}
@@ -483,6 +506,16 @@ func (connection *connection) Prompt(ctx context.Context, prompt string, _ agent
 		if intent.Kind == KindHook {
 			if err := intent.Action(hookContext); err != nil {
 				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: hook: %w", err))
+			}
+			continue
+		}
+		if intent.Kind == KindReport || intent.Kind == KindModelCall {
+			events := intent.Events
+			if intent.Kind == KindModelCall {
+				events = []agentevent.AgentEvent{{Kind: "model_usage", Metadata: agentevent.OperationalMetadata{Status: "running", ModelUsage: &intent.Usage}}}
+			}
+			if err := connection.report(ctx, sink, events); err != nil {
+				return agent.Outcome{Admitted: true, Status: agent.Unknown}, scripted.fail(fmt.Errorf("scriptedagent: report: %w", err))
 			}
 			continue
 		}
@@ -579,7 +612,11 @@ func (connection *connection) call(ctx context.Context, call ToolCall) (Status, 
 		texts = append(texts, content.Text)
 	}
 	if payload.Result.IsError {
-		return ToolError, strings.Join(texts, "\n"), nil
+		// The extension of the Agent Image shows an agent only such a refusal.
+		if len(texts) != 1 || texts[0] == "" || len(texts[0]) > mcp.MaxToolMessageLength || strings.ContainsFunc(texts[0], unicode.IsControl) {
+			return "", "", fmt.Errorf("scriptedagent: %s was refused with texts that no agent can read: %q", call.Name, texts)
+		}
+		return ToolError, texts[0], nil
 	}
 	return Succeeded, strings.Join(texts, "\n"), nil
 }

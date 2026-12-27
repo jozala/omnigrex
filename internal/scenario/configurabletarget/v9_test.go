@@ -19,7 +19,7 @@ package configurabletarget_test
 //
 // Expected behaviour of the targets:
 //
-//   - The issue input inlines the Issue's body and its comments, read when
+//   - The work_item input inlines the Issue's body and its comments, read when
 //     the Turn's prompt is rendered: the whole body, and the newest whole
 //     comments, in chronological order, as many as fit in 16000 characters.
 //     Decision 0094 (M6 slice P2) superseded the 8000-character body bound
@@ -35,9 +35,8 @@ package configurabletarget_test
 //     detail are, so none of it becomes a line of the prompt, and attributed
 //     to its author on its line or the line before. A truncated text is cut
 //     from its end, and a line of the prompt says it was truncated and names
-//     the MCP tool that reads the rest: list_issue_comments for the
-//     comments and a command's text,
-//     list_review_threads or list_pull_request_reviews for a review.
+//     the MCP tool that reads the rest: list_conversation for the
+//     comments and a command's text, list_reviews for a review.
 //   - A literal renders its text; a prefix renders before its input, which
 //     follows it within the next three lines; an optional input that the
 //     trigger did not supply leaves the Turn as it is, without failing it.
@@ -52,7 +51,7 @@ package configurabletarget_test
 //     Proposal after the Work Item moved to Human Handoff, bounded and
 //     quoted; a redirect receives none of those comments.
 //   - Read parity: a Turn's prompt reads GitHub only for the issue and
-//     review inputs: the issue input costs one read of the Issue and one of
+//     review inputs: the work_item input costs one read of the Issue and one of
 //     its comments, the review input two reads of the Change Proposal's
 //     review and its inline comments, and the comment and literal inputs
 //     none.
@@ -105,7 +104,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -116,7 +115,7 @@ stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     max_activations_per_attempt: 3
     triggers:
       - omnigrex_event: proposal.published
@@ -144,7 +143,7 @@ func notesStage(inputs, triggers string) string {
 `
 }
 
-const notesCommand = "      - github_command: notes\n"
+const notesCommand = "      - omnigrex_action: notes\n        description: Runs notes.\n"
 
 // humanFixStage addresses a maintainer's requested changes with inputs.
 func humanFixStage(inputs string) string {
@@ -153,7 +152,7 @@ func humanFixStage(inputs string) string {
     instructions: Address the changes a maintainer requested.
     inputs: ` + inputs + `
     triggers:
-      - github_pull_request_review: changes_requested
+      - review: changes_requested
     outcomes:
       published:
         kind: change_proposal_published
@@ -165,7 +164,7 @@ func humanFixStage(inputs string) string {
 // withDevelopmentInputs is the walking skeleton whose development Stage
 // takes inputs.
 func withDevelopmentInputs(inputs string) string {
-	return strings.Replace(walkingSkeleton, "    inputs: [issue]\n", "    inputs: "+inputs+"\n", 1)
+	return strings.Replace(walkingSkeleton, "    inputs: [work_item]\n", "    inputs: "+inputs+"\n", 1)
 }
 
 // v9Run starts a Run on target with the Agent Profiles and files, and an
@@ -330,7 +329,7 @@ func wantAtMost(t *testing.T, what, prompt, filler string, bound int) {
 }
 
 // issue-body-and-comments-inlined-bounded (Q16, Q17, decision 0094): the
-// issue input inlines the Issue's whole body and its comments, those of
+// work_item input inlines the Issue's whole body and its comments, those of
 // Apps included, as reported text, attributed and in chronological order;
 // over the comment bound the oldest comments are left out whole, and a line
 // names the MCP tool for the rest.
@@ -365,9 +364,9 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 			wantAttributed(t, "the third-party App's comment", prompt, appComment, thirdPartyBot)
 			wantAttributed(t, "the Developer App's comment", prompt, ownComment, developerBot)
 			wantInOrder(t, "the comments", prompt, reported(aliceComment), reported(appComment), reported(bobComment), reported(ownComment))
-			wantNoTruncation(t, "the Issue within its bounds", prompt, "get_issue", "list_issue_comments")
+			wantNoTruncation(t, "the Issue within its bounds", prompt, "get_work_item", "list_conversation")
 			wantNoLine(t, "the Issue body", prompt, injectedOutcome)
-			wantNoClaimOfNoUserComments(t, "the issue input", prompt)
+			wantNoClaimOfNoUserComments(t, "the work_item input", prompt)
 		})
 	})
 	t.Run("comments over the budget", func(t *testing.T) {
@@ -390,11 +389,11 @@ func TestIssueBodyAndCommentsInlinedBounded(t *testing.T) {
 
 			prompt := onlyPrompt(t, profilePrompts(run, baseline.Developer), 0, "Developer")
 			wantReported(t, "the Issue body over the former bound of 8000 characters", prompt, body)
-			wantNoTruncation(t, "the Issue body", prompt, "get_issue")
+			wantNoTruncation(t, "the Issue body", prompt, "get_work_item")
 			wantReported(t, "the newest comments", prompt, comments[1:]...)
 			wantInOrder(t, "the newest comments", prompt, reported(comments[1]), reported(comments[2]), reported(comments[3]))
 			wantAbsent(t, "the oldest comment", prompt, "C1-START", "C1-END")
-			wantTruncation(t, "the comments", prompt, "list_issue_comments")
+			wantTruncation(t, "the comments", prompt, "list_conversation")
 		})
 	})
 }
@@ -434,11 +433,11 @@ func TestCommandTextReachesTurn(t *testing.T) {
 					}
 					wantAbsent(t, "the command's text over its bound", prompt, "NOTE-END")
 					wantAtMost(t, "the command's text", prompt, noteFiller, maxNote)
-					wantTruncation(t, "the command's text", prompt, "list_issue_comments")
+					wantTruncation(t, "the command's text", prompt, "list_conversation")
 					return
 				}
 				wantReported(t, "the command's text", prompt, tc.text)
-				wantNoTruncation(t, "the command's text", prompt, "list_issue_comments")
+				wantNoTruncation(t, "the command's text", prompt, "list_conversation")
 				for _, line := range strings.Split(prompt, "\n") {
 					if strings.HasPrefix(strings.TrimSpace(line), "/omnigrex") {
 						t.Errorf("the notes prompt has the command line %q, want the command's text reported", line)
@@ -450,7 +449,7 @@ func TestCommandTextReachesTurn(t *testing.T) {
 }
 
 // review-with-inline-comments-reaches-turn (Q17): a
-// github_pull_request_review trigger's review body and its inline comments,
+// review trigger's review body and its inline comments,
 // each with its file, reach the activated Stage's prompt as reported text
 // attributed to the reviewer; over the bound a line names the MCP tool for
 // the rest.
@@ -481,7 +480,7 @@ func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
 				wantAttributed(t, "the inline comment", prompt, comment, reviewPath)
 			}
 			wantInOrder(t, "the review", prompt, reported(reviewBody), reported(inlineHello), reported(inlineNewline))
-			wantNoTruncation(t, "the review within its bound", prompt, "list_review_threads", "list_pull_request_reviews")
+			wantNoTruncation(t, "the review within its bound", prompt, "list_reviews")
 		})
 	})
 	t.Run("over the bound", func(t *testing.T) {
@@ -508,7 +507,7 @@ func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
 				t.Errorf("the human_fix prompt holds the whole review of %d characters, want it bounded to %d:\n%s", reviewOverall, maxReview, prompt)
 			}
 			wantAtMost(t, "the review with its inline comments", prompt, reviewFiller, maxReview)
-			wantTruncation(t, "the review", prompt, "list_review_threads", "list_pull_request_reviews")
+			wantTruncation(t, "the review", prompt, "list_reviews")
 		})
 	})
 }
@@ -518,7 +517,7 @@ func TestReviewWithInlineCommentsReachesTurn(t *testing.T) {
 func TestLiteralInput(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
-		run, maintainer, issue := v9Run(t, target, workflowFile(withDevelopmentInputs("[issue, {literal: "+houseStyle+"}]")), v9Body)
+		run, maintainer, issue := v9Run(t, target, workflowFile(withDevelopmentInputs("[work_item, {literal: "+houseStyle+"}]")), v9Body)
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
@@ -545,7 +544,7 @@ func TestInputPrefixRendered(t *testing.T) {
 	)
 	t.Run("the Issue and a literal", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
-			inputs := `[{issue: {prefix: "` + requestPrefix + `"}}, {literal: ` + houseStyle + `, prefix: "` + stylePrefix + `"}]`
+			inputs := `[{work_item: {prefix: "` + requestPrefix + `"}}, {literal: ` + houseStyle + `, prefix: "` + stylePrefix + `"}]`
 			run, maintainer, issue := v9Run(t, target, workflowFile(withDevelopmentInputs(inputs)), v9Body)
 			scriptProposal(run)
 			run.AddLabel(maintainer, issue, bindingLabelX)
@@ -577,7 +576,7 @@ func TestInputPrefixRendered(t *testing.T) {
 
 // optionalNotes is v9Chain whose notes Stage a command or a label activates
 // and whose command text is optional: notes added by the label has none.
-var optionalNotes = v9Chain(notesStage(`[issue, {comment: {prefix: "The maintainer asks:", optional: true}}]`, notesCommand+"      - github_label: "+notesLabel+"\n"))
+var optionalNotes = v9Chain(notesStage(`[work_item, {comment: {prefix: "The maintainer asks:", optional: true}}]`, notesCommand+"      - github_label: "+notesLabel+"\n"))
 
 // optional-input-not-supplied (decided 2026-12-10): an optional input that
 // a trigger cannot supply validates, and the Stage that trigger activates
@@ -630,7 +629,7 @@ func TestOptionalInputNotSupplied(t *testing.T) {
 // reports the same loader error (internal/doctor/v9_preflight_inputs_test.go).
 func TestRequiredInputNotSuppliedRejected(t *testing.T) {
 	t.Parallel()
-	required := v9Chain(notesStage("[issue, comment]", notesCommand+"      - github_label: "+notesLabel+"\n"))
+	required := v9Chain(notesStage("[work_item, comment]", notesCommand+"      - github_label: "+notesLabel+"\n"))
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(required))
 		run.AddLabel(maintainer, issue, bindingLabelX)
@@ -654,7 +653,8 @@ var v9Redirect = v9Chain(notesStage("[comment]", notesCommand) + `  redo:
     instructions: Redo the Change Proposal from scratch.
     inputs: [comment, {literal: Start over from the default branch., prefix: "Redo rule:"}]
     triggers:
-      - github_command: redo
+      - omnigrex_action: redo
+        description: Runs redo.
         reactivates: true
     outcomes:
       published:
@@ -848,7 +848,7 @@ func TestResumedActivationReceivesHandoffAndComments(t *testing.T) {
 	// The integrity review of fix round 1 found the bound of the resume
 	// context untested: Users' comments since the Human Handoff are bounded
 	// to MaxResumeComments (16000) characters, keeping the newest whole
-	// comments in chronological order, as the issue input's comments are.
+	// comments in chronological order, as the work_item input's comments are.
 	t.Run("over the bound", func(t *testing.T) {
 		onReadableTargets(t, func(t *testing.T, target readableTarget) {
 			run, maintainer, issue, read := v5Run(t, target, v9Resumable)
@@ -886,7 +886,7 @@ func TestResumedActivationReceivesHandoffAndComments(t *testing.T) {
 			wantInOrder(t, "the newest comments since the Human Handoff", prompt, reported(comments[1]), reported(comments[2]), reported(comments[3]))
 			wantAbsent(t, "the oldest comment since the Human Handoff", prompt, "R1-START", "R1-END")
 			wantAtMost(t, "the comments since the Human Handoff", prompt, resumeFiller, maxResumeComments)
-			wantTruncation(t, "the comments since the Human Handoff", prompt, "list_issue_comments")
+			wantTruncation(t, "the comments since the Human Handoff", prompt, "list_conversation")
 		})
 	})
 }
@@ -902,14 +902,14 @@ func wantNoClaimOfNoUserComments(t *testing.T, what, prompt string) {
 
 // Fix round 1 (orchestrator decision of 2026-12-12; Q17, L5): a User's
 // comment that starts with /omnigrex is a User comment like any other: the
-// issue input and the resume context inline it as reported text, attributed
+// work_item input and the resume context inline it as reported text, attributed
 // to its author, and never parse it.
 func TestCommandCommentsAreInlinedAsUserComments(t *testing.T) {
 	t.Parallel()
 	// Scenario A of the correctness review: development asks a question,
 	// the maintainer answers it on the Issue, and the review Stage, which
-	// takes the issue input, sees the answer as the maintainer's comment.
-	t.Run("an answer reaches the review Stage's issue input", func(t *testing.T) {
+	// takes the work_item input, sees the answer as the maintainer's comment.
+	t.Run("an answer reaches the review Stage's work_item input", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
 			run, maintainer, issue := v6Run(t, target, clarifyingChain)
 			scriptApproval(run)
@@ -923,9 +923,11 @@ func TestCommandCommentsAreInlinedAsUserComments(t *testing.T) {
 				t.Fatalf("admitted Stages = %q, want development, development with the answer, and review", stages)
 			}
 			prompt := onlyPrompt(t, profilePrompts(run, baseline.Reviewer), 0, "Reviewer")
-			wantAttributed(t, "the answer on the Issue", prompt, baseline.Answer, baseline.Maintainer)
+			// The conversation holds the answer without its command line
+			// (M8 slice S2, UI-Q7).
+			wantAttributed(t, "the answer on the Issue", prompt, strings.TrimPrefix(baseline.Answer, "/omnigrex answer R1\n"), baseline.Maintainer)
 			wantNoLine(t, "the answer on the Issue", prompt, "/omnigrex answer R1")
-			wantNoClaimOfNoUserComments(t, "the review Stage's issue input", prompt)
+			wantNoClaimOfNoUserComments(t, "the review Stage's work_item input", prompt)
 		})
 	})
 	// Scenario B: during Human Handoff the maintainer writes commands that
@@ -1015,18 +1017,16 @@ func walkingSkeletonReads(t *testing.T, target newTarget, inputs string) map[str
 	return getReads(run)
 }
 
-const issueCommentsPath = "/repos/acme/widgets/issues/1/comments"
-
-// issueInputReads are the reads of the issue input: one of the Issue and
-// one of its comments.
-var issueInputReads = map[string]int{"/repos/acme/widgets/issues/1": 1, issueCommentsPath: 1}
-
 // walkingSkeletonBaseReads are the GET requests of the walking skeleton
 // whose development Stage takes no input, measured at 9d4aa9bd, the base of
-// V9, on the memory target with this test's harness.
+// V9, on the memory target with this test's harness, and the one read of the
+// Issue's comments at the binding, which starts the Work Item's conversation
+// (M8 slice S2, UI-Q16), and the list of the installed repositories, which
+// Omnigrex reads once when it starts (M9 slice U5, UI-Q4).
 var walkingSkeletonBaseReads = map[string]int{
+	"/installation/repositories":                               1,
 	"/repos/acme/widgets":                                      2,
-	"/repos/acme/widgets/branches/omnigrex/issue-1":            1,
+	"/repos/acme/widgets/branches/omnigrex/w-1":                1,
 	"/repos/acme/widgets/collaborators/alice/permission":       1,
 	"/repos/acme/widgets/commits/main":                         2,
 	"/repos/acme/widgets/contents/.omnigrex":                   2,
@@ -1036,6 +1036,7 @@ var walkingSkeletonBaseReads = map[string]int{
 	"/repos/acme/widgets/contents/.omnigrex/workflows":         1,
 	"/repos/acme/widgets/contents/.omnigrex/workflows/x.yaml":  1,
 	"/repos/acme/widgets/issues/1":                             1,
+	"/repos/acme/widgets/issues/1/comments":                    1,
 	"/repos/acme/widgets/issues/1/labels":                      3,
 	"/repos/acme/widgets/pulls":                                1,
 	"/repos/acme/widgets/pulls/2":                              1,
@@ -1043,10 +1044,10 @@ var walkingSkeletonBaseReads = map[string]int{
 
 // Read parity (V9 brief, read parity and safety invariants): a Turn whose
 // Stage takes none of the inputs read at prompt time costs the reads of the
-// base; the issue input costs one read of the Issue and one of its
-// comments; a literal and a command's text cost none, since the webhook
-// carries the text; and the review input costs two reads of the Change
-// Proposal, the review and its inline comments.
+// base; the work_item input costs none, since agents see the stored Work Item
+// and never its Issue (M8 slice S2, UI-Q8); a literal and a command's text
+// cost none, since the webhook carries the text; and the review input costs
+// none, since the Review is recorded (M8 slice S5, UI-Q25).
 func TestPromptInputsCostOnlyTheirReads(t *testing.T) {
 	t.Parallel()
 	t.Run("no input read at prompt time costs the base", func(t *testing.T) {
@@ -1056,11 +1057,11 @@ func TestPromptInputsCostOnlyTheirReads(t *testing.T) {
 			}
 		}
 	})
-	t.Run("the issue input", func(t *testing.T) {
+	t.Run("the work_item input", func(t *testing.T) {
 		onTargets(t, func(t *testing.T, target newTarget) {
-			delta := readsDelta(walkingSkeletonReads(t, target, "[issue]"), walkingSkeletonReads(t, target, "[]"))
-			if !maps.Equal(delta, issueInputReads) {
-				t.Errorf("reads of the issue input = %v, want one of the Issue and one of its comments %v", delta, issueInputReads)
+			delta := readsDelta(walkingSkeletonReads(t, target, "[work_item]"), walkingSkeletonReads(t, target, "[]"))
+			if len(delta) != 0 {
+				t.Errorf("reads of the work_item input = %v, want none: the conversation is stored", delta)
 			}
 		})
 	})
@@ -1104,19 +1105,8 @@ func TestPromptInputsCostOnlyTheirReads(t *testing.T) {
 				}
 				return getReads(run)
 			}
-			delta := readsDelta(reads("[change_proposal, review]"), reads("[change_proposal]"))
-			total, comments := 0, 0
-			for path, count := range delta {
-				total += count
-				if count < 0 || !strings.HasPrefix(path, "/repos/acme/widgets/pulls/2/") {
-					t.Errorf("the review input read %s %d more times, want reads of the Change Proposal's review only", path, count)
-				}
-				if strings.HasSuffix(path, "/comments") {
-					comments += count
-				}
-			}
-			if total != 2 || comments != 1 {
-				t.Errorf("reads of the review input = %v, want two: the review and its inline comments", delta)
+			if delta := readsDelta(reads("[change_proposal, review]"), reads("[change_proposal]")); len(delta) != 0 {
+				t.Errorf("reads of the review input = %v, want none: the Review is recorded", delta)
 			}
 		})
 	})
@@ -1237,13 +1227,12 @@ var (
 		"/repos/acme/widgets/issues/1/labels":                      3,
 		"/repos/acme/widgets/pulls":                                1,
 		"/repos/acme/widgets/pulls/2":                              4,
-		"/repos/acme/widgets/pulls/2/reviews":                      1,
 	}
 	// resumeWithoutProposalBaseReads are the reads of a resume from Human
 	// Handoff whose Work Item has no Change Proposal.
 	resumeWithoutProposalBaseReads = map[string]int{
 		"/repos/acme/widgets":                                      2,
-		"/repos/acme/widgets/branches/omnigrex/issue-1":            1,
+		"/repos/acme/widgets/branches/omnigrex/w-1":                1,
 		"/repos/acme/widgets/collaborators/alice/permission":       1,
 		"/repos/acme/widgets/commits/main":                         2,
 		"/repos/acme/widgets/contents/.omnigrex":                   2,
@@ -1257,7 +1246,7 @@ var (
 		"/repos/acme/widgets/pulls/2":                              1,
 	}
 	// redirectBaseReads are the reads of a redirect from Human Handoff,
-	// measured before the issue input of its redo Stage cost any read.
+	// measured before the work_item input of its redo Stage cost any read.
 	redirectBaseReads = map[string]int{
 		"/repos/acme/widgets":                                      2,
 		"/repos/acme/widgets/collaborators/alice/permission":       1,
@@ -1271,7 +1260,6 @@ var (
 		"/repos/acme/widgets/issues/1/labels":                      4,
 		"/repos/acme/widgets/pulls":                                1,
 		"/repos/acme/widgets/pulls/2":                              4,
-		"/repos/acme/widgets/pulls/2/reviews":                      1,
 	}
 	// restartBaseReads are the reads of an omnigrex:run on a COMPLETED Work
 	// Item.
@@ -1287,37 +1275,30 @@ var (
 		"/repos/acme/widgets/contents/.omnigrex/workflows/x.yaml":  1,
 		"/repos/acme/widgets/issues/1/labels":                      3,
 		"/repos/acme/widgets/pulls/2":                              5,
-		"/repos/acme/widgets/pulls/2/reviews":                      1,
 	}
 )
 
 // Read parity of the resume context (LL5; orchestrator decision of
 // 2026-12-12): an omnigrex:run resume from Human Handoff costs the reads of
-// its base and exactly the reads of its context: one of the Issue's
-// comments, and one of the Change Proposal's conversation comments when the
-// Work Item has one. No other Turn reads a resume context: neither a first
-// activation (TestPromptInputsCostOnlyTheirReads), nor a redirect from
-// Human Handoff, nor an omnigrex:run without a Human Handoff. The
-// development Stage of the resumes and the restart takes no input; the redo
-// Stage of the redirect takes the issue input, which costs its own reads
-// and no more: a resume context would add a second read of the Issue's
-// comments, or one of the Change Proposal's.
+// its base and none for its context, which the stored conversation holds
+// (M8 slice S2, UI-Q8), whether or not the Work Item has a Change Proposal.
+// The same holds for the work_item input of the redirect's redo Stage, and
+// for an omnigrex:run without a Human Handoff.
 func TestTheResumeContextCostsOnlyItsReads(t *testing.T) {
 	t.Parallel()
-	const proposalComments = "/repos/acme/widgets/issues/2/comments"
 	for name, tc := range map[string]struct {
 		reads func(t *testing.T, target readableTarget) map[string]int
 		want  map[string]int
 	}{
 		"a resume with a Change Proposal": {
 			func(t *testing.T, target readableTarget) map[string]int { return resumePhaseReads(t, target, true) },
-			plus(resumeWithProposalBaseReads, map[string]int{issueCommentsPath: 1, proposalComments: 1}),
+			resumeWithProposalBaseReads,
 		},
 		"a resume without a Change Proposal": {
 			func(t *testing.T, target readableTarget) map[string]int { return resumePhaseReads(t, target, false) },
-			plus(resumeWithoutProposalBaseReads, map[string]int{issueCommentsPath: 1}),
+			resumeWithoutProposalBaseReads,
 		},
-		"a redirect":                     {redirectPhaseReads, plus(redirectBaseReads, issueInputReads)},
+		"a redirect":                     {redirectPhaseReads, redirectBaseReads},
 		"a resume without Human Handoff": {restartPhaseReads, restartBaseReads},
 	} {
 		t.Run(name, func(t *testing.T) {

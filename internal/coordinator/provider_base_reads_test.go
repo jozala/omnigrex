@@ -25,12 +25,9 @@ package coordinator_test
 // settings file .omnigrex/github.yaml, which is one read fewer.
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/jozala/omnigrex/internal/scenario"
 )
 
 // baseReadsWorkflow is the walking skeleton whose development Stage a
@@ -44,7 +41,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
       - github_label: work:notes
@@ -67,7 +64,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
       - github_push: change_proposal
@@ -126,7 +123,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 		return issue
 	}
 	push := func(h *harness, _ int) (string, string) {
-		if _, err := h.github.PushBranch(h.maintainer, "omnigrex/issue-1", map[string]string{"greeting.txt": "Hello!\n"}); err != nil {
+		if _, err := h.github.PushBranch(h.maintainer, "omnigrex/w-1", map[string]string{"greeting.txt": "Hello!\n"}); err != nil {
 			h.t.Fatal(err)
 		}
 		return "push", ""
@@ -175,6 +172,9 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 				"GET /repos/acme/widgets/contents/.omnigrex/team/developer.md",
 				"GET /repos/acme/widgets/contents/.omnigrex/team/reviewer.md",
 				"GET /repos/acme/widgets/issues/1",
+				// The comments that the Issue already has start the Work
+				// Item's conversation (UI-Q16).
+				"GET /repos/acme/widgets/issues/1/comments",
 				"GET /repos/acme/widgets/issues/1/labels",
 				"GET /repos/acme/widgets/pulls",
 				"GET /repos/acme/widgets/collaborators/alice/permission",
@@ -193,17 +193,12 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 		},
 		"a push without a Change Proposal": {
 			workflow: baseReadsPush, setup: bound, occur: push,
-			want:    reads([]string{credential, "GET /repos/acme/widgets/issues/1", "GET /repos/acme/widgets/pulls"}),
+			want:    reads([]string{credential, "GET /repos/acme/widgets/pulls"}),
 			lookups: []string{"apps", "developer login"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			// The Reviewer App's credential is configured, so a lookup of it
-			// is counted.
-			h.config.Provider.ReviewerCredential = func(ctx context.Context, _, _ string) (string, error) {
-				return appCredentials{harness: h}.token(ctx, scenario.ReviewerApp)
-			}
 			if tc.workflow != "" {
 				h.commitWorkflow(tc.workflow)
 			}
@@ -226,7 +221,7 @@ func TestEveryOccurrenceCostsTheBaseReads(t *testing.T) {
 			lookups := counted.allLookups()
 			slices.Sort(lookups)
 			if !slices.Equal(lookups, tc.lookups) {
-				t.Errorf("App login and Reviewer credential lookups:\n  %s\nwant exactly the base's:\n  %s", strings.Join(lookups, "\n  "), strings.Join(tc.lookups, "\n  "))
+				t.Errorf("App login lookups:\n  %s\nwant exactly the base's:\n  %s", strings.Join(lookups, "\n  "), strings.Join(tc.lookups, "\n  "))
 			}
 		})
 	}

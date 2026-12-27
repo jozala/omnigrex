@@ -4,8 +4,8 @@ package store_test
 // provider-neutral; approved F2e-3 split, decisions 2 and 3, and decision 3
 // of the F2e split: no GitHub-shaped field may remain in a coordinator table
 // after V12): the coordinator's activations record no GitHub commit, check,
-// review, or Pull Request of the provider's evaluation and evidence, only
-// the provider's opaque state, checks_state and evidence_state. Plan 6.5
+// review, or Pull Request of the provider's evaluation, only the provider's
+// opaque state, checks_state. Plan 6.5
 // edited the baseline in place, since no installation existed before M5;
 // later releases add forward migrations, which these checks read too.
 
@@ -32,10 +32,8 @@ func TestTheCoordinatorActivationsHoldOnlyTheProvidersOpaqueState(t *testing.T) 
 			t.Errorf("coordinator_activations has no column %s of the forward migrations; columns %q", added, columns)
 		}
 	}
-	for _, opaque := range []string{"checks_state", "evidence_state"} {
-		if !slices.Contains(columns, opaque) {
-			t.Errorf("coordinator_activations has no column %s for the provider's opaque state; columns %q", opaque, columns)
-		}
+	if !slices.Contains(columns, "checks_state") {
+		t.Errorf("coordinator_activations has no column checks_state for the provider's opaque state; columns %q", columns)
 	}
 }
 
@@ -44,7 +42,9 @@ func TestTheCoordinatorActivationsHoldOnlyTheProvidersOpaqueState(t *testing.T) 
 // Attempt presents its states through its own Definition snapshot's
 // indicators, so it records no presentation labels, and no coordinator
 // table has a column of a GitHub label, Issue, Pull Request, review,
-// installation, or check run, nor a constraint on one.
+// installation, or check run, nor a constraint on one. A Work Item's
+// repository is the core's own (M8 slice S1, UI-Q3), and its Linked Issue is
+// a row of work_item_linked_issues (UI-Q15).
 func TestNoCoordinatorTableHoldsAGitHubShapedColumn(t *testing.T) {
 	schema := embeddedMigrations(t)
 	tables := regexp.MustCompile(`(?m)^CREATE TABLE public\.(coordinator_[a-z_]+) \(`).FindAllStringSubmatch(schema, -1)
@@ -54,7 +54,7 @@ func TestNoCoordinatorTableHoldsAGitHubShapedColumn(t *testing.T) {
 	githubShaped := regexp.MustCompile(`label|github|issue|pull_request|review|installation|check_run|ruleset|repository`)
 	for _, table := range tables {
 		for _, column := range tableColumns(t, schema, table[1]) {
-			if githubShaped.MatchString(column) {
+			if githubShaped.MatchString(column) && table[1]+"."+column != "coordinator_work_items.repository_id" {
 				t.Errorf("%s has the GitHub-shaped column %s", table[1], column)
 			}
 		}

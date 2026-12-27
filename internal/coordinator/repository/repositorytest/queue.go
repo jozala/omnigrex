@@ -98,7 +98,7 @@ func RunActivationQueue(t *testing.T, open Open) {
 		}},
 		{"ADroppedActivationWithATurnGrant", queuedActivations, func(item *repository.WorkItem) {
 			item.Attempts[0].Activations[1].State = repository.ActivationEnded
-			item.Attempts[0].Activations[1].Capabilities = []string{"get_issue"}
+			item.Attempts[0].Activations[1].Capabilities = []string{"get_work_item"}
 			item.Attempts[0].Activations[1].Dropped = repository.DropStaleRevision
 		}},
 		{"ADroppedActivationWithADeclaration", queuedActivations, func(item *repository.WorkItem) {
@@ -164,9 +164,9 @@ func RunActivationQueue(t *testing.T, open Open) {
 func queuedActivations(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 	item = activeAttempt(repositories, t, item)
 	fix := activation("activation-fix", "activation-fix", repository.ActivationPending)
-	fix.Stage, fix.Trigger, fix.Revision = "review_fix", "github_pull_request_review:changes_requested", queuedRevision
+	fix.Stage, fix.Trigger, fix.Revision = "review_fix", "review:changes_requested", queuedRevision
 	notes := activation("activation-notes", "activation-notes", repository.ActivationPending)
-	notes.Stage, notes.Trigger = "notes", "github_command:release-notes"
+	notes.Stage, notes.Trigger = "notes", "omnigrex_action:release-notes"
 	notes.Occurrence, notes.OnChangeProposal = "delivery-notes", true
 	item.Attempts[0].Activations = append(item.Attempts[0].Activations, fix, notes)
 	return saved(t, repositories, item)

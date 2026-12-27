@@ -361,6 +361,8 @@ func TestCIChangesSkipsCodeQualificationOnlyForDocumentationAndWebsitePullReques
 		{name: "documentation and website Pull Request", event: "pull_request", changed: []string{"docs/guide.md", "website/src/styles/site.css"}, merge: true, want: "not-required"},
 		{name: "code Pull Request", event: "pull_request", changed: []string{"docs/guide.md", "internal/code.go"}, merge: true, want: "required"},
 		{name: "website and code", event: "pull_request", changed: []string{"website/package.json", "internal/code.go"}, merge: true, want: "required"},
+		{name: "UI sources", event: "pull_request", changed: []string{"ui/src/App.tsx", "ui/package-lock.json"}, merge: true, want: "required"},
+		{name: "API contract", event: "pull_request", changed: []string{"docs/guide.md", "api/openapi.yaml"}, merge: true, want: "required"},
 		{name: "code under docs", event: "pull_request", changed: []string{"docs/tool.go"}, merge: true, want: "required"},
 		{name: "script under docs", event: "pull_request", changed: []string{"docs/setup.sh"}, merge: true, want: "required"},
 		{name: "Go under website", event: "pull_request", changed: []string{"website/tools/check.go"}, merge: true, want: "required"},
@@ -768,6 +770,48 @@ func TestPiSourceUpgradeKeepsBundleAndCopiedStateGatesSeparate(t *testing.T) {
 	} {
 		if !strings.Contains(commands, expected) {
 			t.Errorf("missing independent source-upgrade gate %q", expected)
+		}
+	}
+}
+
+// The UI has the same gate in CI as in mise run check, with the Node version that mise.toml pins, whose major version is also that of the website and of the image that builds the UI.
+func TestCIChecksTheUI(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(repositoryRoot(t), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	mise := read("mise.toml")
+	pinned := regexp.MustCompile(`(?m)^node = "((\d+)\.\d+\.\d+)"$`).FindStringSubmatch(mise)
+	if pinned == nil {
+		t.Fatal("mise.toml pins no exact Node version")
+	}
+	version, major := pinned[1], pinned[2]
+	var commands strings.Builder
+	node := ""
+	for _, step := range readCIJobs(t)["docker-check"].Steps {
+		commands.WriteString(step.Run + "\n")
+		if strings.HasPrefix(step.Uses, "actions/setup-node@") {
+			node = step.With["node-version"]
+		}
+	}
+	if node != version {
+		t.Errorf("docker-check sets up Node %q, want %s of mise.toml", node, version)
+	}
+	for _, command := range []string{"npm ci ", "npm run check\n", "npm run build\n", "playwright install --with-deps --only-shell chromium\n", "npm run test:browser\n"} {
+		if !strings.Contains(commands.String(), command) {
+			t.Errorf("docker-check does not run %q", strings.TrimSpace(command))
+		}
+	}
+	if !regexp.MustCompile(`(?m)^\[tasks\.check\]\n(?:.*\n)?depends = \[.*"ui-check".*\]$`).MatchString(mise) {
+		t.Error("mise run check does not include ui-check")
+	}
+	for _, name := range []string{"Dockerfile", "Dockerfile.microsandbox", "website/Dockerfile"} {
+		if !regexp.MustCompile(`(?m)^FROM .*\bnode:` + major + `-\S+@sha256:[0-9a-f]{64}`).MatchString(read(name)) {
+			t.Errorf("%s does not build with a pinned image of Node %s", name, major)
 		}
 	}
 }

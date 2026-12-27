@@ -7,6 +7,7 @@ package configurabletarget_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -121,6 +122,21 @@ func developerComment(t *testing.T, run *scenario.Run, text string) string {
 	return bodies[0]
 }
 
+// ownCopy is copied, a comment of another run's Work Item, as the comment of
+// run's Work Item is: its marker names that Work Item, whose random ID the
+// marker of its Change Proposal, open by now, gives.
+func ownCopy(client *githubapi.APIClient, token, copied string) (string, error) {
+	pull, err := client.GetPullRequest(context.Background(), token, scenario.Owner, scenario.Repository, pullRequest)
+	if err != nil {
+		return "", err
+	}
+	markers, other := githubapi.ParseMarkers(pull.Body), githubapi.ParseMarkers(copied)
+	if len(markers) != 1 || len(other) != 1 {
+		return "", fmt.Errorf("the Change Proposal %q or the comment %q carries no single Omnigrex marker", pull.Body, copied)
+	}
+	return strings.ReplaceAll(copied, other[0].WorkflowID, markers[0].WorkflowID), nil
+}
+
 // copier posts a copy of an Omnigrex comment, marker included, as someone
 // other than the Developer App. An App's copy is itself an Omnigrex App
 // mutation, so logged is how omnigrexMutations renders it; a human's copy
@@ -162,9 +178,13 @@ func TestOnlyTheDeveloperAppsCommentSuppressesAConfiguredComment(t *testing.T) {
 		for name, copier := range copiers {
 			t.Run(name, func(t *testing.T) {
 				run, maintainer, issue := v2Run(t, target, workflowFile(labelActions))
+				client, token := developerClient(t, run)
+				var own string
 				var copyErr error
 				scriptProposal(run, scriptedagent.Hook(func(context.Context) error {
-					copyErr = copier.post(run, maintainer, issue, copied)
+					if own, copyErr = ownCopy(client, token, copied); copyErr == nil {
+						copyErr = copier.post(run, maintainer, issue, own)
+					}
 					return copyErr
 				}))
 				run.AddLabel(maintainer, issue, bindingLabelX)
@@ -173,8 +193,8 @@ func TestOnlyTheDeveloperAppsCommentSuppressesAConfiguredComment(t *testing.T) {
 				if copyErr != nil {
 					t.Fatalf("copy the comment: %v", copyErr)
 				}
-				if got := developerComment(t, run, publishedComment); got != copied {
-					t.Errorf("the Developer App's comment = %q, want %q", got, copied)
+				if got := developerComment(t, run, publishedComment); got != own {
+					t.Errorf("the Developer App's comment = %q, want %q", got, own)
 				}
 				// The copy, posted in the development Turn after it published,
 				// then the Developer App's own effects and comment.
@@ -359,7 +379,7 @@ const onStartChain = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     on_start:
       - omnigrex_event: development.started
     triggers:
@@ -370,7 +390,7 @@ const onStartChain = "version: 1\n" + formerDefaultStates + `stages:
   review:
     profile: reviewer
     instructions: Review the Change Proposal and approve it when it is right.
-    inputs: [issue, event]
+    inputs: [work_item, event]
     triggers:
       - omnigrex_event: development.started
     outcomes:
@@ -467,20 +487,18 @@ func TestAFailingOnStartActionStopsTheTurn(t *testing.T) {
 	})
 }
 
-// I4 (guard, green by design): the coordinator reads the review evidence of
-// review_approved with the Reviewer App's credential (Q5): with every read
-// of the Change Proposal and its reviews by the Developer App failing during
-// the Reviewer's Turn, the approval is still declared and completes the
-// Attempt.
-func TestReviewEvidenceIsReadWithTheReviewerCredential(t *testing.T) {
+// The review evidence of review_approved is Omnigrex's record (UI-Q25): with
+// every read of the Change Proposal's reviews failing on GitHub during the
+// Reviewer's Turn, the approval is still declared and completes the Attempt.
+func TestReviewEvidenceIsReadFromTheRecord(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run, maintainer, issue := v2Run(t, target, workflowFile(reviewWorkflow))
 		scriptProposal(run)
 		run.Script(baseline.Reviewer,
 			scriptedagent.Hook(func(context.Context) error {
-				for _, path := range []string{"/repos/acme/widgets/pulls/2", "/repos/acme/widgets/pulls/2/reviews"} {
-					run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: path, Actor: developerBot, Status: http.StatusBadGateway, Times: -1})
+				for _, actor := range []string{developerBot, reviewerBot} {
+					run.GitHub().InjectFault(fakegithub.Fault{Method: http.MethodGet, Path: "/repos/acme/widgets/pulls/2/reviews", Actor: actor, Status: http.StatusBadGateway, Times: -1})
 				}
 				return nil
 			}),

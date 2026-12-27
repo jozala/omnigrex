@@ -59,7 +59,7 @@ func (collaborations coordinatorCollaboration) Record(ctx context.Context, workI
 // human input is rejected first (repository.WorkItem.CannotPause), without
 // a record: the activation's Stage never changes, so the same request is
 // rejected the same way again.
-func (collaborations coordinatorCollaboration) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+func (collaborations coordinatorCollaboration) Request(ctx context.Context, fence execution.AuthorityFence, workItem, operation, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
 	lease, err := fencedLease(fence)
 	if err != nil {
 		return collaboration.Round{}, err
@@ -71,20 +71,12 @@ func (collaborations coordinatorCollaboration) Request(ctx context.Context, fenc
 	if cannotPause {
 		return collaboration.Round{}, &collaboration.RequestValidationError{Code: collaboration.StageCannotPause}
 	}
-	round, err := collaborations.RequestClarification(ctx, lease, operation, questions, preflight)
+	round, err := collaborations.RequestClarification(ctx, lease, operation, introduction, questions, preflight)
 	return round, portError(err)
 }
 
 func (collaborations coordinatorCollaboration) ConfirmPublication(ctx context.Context, workItem, round string, source collaboration.Source) error {
 	return portError(collaborations.ConfirmClarificationPublication(ctx, workItem, round, source))
-}
-
-func (collaborations coordinatorCollaboration) SaveArtifact(ctx context.Context, fence execution.AuthorityFence, _, id string, artifact collaboration.RenderedPublication) error {
-	lease, err := fencedLease(fence)
-	if err != nil {
-		return err
-	}
-	return portError(collaborations.SaveCollaborationArtifact(ctx, lease, id, artifact))
 }
 
 func (collaborations coordinatorCollaboration) Resolve(ctx context.Context, fence execution.AuthorityFence, _, operation, round string, resolutions []collaboration.Resolution) error {
@@ -122,7 +114,7 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
-	item, found, err := loadWorkItemTx(ctx, tx, input.WorkItemID, " FOR UPDATE")
+	item, found, err := loadWorkItemTx(ctx, tx, input.WorkItemID, true)
 	if err != nil || !found {
 		return collaboration.Receipt{}, err
 	}
@@ -135,7 +127,7 @@ func (collaborations coordinatorCollaboration) AdmitHumanInput(ctx context.Conte
 		return collaboration.Receipt{}, err
 	}
 	route := item.HumanInputRoute(restored)
-	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Running, Refusal: route.Refusal, RoundsRetired: route.RoundsRetired, Routed: true})
+	receipt, err := acceptHumanInputTx(ctx, tx, &state, input, collaboration.Admission{Active: true, ParticipantID: route.Running, Refusal: route.Refusal, Ended: route.Ended, RoundsRetired: route.RoundsRetired, Gone: route.Gone, Routed: true})
 	if err != nil {
 		return collaboration.Receipt{}, err
 	}
@@ -159,7 +151,7 @@ func (collaborations coordinatorCollaboration) cannotPause(ctx context.Context, 
 		return false, fmt.Errorf("begin the Stage read of Work Item %s: %w", workItem, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	item, found, err := loadWorkItemTx(ctx, tx, workItem, "")
+	item, found, err := loadWorkItemTx(ctx, tx, workItem, false)
 	if err != nil || !found {
 		return false, err
 	}

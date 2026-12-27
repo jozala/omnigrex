@@ -364,7 +364,7 @@ const amendingChain = "version: 1\n" + formerDefaultStates + `stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -377,7 +377,7 @@ const amendingChain = "version: 1\n" + formerDefaultStates + `stages:
   follow_up:
     profile: developer
     instructions: Check the Change Proposal once more.
-    inputs: [issue, change_proposal]
+    inputs: [work_item, change_proposal]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:

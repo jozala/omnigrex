@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/jozala/omnigrex/internal/collaboration"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,8 +99,8 @@ func TestAdmissionFencesAndDuplicateSources(t *testing.T) {
 
 // M7-Q61: the feedback for an invalid command names the collaboration
 // commands and lists the Workflow's trigger commands, one per line with the
-// Stage it runs and where a command on the Change Proposal is made; a
-// Workflow without trigger commands lists nothing.
+// Stage it runs and its description (UI-Q11); a Workflow without trigger
+// commands lists nothing.
 func TestInvalidCommandFeedbackListsTheWorkflowTriggerCommands(t *testing.T) {
 	const collaborationHelp = "Please include a short target: `/omnigrex answer R3` or `/omnigrex amend A7`. To change direction, use `/omnigrex steer`."
 	var s collaboration.State
@@ -107,10 +108,69 @@ func TestInvalidCommandFeedbackListsTheWorkflowTriggerCommands(t *testing.T) {
 		t.Errorf("feedback without trigger commands = %q, want %q", r.Feedback, collaborationHelp)
 	}
 	a := admission("with")
-	a.TriggerCommands = []collaboration.TriggerCommand{{Name: "changelog", Stage: "notes"}, {Name: "tidy", Stage: "polish", OnChangeProposal: true}}
-	want := collaborationHelp + "\n\nThis Work Item's Workflow also runs these commands:\n- `/omnigrex changelog` runs the notes Stage.\n- `/omnigrex tidy` on the Change Proposal runs the polish Stage."
+	a.TriggerCommands = []collaboration.TriggerCommand{
+		{Name: "changelog", Stage: "notes", Description: "Write the changelog entry."}, {Name: "tidy", Stage: "polish", Description: "Tidy the wording."},
+	}
+	want := collaborationHelp + "\n\nThis Work Item's Workflow also runs these commands:\n- `/omnigrex changelog` runs the notes Stage. Write the changelog entry.\n- `/omnigrex tidy` runs the polish Stage. Tidy the wording."
 	if r := s.Accept("A2", collaboration.Command{Kind: "invalid"}, a); r.Feedback != want {
 		t.Errorf("feedback with trigger commands = %q, want %q", r.Feedback, want)
+	}
+}
+
+// Who gives input in Omnigrex itself uses a button, so a refusal there names no
+// command (UI-Q9), while a reply to a command says how to write it.
+func TestARefusalInOmnigrexNamesNoCommand(t *testing.T) {
+	refused := func(channel string, command collaboration.Command) string {
+		var state collaboration.State
+		receipt := state.Accept("A-1", command, collaboration.Admission{
+			Active: true, ParticipantID: "p", Actor: collaboration.Actor{ID: "7"}, Source: collaboration.Source{Channel: channel, ID: "1"}, At: time.Unix(1, 0),
+		})
+		if receipt.ResponseID != "" || receipt.Feedback == "" {
+			t.Errorf("%+v on %s = %+v, want it refused with a reason", command, channel, receipt)
+		}
+		return receipt.Feedback
+	}
+	for _, command := range []collaboration.Command{
+		{Kind: "answer", Target: "R9", Body: "Polish."}, {Kind: "amend", Target: "A9", Body: "Polish."}, {Kind: "steer", Target: "R9", Body: "Polish."}, {Kind: "steer"},
+	} {
+		if feedback := refused("github", command); !strings.Contains(feedback, "/omnigrex") && !strings.Contains(feedback, "command") {
+			t.Errorf("%+v on the Code Host is refused with %q, want it to tell the command", command, feedback)
+		}
+		if feedback := refused(collaboration.ChannelOmnigrex, command); strings.Contains(feedback, "/omnigrex") || strings.Contains(feedback, "command") {
+			t.Errorf("%+v in Omnigrex is refused with %q, want no command in it", command, feedback)
+		}
+	}
+}
+
+// Input for an agent that does not run now says so in its receipt. An amendment of
+// what belongs to work that ended is refused in Omnigrex without a feedback, as an
+// answer to that work's questions is, while the Code Host records it for good
+// without delivering it.
+func TestInputForWorkThatEndedIsRefusedInOmnigrexAlone(t *testing.T) {
+	give := func(state *collaboration.State, channel, id string, command collaboration.Command) collaboration.Receipt {
+		return state.Accept("A-"+id, command, collaboration.Admission{
+			Active: true, ParticipantID: "reviewer", Routed: true, Actor: collaboration.Actor{ID: "7"}, Source: collaboration.Source{Channel: channel, ID: id}, At: time.Unix(1, 0),
+		})
+	}
+	for channel, accepted := range map[string]bool{"github": true, collaboration.ChannelOmnigrex: false} {
+		var state collaboration.State
+		if _, err := state.Request("R-1", "developer", "T1", "h", []collaboration.Question{{ID: "Q1", Body: "Which one?"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := state.Publish("R-1", collaboration.Source{Channel: channel, ID: "published"}); err != nil {
+			t.Fatal(err)
+		}
+		if answer := give(&state, channel, "1", collaboration.Command{Kind: "answer", Target: "R1", Body: "The first."}); answer.ResponseID == "" || !answer.Later {
+			t.Errorf("an answer on %s to an agent that does not run = %+v, want it accepted for later", channel, answer)
+		}
+		if steering := give(&state, channel, "2", collaboration.Command{Kind: "steer", Body: "Be brief."}); steering.ResponseID == "" || steering.Later {
+			t.Errorf("steering on %s of the agent that runs = %+v, want it accepted, and not for later", channel, steering)
+		}
+		state.Retire()
+		amendment := give(&state, channel, "3", collaboration.Command{Kind: "amend", Target: "A1", Body: "The second."})
+		if (amendment.ResponseID != "") != accepted || (amendment.Feedback != "") != accepted {
+			t.Errorf("an amendment on %s of what belongs to ended work = %+v, want it accepted: %t", channel, amendment, accepted)
+		}
 	}
 }
 

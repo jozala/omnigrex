@@ -19,12 +19,12 @@ var (
 	_ mcp.Ledger                          = (*turnLedger)(nil)
 	_ mcp.TurnPorts                       = turnPorts{}
 	_ mcpgithub.PublicationReadPorts      = turnPorts{}
+	_ mcpgithub.PublishedHeadPorts        = turnPorts{}
 	_ mcpgithub.PublicationTipPorts       = turnPorts{}
 	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
 	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
 	_ mcpgithub.ReplaySourcePorts         = turnPorts{}
 	_ clarification.RecordPorts           = turnPorts{}
-	_ clarification.ArtifactPorts         = turnPorts{}
 	_ clarification.RequestPorts          = turnPorts{}
 	_ clarification.ResolutionPorts       = turnPorts{}
 	_ clarification.AssessmentPorts       = turnPorts{}
@@ -234,6 +234,12 @@ func (ports turnPorts) ListPublicationReads(ctx context.Context, includeReplays 
 	return records, nil
 }
 
+// HasPublishedHead implements mcpgithub.PublishedHeadPorts.
+func (ports turnPorts) HasPublishedHead(ctx context.Context, head string) (bool, error) {
+	published, err := ports.ledger.store.HasOwnerPublishedHead(ctx, ports.ledger.lease, head)
+	return published, portError(err)
+}
+
 func (ports turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {
 	return portError(ports.ledger.store.WithSnapshotInstallationFence(ctx, ports.ledger.lease, key, apply))
 }
@@ -260,16 +266,12 @@ func (ports turnPorts) GetCollaborationRecord(ctx context.Context, ownerID, part
 	return page, portError(err)
 }
 
-func (ports turnPorts) SaveCollaborationArtifact(ctx context.Context, id string, artifact collaboration.RenderedPublication) error {
-	return portError(ports.ledger.store.SaveCollaborationArtifact(ctx, ports.ledger.lease, id, artifact))
-}
-
 func (ports turnPorts) ConfirmClarificationPublication(ctx context.Context, ownerID, roundID string, source collaboration.Source) error {
 	return portError(ports.ledger.store.ConfirmClarificationPublication(ctx, ownerID, roundID, source))
 }
 
-func (ports turnPorts) RequestClarification(ctx context.Context, operationID string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
-	round, err := ports.ledger.store.RequestClarification(ctx, ports.ledger.lease, operationID, questions, preflight)
+func (ports turnPorts) RequestClarification(ctx context.Context, operationID, introduction string, questions []collaboration.Question, preflight func(collaboration.Round) error) (collaboration.Round, error) {
+	round, err := ports.ledger.store.RequestClarification(ctx, ports.ledger.lease, operationID, introduction, questions, preflight)
 	return round, portError(err)
 }
 

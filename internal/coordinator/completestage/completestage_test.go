@@ -156,6 +156,10 @@ func (noCredentials) ReviewerCredential(context.Context, mcpgithub.RepositorySco
 	return "", errors.New("no credential in these tests")
 }
 
+func (noCredentials) ReviewerLogin(context.Context) (string, error) {
+	return "", errors.New("no App in these tests")
+}
+
 func invocation(ports *fakePorts) mcp.Invocation {
 	arguments, _ := json.Marshal(map[string]string{"operation_id": "agent-operation-1", "outcome": "published", "summary": "Added the greeting."})
 	return mcp.Invocation{
@@ -167,7 +171,7 @@ func invocation(ports *fakePorts) mcp.Invocation {
 				WorkflowID: "work-item-1", Role: role.Developer, AgentProfileName: "developer", RoleDisplayName: "Developer",
 				Repository: mcpgithub.RepositoryScope{ID: 9123, Owner: "acme", Name: "widgets"},
 				Issue:      mcpgithub.IssueScope{ID: 2000001, Number: 1},
-				Branch:     "omnigrex/issue-1", DefaultBranch: "main", HeadSHA: strings.Repeat("a", 40), TurnCreatedAt: time.Now(),
+				Branch:     "omnigrex/w-1", DefaultBranch: "main", HeadSHA: strings.Repeat("a", 40), TurnCreatedAt: time.Now(),
 			},
 		},
 		Ports: ports,
@@ -271,6 +275,16 @@ func TestReconcileProvesNothingWithoutTheRecord(t *testing.T) {
 	}
 	if len(ports.requests) != 0 {
 		t.Errorf("reconciliation declared %+v", ports.requests)
+	}
+}
+
+// The longest refusal of complete_stage: an action of the longest name, and
+// sizes of the most digits. An agent has to be able to read it.
+func TestTheLongestRefusalIsShortEnoughForAnAgent(t *testing.T) {
+	record := "stage_output_too_large:" + strings.Repeat("a", 64) + ":999999999:100000000"
+	message, known := capability(t).(mcp.FailureRecordRenderer).FailureRecordMessage(record)
+	if !known || len(message) > mcp.MaxToolMessageLength {
+		t.Errorf("FailureRecordMessage(%q) = %d bytes, %t, want at most %d: %s", record, len(message), known, mcp.MaxToolMessageLength, message)
 	}
 }
 

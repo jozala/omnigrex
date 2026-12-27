@@ -41,6 +41,8 @@ type recordedWorkItems struct {
 
 	mutex   sync.Mutex
 	created []string
+	// derived are the Work Items that Workflows created from another one.
+	derived []string
 	fences  []execution.TurnAuthority
 	// checks counts the outcomes of github_checks activations that Saves
 	// recorded.
@@ -98,6 +100,16 @@ func (items *recordedWorkItems) Create(ctx context.Context, item repository.Work
 		items.mutex.Unlock()
 	}
 	return created, err
+}
+
+func (items *recordedWorkItems) CreateFrom(ctx context.Context, creation repository.Creation) (repository.WorkItem, bool, error) {
+	item, created, err := items.WorkItems.CreateFrom(ctx, creation)
+	if created {
+		items.mutex.Lock()
+		items.derived = append(items.derived, item.ID)
+		items.mutex.Unlock()
+	}
+	return item, created, err
 }
 
 func (items *recordedWorkItems) Save(ctx context.Context, item repository.WorkItem) (repository.WorkItem, error) {

@@ -6,11 +6,35 @@ This language separates durable work coordination from the runtime-specific mech
 ## Work
 
 **Work Item**:
-A unit of software-development work supervised by a human and represented by a durable collaboration artifact.
+A unit of software-development work, supervised by a human and owned by Omnigrex, optionally mirrored on a Linked Issue.
+It belongs to exactly one repository, holds its title and description as revisions, each with its author and time, and is referred to as `W-<n>`, such as `W-12`, from one sequence of the installation.
+The number says nothing about Issue numbers, and the sequence may have gaps.
 _Avoid_: Task, ticket
 
+**Conversation**:
+The one ordered, permanent list of what people, bots, agents, and Omnigrex said about a Work Item, on it and on its Change Proposal, from which prompts are built.
+It holds comments, answers, question rounds, human actions, outcome summaries, references to Stage outputs and plan revisions, Human Handoff notices, refusals, and Reviews, but no state changes.
+_Avoid_: Issue comments, timeline, activity log, chat
+
+**Question round**:
+One or more questions that an agent asks a human together, with a permanent reference such as R3.
+The tools and older records call it a clarification round.
+A question may offer options, one of them recommended; an answer takes either one text for the whole round, or a chosen option, a text, or both for single questions.
+The recommendation is not an answer, and a question that nobody answered stays open.
+_Avoid_: Form, survey, poll
+
+**Linked Issue**:
+The Issue on the Code Host that mirrors a Work Item: its title, description, and state in both directions, what people say and do, and what agents and Omnigrex say, but no outcome summaries, Stage outputs, or plans.
+An Issue belongs to at most one Work Item, and a Work Item has at most one Linked Issue, in its own repository.
+_Avoid_: Source Issue
+
+**Code Host**:
+The service that holds the repositories, their Issues, and their pull requests, such as GitHub.
+_Avoid_: Forge, tracker, Git provider
+
 **Workflow**:
-The complete coordination process associated with one Work Item, following the Workflow Definition that its binding label `omnigrex:workflow:<name>` names.
+A coordination process that runs on a Work Item, following the Workflow Definition that a person or a Dispatcher started it with.
+A Work Item exists without one until someone starts it, which is shown as "not started", and runs one Workflow after another, never two at a time.
 _Avoid_: Pipeline, job
 
 **Workflow Definition**:
@@ -19,8 +43,9 @@ Each Workflow Attempt runs on an immutable snapshot of it.
 _Avoid_: Code-defined Stage graph, deployment workflow, pipeline
 
 **Workflow Attempt**:
-A bounded period of autonomous work in a Workflow, started by a binding, a resume, or a reactivation, pinned to one Workflow Definition snapshot and with its own Stage activation budgets.
-An Attempt is ACTIVE until it becomes COMPLETED, moves to Human Handoff, or is cancelled by the closure of its Issue.
+A bounded period of autonomous work in a Workflow, pinned to one Workflow Definition snapshot and with its own Stage activation budgets.
+A person who starts the Workflow, a resume, or a reactivation begins one, and a Dispatcher begins the first one of a Started Work Item.
+An Attempt is ACTIVE until it becomes COMPLETED, moves to Human Handoff, or is cancelled because its Work Item was closed or its Change Proposal merged.
 _Avoid_: Run, execution
 
 **Stage**:
@@ -49,23 +74,20 @@ Omnigrex numbers revisions and records the commit itself; a later revision never
 A Work Item's current plan is its latest revision that a `repository_publish` Stage published, or its latest revision when none was published.
 _Avoid_: Plan version, checkpoint, requirements brief
 
-**Planned Issue**:
-A new Issue that a `github_issue_create` action created from a Work Item's Issue, whose body holds what the action publishes: the Stage output, such as a plan, the summary when the declaration has no output, or only the action's own text; the two Issues link each other.
-It starts no Workflow: it becomes a Work Item of its own only when a human adds a binding label to it, and the Work Item it was planned in never moves to it; that Work Item is not its Source Work Item, a term kept for Started Work Items.
-_Avoid_: Child Issue, sub-issue, moved Work Item
+**Planned Work Item**:
+A Work Item that a `work_item_create` action created from another one, whose description holds what the action publishes: the Stage output, such as a plan, the summary when the declaration has no output, or only the action's own text.
+No Workflow runs on it until a person starts one, and the Work Item it was planned in never moves to it; that Work Item is not its Source Work Item, a term kept for Started Work Items.
+_Avoid_: Planned Issue, child Issue, sub-issue, moved Work Item
 
 **Source Work Item**:
 The Work Item that started another one.
 _Avoid_: Parent
 
 **Started Work Item**:
-A Work Item that a Dispatcher created and bound through `create_work_item`; distinct from a Planned Issue, which starts no Workflow.
-When its Issue is closed, or GitHub keeps answering that it is gone (as for a deleted or transferred Issue), by the time Omnigrex would bind it, Omnigrex records it as a closed Started Work Item that starts no work instead of binding it.
-It can still be bound by a human: removing its binding label and adding it again on its open, readable Issue, such as after the Issue is reopened, binds it in the Workflow it was started into, without a `started_by` check.
-A deleted or transferred Issue can never be bound that way.
+A Work Item that a Dispatcher created through `create_work_item`, on which a Workflow started at once; distinct from a Planned Work Item, on which none did.
 It may depend on other Started Work Items of the same Source Work Item, which Omnigrex records and shows but does not act on.
-Its Issue is shown as a GitHub sub-issue of its Source Work Item's Issue; that is presentation only, and the link that Omnigrex records stays the authority.
-Closing its Source Work Item's Issue leaves it open, and its Work Item continues.
+Its Linked Issue, which it gets when its Source Work Item has one, is shown as a GitHub sub-issue of its Source Work Item's Issue; that is presentation only, and the link that Omnigrex records stays the authority.
+Closing its Source Work Item leaves it open, and its work continues.
 _Avoid_: Child, sub-issue, slice
 
 **Pinned plan**:
@@ -77,8 +99,19 @@ _Avoid_: Copied plan, plan version
 **`omnigrex_event`**:
 A named Workflow event that an outcome or hook action emits, or the built-in `workflow.started`, and that activates the one Stage subscribing to it.
 It carries its source activation and Stage as provenance.
-An action with `to: source` sends it to the Source Work Item instead, where a trigger with `from: started` subscribes to it, as to the built-in `work_item.closed` that Omnigrex sends when a Started Work Item's Issue closes; no event goes from a Source Work Item to its Started Work Items.
+An action with `to: source` sends it to the Source Work Item instead, where a trigger with `from: started` subscribes to it, as to the built-in `work_item.closed` that Omnigrex sends when a Started Work Item is closed; no event goes from a Source Work Item to its Started Work Items.
 _Avoid_: Transition, successor, webhook event
+
+**Human Action**:
+What a person does to a Work Item to move or inform its work, in the same way in Omnigrex and on GitHub: a built-in one, such as starting a Workflow, commenting, answering, or resuming, or a declared one, which a Stage names with `omnigrex_action` and a description and which starts that Stage.
+An accepted one stands in the Conversation as its person's; one that is not admissible starts nothing.
+Omnigrex tells the person who acts there why, but ignores a command on GitHub whose action does not start ended work again.
+_Avoid_: Button, command (only the way to run one on GitHub), manual trigger
+
+**Inbox**:
+The Work Items of all repositories that need a person: those that wait for input, are in Human Handoff, have an Idle Attempt, or are COMPLETED with an open Change Proposal.
+A Work Item without a Workflow is never in it, and its filter "involving me" shows those that the person created or acted on.
+_Avoid_: Notifications, queue, to-do list
 
 **Idle Attempt**:
 An ACTIVE Workflow Attempt with no Stage activation active or queued, such as after an outcome that neither emits an `omnigrex_event` nor ends the Attempt, until a human trigger starts its next Stage.
@@ -90,12 +123,19 @@ The built-in final state of a Workflow Attempt that an outcome with `ends_attemp
 _Avoid_: Merged, done
 
 **Closed Work Item**:
-A Work Item whose Issue is closed: closing ended it, no Attempt is active, and nothing starts one.
+A Work Item that a person closed, in Omnigrex or on its Linked Issue, or that Omnigrex closed after its Change Proposal was merged: no Attempt is active, and nothing starts one.
 _Avoid_: Cancelled Workflow, archived
 
 **Dormant Work Item**:
-A Work Item whose Issue was reopened after it was closed: nothing runs until its binding label, `omnigrex:run`, or a reactivating trigger starts its next Attempt.
+A Work Item that was reopened, in Omnigrex or on its Linked Issue, after it was closed.
+Nothing runs on it until a person starts a Workflow or resumes the work, or a reactivating trigger fires; each begins its next Attempt.
 _Avoid_: Paused, waiting
+
+**Review**:
+One judgement of a Work Item's Change Proposal, by the Reviewer, a person, or a bot: a verdict, approved or changes requested or none, the commit it judged, a text, and inline comments on lines of files.
+It is an entry of the Conversation, wherever it was given, and Omnigrex's record of it, not GitHub's, is the evidence of a review outcome.
+Its verdict and commit never change, also when the review is edited or dismissed on GitHub.
+_Avoid_: Native review (only the review as GitHub holds it), approval (only one verdict)
 
 **Review Cycle**:
 One activation of a Reviewer Stage that evaluates the current Change Proposal within a Workflow Attempt.

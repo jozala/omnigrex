@@ -1,0 +1,1195 @@
+# The contract of the API that the Omnigrex UI uses (UI-Q36). The TypeScript client is generated from it.
+# It speaks the terms of CONTEXT.md. What belongs to the Code Host has a name and a link that the provider supplies.
+openapi: 3.1.0
+info:
+  title: Omnigrex API
+  version: 0.1.0
+  description: >-
+    The API of the Omnigrex UI. It is unstable and may change with every release.
+    The authentication proxy signs people in and names the person of a request in its headers;
+    a request without a person is refused, and so is a write from another origin.
+    A write is JSON of at most 256 KiB without members that its schema does not name.
+paths:
+  /api/me:
+    get:
+      operationId: getCurrentPerson
+      summary: The person who makes the request
+      responses:
+        "200":
+          description: The record of the person, which Omnigrex creates when it sees the person for the first time.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Person"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/repositories:
+    get:
+      operationId: listRepositories
+      summary: The repositories in which a person can create a Work Item
+      responses:
+        "200":
+          description: The repositories that Omnigrex is installed on now, by name, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RepositoryList"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/workflows:
+    get:
+      operationId: listWorkflows
+      summary: The Workflows of a repository that a person may start
+      parameters:
+        - name: repository
+          in: query
+          required: true
+          description: The repository, as owner/name.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The Workflows of the default branch by name, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkflowList"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404":
+          description: Omnigrex is not installed on the repository.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/work-items:
+    get:
+      operationId: listWorkItems
+      summary: The Work Items of all repositories
+      description: >-
+        Without a state it lists the active Work Items, which are running, waiting_for_input, or idle.
+        The filters narrow the list together.
+      parameters:
+        - name: repository
+          in: query
+          description: Only the Work Items of this repository, as owner/name.
+          schema: {type: string}
+        - name: workflow
+          in: query
+          description: Only the Work Items whose latest Workflow has this name.
+          schema: {type: string}
+        - name: state
+          in: query
+          description: Only the Work Items in this state, instead of the active ones.
+          schema: {$ref: "#/components/schemas/WorkItemState"}
+      responses:
+        "200":
+          description: The Work Items that the filters leave, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkItemList"}
+        "400":
+          description: A filter is not valid, such as a state that no Work Item can have.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
+    post:
+      operationId: createWorkItem
+      summary: Create a Work Item, and start a Workflow on it and mirror it as asked
+      description: >-
+        The Work Item stays when its Workflow cannot be started or it cannot be mirrored; the result tells what did not happen.
+        The same request with its key again returns the Work Item that it created, and does what did not happen then.
+        Another request with that key creates another Work Item.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewWorkItem"}
+      responses:
+        "200":
+          description: What Omnigrex decided about the Work Item, and about the Workflow and the mirror that the request asked for.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CreationResult"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/work-items/{reference}:
+    get:
+      operationId: getWorkItem
+      summary: One Work Item with its timeline and its plan revisions
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+      responses:
+        "200":
+          description: The Work Item as it is now, with all of its timeline.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkItemPage"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/plan-revisions/{revision}:
+    get:
+      operationId: getPlanRevision
+      summary: The text of one plan revision of a Work Item
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - name: revision
+          in: path
+          required: true
+          description: The reference of the plan revision, such as P1.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The plan revision in full. It never changes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlanText"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/texts:
+    post:
+      operationId: editTexts
+      summary: Replace the title, the description, or both of the Work Item
+      description: >-
+        The last write wins, whoever made it and wherever.
+        What the request leaves out stays as it is.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TextEdit"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/workflows:
+    get:
+      operationId: listWorkflowStarts
+      summary: The Workflows that a person may start, and whether they can be started on the Work Item now
+      description: >-
+        One that Omnigrex would refuse to start now is in the list, too, with the reason.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+      responses:
+        "200":
+          description: The Workflows of the default branch by name, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkflowStartList"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/work-items/{reference}/start:
+    post:
+      operationId: startWorkflow
+      summary: Start a Workflow on the Work Item
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WorkflowToStart"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/work-items/{reference}/mirror:
+    post:
+      operationId: createMirror
+      summary: Mirror the Work Item on the Code Host, which creates what mirrors it
+      description: >-
+        Omnigrex accepts it before the Code Host has it, so the Work Item shows it as pending first.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/mirror/link:
+    post:
+      operationId: linkMirror
+      summary: Mirror the Work Item by what exists on the Code Host already
+      description: >-
+        Its comments join the conversation, and it gets the title and the description of the Work Item with its former text quoted.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExistingMirror"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/inbox:
+    get:
+      operationId: getInbox
+      summary: The Work Items of all repositories that need a person
+      description: >-
+        They wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open.
+        Their state tells which of these it is. The one that waits longest for a person comes first.
+        One whose questions were answered is not among them, also before its agent goes on.
+      parameters:
+        - name: involving_me
+          in: query
+          description: Whether to list only the Work Items that the person of the request created or acted on in Omnigrex.
+          schema: {type: boolean}
+      responses:
+        "200":
+          description: The Work Items that need a person, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Inbox"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/comments:
+    post:
+      operationId: writeComment
+      summary: Add a comment to the conversation
+      description: >-
+        It is accepted whatever the state of the Work Item is. An agent reads it when its next work starts, which none does after the merge.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Message"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/answers:
+    post:
+      operationId: answerRound
+      summary: Answer a question round
+      description: >-
+        One submission answers the round. The questions that it leaves out stay open.
+        An answer to a round whose agent does not wait for it any more is accepted, too, and delivered_later tells that the agent reads it when it next runs.
+        It is refused when no agent would read it: when the Attempt of the round has ended, or when the agent never runs again on the Work Item, such as after the merge.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RoundAnswer"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/amendments:
+    post:
+      operationId: amendInput
+      summary: Amend an accepted answer, amendment, or instruction
+      description: >-
+        It goes to the agent that the amended input was for.
+        When that agent does not run now, it reads the amendment when it next runs, and delivered_later tells that.
+        It is refused when no agent would read it: when the Attempt of an amended answer has ended, or when the agent never runs again on the Work Item, such as after another Workflow started or after the merge.
+        The amendment_refusal of the input in the timeline tells that before.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Amendment"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/steering:
+    post:
+      operationId: steerAgent
+      summary: Give an instruction to the agent that works on the Work Item
+      description: >-
+        It is refused when no agent would read it. The steering_refusal of the page of the Work Item tells that before.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Message"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/actions:
+    get:
+      operationId: listActions
+      summary: What a person can do now to move the Work Item forward
+      description: >-
+        The actions that the Workflow declares, and resume, close, and reopen, which every Work Item has.
+        The Workflows that can be started are in listWorkflowStarts.
+        One that Omnigrex would refuse now is in the list, too, with the reason.
+        While the Code Host cannot be read, what needs it is not admissible, and the answer says what is missing.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+      responses:
+        "200":
+          description: The actions of the Work Item as it is now, with the commit that a Review judges.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ActionList"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/actions/{action}:
+    post:
+      operationId: runAction
+      summary: Run an action that the Workflow declares
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - name: action
+          in: path
+          required: true
+          description: The name of the declared action.
+          schema: {type: string}
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ActionInput"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/work-items/{reference}/resume:
+    post:
+      operationId: resumeWork
+      summary: Resume the work, such as after a Human Handoff
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Resumption"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/work-items/{reference}/close:
+    post:
+      operationId: closeWorkItem
+      summary: Close the Work Item, which cancels its active Workflow Attempt
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/reopen:
+    post:
+      operationId: reopenWorkItem
+      summary: Reopen the closed Work Item, on which nothing runs until somebody starts it
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/work-items/{reference}/reviews:
+    post:
+      operationId: submitReview
+      summary: Give a Review
+      description: >-
+        A verdict starts the Stage that waits for it.
+        The Review is refused when the Change Proposal is no longer at the commit that the person reviewed.
+      parameters:
+        - $ref: "#/components/parameters/Reference"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReviewSubmission"}
+      responses:
+        "200": {$ref: "#/components/responses/Decided"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Failed"}
+        "503": {$ref: "#/components/responses/Unreachable"}
+  /api/events:
+    get:
+      operationId: streamEvents
+      summary: What changes from now on, and what the agents do
+      description: >-
+        One stream of server-sent events for the whole application.
+        It tells which Work Items changed, which the application then reads again, and what the running agents do.
+        It tells no title, nothing of the conversation, nothing that an agent said or ran beside the name of the tool, and nothing about a person.
+        It begins with a running_turns event. It does not tell what changed before it began, so an application that connects again reads its data anew.
+        When there is nothing to tell for 15 seconds, a comment line comes, so that no proxy takes the connection for an idle one.
+        Omnigrex ends the stream when it stops, and it disconnects a reader that is too slow.
+      responses:
+        "200":
+          description: The events, until the reader leaves. The data of each is the JSON of one schema.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: The event work_item_changed has the data WorkItemChanged, and the event running_turns the data RunningTurns.
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
+  /api/usage:
+    get:
+      operationId: getUsage
+      summary: What the agents used, by repository and Work Item
+      description: It holds only what reported usage, so a repository or a Work Item without any is not in it.
+      responses:
+        "200":
+          description: The usage of the repositories, or an empty list.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UsageByRepository"}
+        "401": {$ref: "#/components/responses/Refused"}
+        "403": {$ref: "#/components/responses/ForeignOrigin"}
+        "500": {$ref: "#/components/responses/Failed"}
+components:
+  parameters:
+    Reference:
+      name: reference
+      in: path
+      required: true
+      description: The reference of the Work Item, such as W-12.
+      schema: {type: string}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        What makes a repeated write act once, of 1 to 200 bytes that are not all blank.
+        A repeated key changes nothing and answers with the first result, whoever repeats it.
+        The key of a refused submission is still free.
+        For an action, for starting a Workflow, and for what mirrors the Work Item it is the key that the API gives with it, so that two people who see the same Work Item act once;
+        any other write has a key of its own for each submission, which a repetition keeps.
+      schema: {type: string, maxLength: 200}
+  responses:
+    Decided:
+      description: What Omnigrex decided, which can be a refusal. A repeated key changes nothing and returns who acted first.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ActionResult"}
+    Invalid:
+      description: The request is no valid input, such as one without a usable Idempotency-Key or a required field, with a field that there is not, with a null, or with a body of more than 256 KiB.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    ForeignOrigin:
+      description: >-
+        The request is a write from another origin, or, in the single-user mode, it names a host that is not Omnigrex:
+        neither localhost, nor an IP address, nor the host of the configured address of the UI.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Unreachable:
+      description: The Code Host cannot be reached now. Nothing changed, and the request can be sent again with its key.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Refused:
+      description: The request names no person.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    NotFound:
+      description: There is no Work Item, or no plan revision of it, with the reference.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Failed:
+      description: >-
+        Omnigrex could not serve the request, which can succeed when it is sent again,
+        or the Code Host does not let Omnigrex read what the request needs, until whoever runs Omnigrex gives it access.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: {type: string, description: "Why the request was refused, for a person to read."}
+    Person:
+      type: object
+      additionalProperties: false
+      required: [user, name, first_seen_at]
+      properties:
+        user: {type: string, description: "The identity of the person at the authentication proxy, or the fixed name of the single-user mode."}
+        name: {type: string, description: "The display name, or the user when the proxy gives none."}
+        email: {type: string, description: "The email address, absent when the proxy gives none."}
+        first_seen_at: {type: string, format: date-time, description: "When Omnigrex created the record of the person."}
+    WorkItemList:
+      type: object
+      additionalProperties: false
+      required: [work_items]
+      properties:
+        work_items:
+          type: array
+          items: {$ref: "#/components/schemas/WorkItem"}
+    WorkItem:
+      type: object
+      additionalProperties: false
+      required: [reference, title, repository, state]
+      properties:
+        reference: {type: string, description: "The reference of the Work Item, such as W-12."}
+        title: {type: string}
+        repository: {type: string, description: "The repository, as owner/name."}
+        workflow: {type: string, description: "The latest Workflow, absent when none was started."}
+        state: {$ref: "#/components/schemas/WorkItemState"}
+        active_stage: {type: string, description: "The Stage that runs, waits for input, or is queued first, absent when there is none."}
+        change_proposal: {$ref: "#/components/schemas/ChangeProposal"}
+        ci_outcome: {$ref: "#/components/schemas/CIOutcome"}
+        merged: {type: boolean, description: "Whether the Change Proposal was merged, as far as Omnigrex knows, absent when it was not. No agent starts work on the Work Item any more then or reads what people write, whatever its state is, so one that is waiting_for_input does not go on with an answer. A Stage that runs no agent, such as one that publishes a plan, may still start while the Attempt is active."}
+        started_at: {type: string, format: date-time, description: "When the latest Workflow Attempt started, from which the elapsed time counts, absent when none was started, or when it started before Omnigrex recorded the time."}
+        usage:
+          description: What all Turns of the Work Item used so far, absent when none reported any, and always in the inbox, which does not read it.
+          $ref: "#/components/schemas/Usage"
+    WorkItemState:
+      type: string
+      description: >-
+        running has a Stage active or queued, waiting_for_input waits for a person's answer, and idle is an Idle Attempt; these three are active.
+        human_handoff, completed, and cancelled are the state of the latest Workflow Attempt.
+        closed is a Closed Work Item, dormant a Dormant one, and not_started one on which no Workflow was started.
+      enum: [running, waiting_for_input, idle, human_handoff, completed, cancelled, closed, dormant, not_started]
+    ChangeProposal:
+      type: object
+      additionalProperties: false
+      required: [name, url]
+      properties:
+        name: {type: string, description: "The name that the provider gives it, with its number."}
+        url: {type: string, format: uri, description: "The link to it on the Code Host."}
+    CIOutcome:
+      type: string
+      description: What the checks of the Change Proposal last came to, absent until its first ones ended.
+      enum: [passed, failed, timed_out]
+    Inbox:
+      type: object
+      additionalProperties: false
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/InboxEntry"}
+    InboxEntry:
+      type: object
+      additionalProperties: false
+      required: [work_item, needed]
+      properties:
+        work_item: {$ref: "#/components/schemas/WorkItem"}
+        needed:
+          type: array
+          description: >-
+            The entries of the timeline that tell what the person has to do, or had to do before the merge, as the timeline has them:
+            the open question rounds, the Human Handoff, or the last outcome of an Attempt that is idle or completed.
+          items: {$ref: "#/components/schemas/TimelineEntry"}
+    Message:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: {type: string, description: "What the person says, as Markdown."}
+    RoundAnswer:
+      type: object
+      additionalProperties: false
+      required: [target, answers]
+      properties:
+        target: {type: string, description: "The reference of the question round, such as R1."}
+        answers:
+          type: array
+          description: The answers to the questions of the round. A question without one stays open.
+          items: {$ref: "#/components/schemas/Answer"}
+    Amendment:
+      type: object
+      additionalProperties: false
+      required: [target, text]
+      properties:
+        target: {type: string, description: "The reference of the accepted input, such as A1."}
+        text: {type: string, description: "What the person says now, as Markdown."}
+    RepositoryList:
+      type: object
+      additionalProperties: false
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          items: {$ref: "#/components/schemas/Repository"}
+        unknown: {type: boolean, description: "Whether Omnigrex could not read yet where it is installed, so that an empty list tells nothing, absent when it did."}
+        mirror_kind: {type: string, description: "What the provider calls that which can mirror a Work Item, for a label, absent when Work Items are not mirrored."}
+    Repository:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, description: "The repository, as owner/name."}
+    WorkflowList:
+      type: object
+      additionalProperties: false
+      required: [workflows]
+      properties:
+        workflows:
+          type: array
+          items: {$ref: "#/components/schemas/Workflow"}
+        unreadable: {type: string, description: "Why Omnigrex cannot run the Workflows of the default branch, for a person to read, absent when it can. None is offered then."}
+    Workflow:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string}
+    WorkflowStartList:
+      type: object
+      additionalProperties: false
+      required: [workflows]
+      properties:
+        workflows:
+          type: array
+          items: {$ref: "#/components/schemas/WorkflowStart"}
+        unreadable: {type: string, description: "Why Omnigrex cannot run the Workflows of the default branch, for a person to read, absent when it can. None is offered then."}
+    WorkflowStart:
+      type: object
+      additionalProperties: false
+      required: [name, admissible, key]
+      properties:
+        name: {type: string}
+        admissible: {type: boolean, description: "Whether Omnigrex would accept the start now."}
+        reason: {type: string, description: "Why it would not, for a person to read, absent for an admissible one."}
+        key: {type: string, description: "The Idempotency-Key of the start for everyone who sees the Work Item as it is now."}
+    NewWorkItem:
+      type: object
+      additionalProperties: false
+      required: [repository, title]
+      properties:
+        repository: {type: string, description: "The repository, as owner/name."}
+        title: {type: string}
+        description: {type: string, description: "The description, as Markdown."}
+        workflow: {type: string, description: "The Workflow to start, absent to start none."}
+        mirror: {type: boolean, description: "Whether to create what mirrors the Work Item on the Code Host."}
+    CreationResult:
+      type: object
+      additionalProperties: false
+      required: [accepted]
+      description: An ActionResult about the Work Item itself, with its reference and what became of the rest.
+      properties:
+        accepted: {type: boolean, description: "Whether there is a Work Item now."}
+        reason: {type: string, description: "Why there is none, for a person to read, absent when there is one."}
+        by:
+          $ref: "#/components/schemas/Author"
+          description: Who created it, for a repeated key the person who did first, absent when there is none.
+        repeated: {type: string, description: "Whose earlier submission with the same key created it, so that this one created nothing, absent when this one did.", enum: [by_you, by_somebody_else]}
+        reference: {type: string, description: "The reference of the Work Item, such as W-12, absent when there is none."}
+        start:
+          $ref: "#/components/schemas/ActionResult"
+          description: What became of the start of the Workflow, absent when the request named none.
+        mirror:
+          $ref: "#/components/schemas/ActionResult"
+          description: What became of the mirror, absent when the request asked for none.
+    WorkItemTexts:
+      type: object
+      additionalProperties: false
+      required: [title, description]
+      properties:
+        title: {type: string}
+        description: {type: string, description: "The description, as Markdown, empty for none."}
+    TextEdit:
+      description: What a person changed of the texts.
+      anyOf:
+        - $ref: "#/components/schemas/WorkItemTexts"
+        - type: object
+          additionalProperties: false
+          required: [title]
+          properties:
+            title: {type: string}
+        - type: object
+          additionalProperties: false
+          required: [description]
+          properties:
+            description: {type: string, description: "The description, as Markdown, empty for none."}
+    WorkflowToStart:
+      type: object
+      additionalProperties: false
+      required: [workflow]
+      properties:
+        workflow: {type: string, description: "The name of the Workflow."}
+    ExistingMirror:
+      type: object
+      additionalProperties: false
+      required: [number]
+      properties:
+        number: {type: integer, minimum: 1, description: "Its number in the repository of the Work Item."}
+    ActionResult:
+      type: object
+      additionalProperties: false
+      required: [accepted]
+      properties:
+        accepted: {type: boolean, description: "Whether Omnigrex accepted the action. A refused one changed nothing."}
+        reason: {type: string, description: "Why it was refused, for a person to read, absent when it was accepted."}
+        by:
+          $ref: "#/components/schemas/Author"
+          description: Who acted, for a repeated key the person who acted first, absent when it was refused.
+        repeated: {type: string, description: "Whose earlier submission with the same key acted, so that this one changed nothing, absent when this one acted.", enum: [by_you, by_somebody_else]}
+        delivered_later:
+          type: boolean
+          description: >-
+            Whether the agent which the accepted answer or amendment addresses does not run now, so that it reads it when it next runs in the work that goes on.
+            Absent when it does run or wait now.
+        waits_for: {type: string, description: "The Stage which ran or waited for input when Omnigrex accepted an action or a Review, so that what this starts is queued until that Stage ends, absent when nothing was queued. It does not start when the work ends or goes to Human Handoff first, and the timeline tells of that as stage_not_started."}
+        dropped_on_new_commit: {type: boolean, description: "Whether what waits for waits_for does not start when the Change Proposal has a new commit by then, since it is of one commit, such as a Stage that a Review starts, or one that evaluates the checks. The timeline tells of it as stage_dropped. Absent when a new commit changes nothing."}
+    Mirror:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: What mirrors the Work Item on the Code Host. Without a name nothing does yet.
+      properties:
+        kind: {type: string, description: "What the provider calls it, for a label."}
+        name: {type: string, description: "The name that the provider gives it, with its number."}
+        url: {type: string, format: uri, description: "The link to it on the Code Host, always present with a name."}
+        pending: {type: boolean, description: "Whether it is being created, absent when it is not."}
+        reason: {type: string, description: "Why none can be created or linked now, for a person to read, absent when one can, when there is one, and when it is being created."}
+        key: {type: string, description: "The Idempotency-Key of creating or linking one for everyone who sees the Work Item as it is now, always present when there is none, none is being created, and there is no reason against it."}
+    MirrorFailure:
+      type: object
+      additionalProperties: false
+      required: [part, reason, advice, failed_at]
+      properties:
+        part:
+          type: string
+          description: >-
+            Which part of the mirroring does not work: conversation is what was said,
+            work_item the creation, the title, the description, and the state, and reviews the Reviews that people give in Omnigrex.
+          enum: [conversation, work_item, reviews]
+        reason: {type: string, description: "What went wrong, for a person to read."}
+        advice: {type: string, description: "What a person can do about it."}
+        failed_at: {type: string, format: date-time}
+    WorkItemPage:
+      type: object
+      additionalProperties: false
+      required: [work_item, timeline, plan_revisions]
+      properties:
+        work_item: {$ref: "#/components/schemas/WorkItem"}
+        description: {type: string, description: "The current description, as Markdown, absent when it is empty."}
+        mirror:
+          $ref: "#/components/schemas/Mirror"
+          description: What mirrors the Work Item, or could, absent when Work Items are not mirrored.
+        mirror_failures:
+          type: array
+          description: What of the mirroring failed and did not work since, absent when nothing did.
+          items: {$ref: "#/components/schemas/MirrorFailure"}
+        timeline:
+          type: array
+          description: >-
+            The conversation and the state changes of the Stages and Attempts in one list by time, the oldest first.
+            What one of its entries refers to, such as the round of an answer, is in the same list.
+          items: {$ref: "#/components/schemas/TimelineEntry"}
+        plan_revisions:
+          type: array
+          description: The plan revisions, from P1 on, without their texts.
+          items: {$ref: "#/components/schemas/PlanRevision"}
+        stage_usage:
+          type: array
+          description: What the Turns of each Stage used, in all Attempts together, absent when none reported any. It adds up to the usage of the Work Item.
+          items: {$ref: "#/components/schemas/StageUsage"}
+        after_merge:
+          type: string
+          description: >-
+            What becomes of a completed Work Item once a person merges its open Change Proposal, which is what it waits for:
+            Omnigrex closes it, or it stays open, as the Workflow says. Absent for any other Work Item.
+          enum: [closes, stays_open]
+        steering_refusal: {type: string, description: "Why an instruction would be refused now, for a person to read, absent while one is accepted."}
+    PlanRevision:
+      type: object
+      additionalProperties: false
+      required: [reference, written_at, published]
+      properties:
+        reference: {type: string, description: "The reference of the plan revision, such as P1."}
+        written_at: {type: string, format: date-time}
+        published: {type: boolean, description: "Whether a Stage published this revision."}
+    PlanText:
+      type: object
+      additionalProperties: false
+      required: [reference, text]
+      properties:
+        reference: {type: string, description: "The reference of the plan revision, such as P1."}
+        text: {type: string, description: "The whole plan, as Markdown."}
+    TimelineEntry:
+      type: object
+      additionalProperties: false
+      required: [kind, at]
+      description: >-
+        One entry of the conversation, which has an author, or one state change, which has none.
+        A text is Markdown that comes from agents and from people outside of the deployment.
+      properties:
+        kind: {$ref: "#/components/schemas/TimelineEntryKind"}
+        at: {type: string, format: date-time, description: "When it was said, or when the state changed."}
+        author: {$ref: "#/components/schemas/Author"}
+        text:
+          type: string
+          description: >-
+            What the entry says now, such as a message, the summary of an outcome, the introduction of a question round, or the detail of a Human Handoff.
+            Absent when there is none, as for a state change, a deleted entry, and a plan revision, which has an operation of its own.
+        url: {type: string, format: uri, description: "The link to the entry on the Code Host, always present for one that was written there."}
+        edited: {type: boolean, description: "Whether the text was changed on the Code Host since it was written there, absent when it was not."}
+        deleted: {type: boolean, description: "Whether the entry was deleted on the Code Host, absent when it was not."}
+        attempt: {type: integer, description: "The number of the Workflow Attempt that started or ended."}
+        stage: {type: string, description: "The Stage that started or ended, or that declared the outcome or the Stage output."}
+        outcome: {type: string, description: "The name of the outcome that was declared."}
+        plan_revision: {type: string, description: "The reference of the plan revision that the Stage output is, such as P1, absent for any other output."}
+        cause: {type: string, description: "Why Omnigrex stopped the work with a Human Handoff, for a person to read."}
+        reference: {type: string, description: "The reference of a question round, such as R1, or of a person's answer, amendment, or instruction, such as A1."}
+        target: {type: string, description: "The reference of the round that was answered, or of the input that was amended."}
+        amendment_refusal: {type: string, description: "Why an amendment of this answer, amendment, or instruction would be refused now, for a person to read, absent while one is accepted and in the inbox."}
+        open: {type: boolean, description: "Whether the Work Item waits for an answer to the question round now, absent when it does not, also after the merge."}
+        questions:
+          type: array
+          description: The questions of a question round.
+          items: {$ref: "#/components/schemas/Question"}
+        answers:
+          type: array
+          description: The answers to single questions of the round, in place of a text for the whole round.
+          items: {$ref: "#/components/schemas/Answer"}
+        review: {$ref: "#/components/schemas/Review"}
+    TimelineEntryKind:
+      type: string
+      description: >-
+        The kinds of the conversation come first.
+        An outcome and a stage_output are what a Stage declared; a human_handoff tells that the Attempt ended with it, so no other entry does.
+        The last seven are the state changes.
+        A stage_dropped was queued for a commit and did not start, because the Change Proposal had a new one by then.
+        A stage_not_started was queued when the work ended or went to Human Handoff.
+        A queued Stage has neither when a newer request for it took its place, or when the Work Item was closed.
+      enum:
+        - message
+        - answer
+        - amendment
+        - steering
+        - human_action
+        - question_round
+        - outcome
+        - stage_output
+        - human_handoff
+        - refusal
+        - review
+        - attempt_started
+        - attempt_completed
+        - attempt_cancelled
+        - stage_started
+        - stage_ended
+        - stage_dropped
+        - stage_not_started
+    Author:
+      type: object
+      additionalProperties: false
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          description: >-
+            user is a person in Omnigrex, code_host_user a person on the Code Host, agent an agent, omnigrex Omnigrex itself, and bot another program on the Code Host.
+            A user and a code_host_user are never known to be the same person.
+          enum: [user, code_host_user, agent, omnigrex, bot]
+        name: {type: string, description: "The display name of a user, the login on the Code Host, or the Agent Profile."}
+    Question:
+      type: object
+      additionalProperties: false
+      required: [id, text]
+      properties:
+        id: {type: string}
+        text: {type: string}
+        options:
+          type: array
+          description: The answers that the question offers, absent when it offers none.
+          items: {$ref: "#/components/schemas/Option"}
+        recommended: {type: string, description: "The ID of the option that the agent recommends, absent when it recommends none."}
+    Option:
+      type: object
+      additionalProperties: false
+      required: [id, label]
+      properties:
+        id: {type: string}
+        label: {type: string}
+    Answer:
+      type: object
+      additionalProperties: false
+      required: [question]
+      description: The answer to one question, with a chosen option, a text, or both.
+      properties:
+        question: {type: string, description: "The ID of the question."}
+        option: {type: string, description: "The ID of the chosen option."}
+        text: {type: string}
+    Review:
+      type: object
+      additionalProperties: false
+      required: [verdict]
+      properties:
+        verdict: {type: string, description: "commented is a Review without a verdict.", enum: [approved, changes_requested, commented]}
+        commit: {type: string, description: "The commit that the Review judged, absent when there was no Change Proposal."}
+        comments:
+          type: array
+          description: The inline comments, absent when there are none.
+          items: {$ref: "#/components/schemas/InlineComment"}
+    InlineComment:
+      type: object
+      additionalProperties: false
+      required: [path, side, text]
+      description: A comment on the lines from start_line to line of a file, which are equal for one line, or on the whole file without both.
+      properties:
+        path: {type: string}
+        start_line: {type: integer}
+        line: {type: integer}
+        side: {$ref: "#/components/schemas/DiffSide"}
+        start_side: {$ref: "#/components/schemas/DiffSide"}
+        text: {type: string}
+    DiffSide:
+      type: string
+      description: >-
+        Whether the lines are those of the file before the change or after it.
+        start_side is that of start_line, absent when it is the side of line.
+      enum: [before, after]
+    ActionList:
+      type: object
+      additionalProperties: false
+      required: [actions]
+      properties:
+        actions:
+          type: array
+          description: The declared actions first, by their Stages, and then resume, close, and reopen.
+          items: {$ref: "#/components/schemas/Action"}
+        review_commit: {type: string, description: "The commit that a Review given now judges, which is the head of the Change Proposal, absent when there is none, or when it cannot be read now."}
+        review_starts:
+          type: array
+          description: What a Review of review_commit with each verdict starts now, absent without a review_commit.
+          items: {$ref: "#/components/schemas/ReviewStart"}
+        unavailable: {type: string, description: "Why the declared actions are missing from the list now, for a person to read, absent when none is missing."}
+        review_unavailable: {type: string, description: "Why nobody can tell now which commit a Review judges, for a person to read, absent when review_commit is right."}
+        review_unread: {type: string, description: "Why no agent reads a Review any more, for a person to read, such as after the merge, absent while one may read it when it next runs. Omnigrex takes the Review all the same."}
+    ReviewStart:
+      type: object
+      additionalProperties: false
+      required: [verdict]
+      description: What a Review with verdict starts now. Omnigrex takes a Review that starts nothing all the same, and agents read it when they next run, unless review_unread says that none does.
+      properties:
+        verdict: {type: string, description: "commented is a Review without a verdict.", enum: [approved, changes_requested, commented]}
+        stage: {type: string, description: "The Stage that starts, at once, or after another one, which note tells, absent when none does."}
+        warning: {type: string, description: "That the Stage used up its runs in this Attempt, and what the Review does in its place, such as to stop the work or to start another Stage, for a person to read before, absent for any other."}
+        note: {type: string, description: "That what starts waits for another Stage, and what makes it not start after all, for a person to read before, absent when it starts at once. When it did not start, the timeline tells that; the person can then do it again if it is offered, or resume the work."}
+        reason: {type: string, description: "Why the Review does nothing, for a person to read, absent when it does something."}
+    Action:
+      type: object
+      additionalProperties: false
+      required: [kind, admissible, key]
+      properties:
+        kind: {type: string, description: "declared is an action that the Workflow declares.", enum: [declared, resume, close, reopen]}
+        name: {type: string, description: "The name of a declared action, which is the label of its button."}
+        description: {type: string, description: "What a declared action does, as the Workflow says it."}
+        input: {type: string, description: "Whether a declared action takes a text.", enum: [none, optional, required]}
+        admissible: {type: boolean, description: "Whether Omnigrex would accept the action now. One that requires a text is admissible when only the text is missing."}
+        reason: {type: string, description: "Why the action is not admissible, for a person to read, absent for an admissible one."}
+        merged: {type: boolean, description: "Whether the reason is that the Change Proposal was merged, which many actions share, absent for any other reason."}
+        stage: {type: string, description: "The Stage at which an admissible resume starts a new Attempt, absent for every other action."}
+        warning: {type: string, description: "That the Stage of an admissible action used up its runs in this Attempt, and what the action does in its place, such as to stop the Stage that runs now, for a person to read before, absent for any other."}
+        note: {type: string, description: "That what starts waits for another Stage, and what makes it not start after all, for a person to read before, absent when it starts at once. When it did not start, the timeline tells that; the person can then do it again if it is offered, or resume the work."}
+        key: {type: string, description: "The Idempotency-Key of the action for everyone who sees the Work Item as it is now."}
+    ActionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        text: {type: string, description: "What the person gives the action."}
+    Resumption:
+      type: object
+      additionalProperties: false
+      properties:
+        note: {type: string, description: "What the agent gets in its next Turn when the Work Item was in Human Handoff. Otherwise only a Stage that takes the Work Item as input gets it, as a message of the conversation."}
+    ReviewSubmission:
+      type: object
+      additionalProperties: false
+      required: [verdict]
+      properties:
+        verdict: {type: string, description: "commented is a Review without a verdict.", enum: [approved, changes_requested, commented]}
+        text: {type: string, description: "What the person says, as Markdown. A Review that does not approve needs a text or a comment."}
+        commit: {type: string, description: "The commit that the person reviewed, as listActions gave it, absent when there was none."}
+        comments:
+          type: array
+          items: {$ref: "#/components/schemas/InlineComment"}
+    WorkItemChanged:
+      type: object
+      additionalProperties: false
+      required: [work_item]
+      description: >-
+        Something of a Work Item changed that this API shows, such as its state, its texts, its conversation, or what its agents used.
+        What the API answers has the change already.
+      properties:
+        work_item: {type: string, description: "The reference of the Work Item, such as W-12."}
+    RunningTurns:
+      type: object
+      additionalProperties: false
+      required: [turns]
+      description: Every Agent Turn that runs now, in place of those that an earlier event told.
+      properties:
+        turns:
+          type: array
+          items: {$ref: "#/components/schemas/RunningTurn"}
+    RunningTurn:
+      type: object
+      additionalProperties: false
+      required: [work_item, stage]
+      description: What an agent does now. Omnigrex keeps it in memory alone, while the Turn runs, and forgets it with the end of the Turn.
+      properties:
+        work_item: {type: string, description: "The reference of the Work Item, such as W-12."}
+        stage: {type: string, description: "The Stage that the Turn runs."}
+        tool: {$ref: "#/components/schemas/RunningTool"}
+        steps_used: {type: integer, description: "How many steps of its budget the Turn has used, absent until the agent reports it."}
+        step_limit: {type: integer, description: "How many steps the Turn may use, absent when they are not limited, and until the agent reports it."}
+    RunningTool:
+      type: object
+      additionalProperties: false
+      required: [name, status]
+      description: The tool that the agent called last in the Turn, absent before the first one. Nothing tells what the tool was called with or what it returned.
+      properties:
+        name: {type: string, description: "The name of the tool, such as bash or publish_changes."}
+        status: {type: string, enum: [running, succeeded, failed]}
+    Usage:
+      type: object
+      additionalProperties: false
+      required: [input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, models]
+      description: >-
+        The sum of the finished model calls that agents reported, those of Turns that failed or were cancelled included.
+        No token is in two of the counts.
+      properties:
+        input_tokens: {type: integer, description: "The tokens that the models read, without those that a cache served or took in."}
+        output_tokens: {type: integer}
+        cache_read_tokens: {type: integer}
+        cache_write_tokens: {type: integer}
+        cost: {$ref: "#/components/schemas/Cost"}
+        models:
+          type: array
+          description: The parts of the sum by model. When one of them has no cost, the cost of the sum leaves its tokens out.
+          items: {$ref: "#/components/schemas/ModelUsage"}
+    ModelUsage:
+      type: object
+      additionalProperties: false
+      required: [model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens]
+      properties:
+        model: {type: string, description: "The model with its provider, as an Agent Profile selects it."}
+        input_tokens: {type: integer}
+        output_tokens: {type: integer}
+        cache_read_tokens: {type: integer}
+        cache_write_tokens: {type: integer}
+        cost: {$ref: "#/components/schemas/Cost"}
+    Cost:
+      type: string
+      pattern: ^[0-9]+(\.[0-9]+)?$
+      description: >-
+        An estimate in US dollars, from the list prices that the agent runtime has, as an exact decimal number.
+        Absent when no model that was used has a price, which does not mean that it was free.
+    StageUsage:
+      type: object
+      additionalProperties: false
+      required: [stage, usage]
+      properties:
+        stage: {type: string}
+        usage: {$ref: "#/components/schemas/Usage"}
+    UsageByRepository:
+      type: object
+      additionalProperties: false
+      required: [repositories]
+      properties:
+        repositories:
+          type: array
+          items: {$ref: "#/components/schemas/RepositoryUsage"}
+    RepositoryUsage:
+      type: object
+      additionalProperties: false
+      required: [repository, usage, work_items]
+      properties:
+        repository: {type: string, description: "The repository, as owner/name."}
+        usage: {$ref: "#/components/schemas/Usage"}
+        work_items:
+          type: array
+          description: The Work Items of the repository that used something, in every state. Their usage adds up to that of the repository.
+          items: {$ref: "#/components/schemas/WorkItemUsage"}
+    WorkItemUsage:
+      type: object
+      additionalProperties: false
+      required: [reference, title, usage]
+      properties:
+        reference: {type: string, description: "The reference of the Work Item, such as W-12."}
+        title: {type: string}
+        usage: {$ref: "#/components/schemas/Usage"}

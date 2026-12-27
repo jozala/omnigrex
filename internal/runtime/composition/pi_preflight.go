@@ -69,7 +69,7 @@ func ConnectPiDiagnostic(ctx context.Context, transport io.ReadWriteCloser, endp
 	}
 	return pi.Start(ctx, transport, pi.Configuration{
 		Selection: selection, Tools: []string{}, Instructions: "Initialize the diagnostic only; do not submit a model prompt.",
-		MCP: endpoint, MCPTools: []string{"get_issue"}, Auth: auth,
+		MCP: endpoint, MCPTools: []string{"get_work_item"}, Auth: auth,
 		Session: &agent.SessionIdentity{AgentSessionID: id, RuntimeSessionID: id},
 	}, pi.Options{RequestTimeout: 10 * time.Second})
 }

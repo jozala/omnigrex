@@ -14,7 +14,7 @@ A source build or synthetic fixture alone does not establish release qualificati
 
 ## Host prerequisites
 
-- Docker Engine API 1.45 or newer and Docker Compose v2.
+- Docker Engine 28 (API 1.48) or newer and Docker Compose 2.33.1 or newer, because the Compose files choose the network to which Docker forwards published ports.
 - Public DNS and publicly trusted HTTPS ingress for GitHub webhooks.
 - `curl` for pinned deployment files, `openssl` for secret generation, `jq` for inspection, `tar` for archives, and `shasum` for recovery checksums.
 - Capacity for the orchestrator, PostgreSQL, admitted Agent Turns, tool compilation, storage growth, and any native VMM overhead.
@@ -51,7 +51,7 @@ The current baseline uses `pi-rpc/v2`, guest tool storage under `/home/omnigrex`
 Initialize it with fresh PostgreSQL, runtime-state, workspace, and tool volumes; Microsandbox also needs a fresh native home and namespace.
 Startup rejects incompatible migration history and unsupported Runtime Profile contracts without converting or deleting deployment state.
 This is the [clean supported baseline](../decisions/0024-establish-a-clean-supported-release-baseline.md), not an in-place conversion from old OpenCode installations.
-The Omnigrex 2.0 schema is a new clean baseline that also refuses legacy Workflow migration history; see the [clean-baseline cutover](upgrades.md#omnigrex-20-clean-baseline-cutover).
+The schema starts from a new clean baseline, which also refuses the migration history of every earlier baseline; see [installations that need a fresh database](upgrades.md#installations-that-need-a-fresh-database).
 
 Retained Participants keep exact image, platform, resource, backend, and storage bindings.
 Docker recovery also requires the current management marker and exact execution identity; identity labels on an unmarked container do not authorize adoption or cleanup.

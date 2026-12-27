@@ -1,9 +1,11 @@
-Work on Stage review of Workflow x for Issue #1 of acme/widgets.
+Work on Stage review of Workflow x for Work Item W-1 of acme/widgets.
 
 Inputs:
-- Issue #1 "Add a greeting", opened by alice, with the body "Add a file with a friendly greeting for new contributors.".
-  It has no comments.
-- Change Proposal: Pull Request #2 at head 3643538637b8bf4824ea0b4520de614005d3d2f1.
+- Work Item W-1 "Add a greeting", opened by alice (human), with the description "Add a file with a friendly greeting for new contributors.".
+  Its conversation, oldest first:
+  - alice (human) acted: "Started the Workflow x."
+  - developer (agent) declared the outcome published; list_conversation reads its summary.
+- Change Proposal: Pull Request #2 at head 05d4c42a876ee0d9f95b678e7d6cad7859d49886.
 
 When the Stage is done, call complete_stage with one of these outcomes:
 - approved (review_approved)

@@ -102,16 +102,20 @@ func runsTurns(worker Worker) bool {
 	return marked
 }
 
-// Clock is the scenario clock. It moves only when the driver advances it.
+// Clock is the scenario clock. It moves only when the driver advances it, or
+// also with every reading (Run.ClockRuns).
 type Clock struct {
 	mutex sync.Mutex
 	now   time.Time
+	// tick is how far a reading moves it.
+	tick time.Duration
 }
 
 // Now returns the current scenario instant.
 func (clock *Clock) Now() time.Time {
 	clock.mutex.Lock()
 	defer clock.mutex.Unlock()
+	clock.now = clock.now.Add(clock.tick)
 	return clock.now
 }
 
@@ -251,6 +255,14 @@ type Deployment struct {
 	// infrastructure cause is retried before the Human Handoff
 	// (OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT); 0 retries nothing.
 	InfrastructureRetryLimit int
+	// UIAddress is the address of the Omnigrex UI, which the mirrored
+	// entries and the Issue of a Work Item link to (OMNIGREX_UI_URL,
+	// UI-Q43); without it they carry no link.
+	UIAddress string
+	// GitHubCollaborationOff turns the GitHub collaboration integration off
+	// for every repository of the deployment (OMNIGREX_GITHUB_COLLABORATION=off,
+	// UI-Q13); it is on by default (UI-Q49).
+	GitHubCollaborationOff bool
 }
 
 // TargetFactory builds a target in an environment.
@@ -288,6 +300,8 @@ type Run struct {
 	agent   *scriptedagent.Agent
 	target  Target
 	workers []Worker
+	// added counts the repositories that AddRepository added.
+	added int
 
 	// busy marks the workers inside ProcessNext, so StepOthers never
 	// re-enters one.
@@ -342,6 +356,22 @@ func Play(t testing.TB, s Scenario, target TargetFactory) *Run {
 
 // GitHub is the Run's fake GitHub.
 func (run *Run) GitHub() *fakegithub.Server { return run.github }
+
+// AddRepository adds the repository Owner/name with files to the Apps'
+// installations and returns its fake GitHub (fakegithub.AddRepository). The
+// users added so far are its collaborators. The Run's own actions and
+// Effects stay those of Owner/Repository, so a scenario acts on the added
+// repository, and observes it, through the returned Server; Step delivers
+// its webhooks too.
+func (run *Run) AddRepository(name string, files map[string]string) *fakegithub.Server {
+	run.t.Helper()
+	run.added++
+	added, err := run.github.AddRepository(name, repositoryID+int64(run.added), files)
+	if err != nil {
+		run.t.Fatalf("scenario: add repository: %v", err)
+	}
+	return added
+}
 
 // User adds a human collaborator.
 func (run *Run) User(login string, permission fakegithub.Permission) fakegithub.User {
@@ -725,6 +755,14 @@ func (run *Run) leave(index int) {
 	run.mutex.Lock()
 	defer run.mutex.Unlock()
 	delete(run.busy, index)
+}
+
+// ClockRuns lets every reading of the scenario clock find a later time, as those
+// of a real clock do, so that a play sees what reads the time twice.
+func (run *Run) ClockRuns() {
+	run.clock.mutex.Lock()
+	defer run.clock.mutex.Unlock()
+	run.clock.tick = time.Millisecond
 }
 
 // AdvanceClock moves the scenario clock forward by d.

@@ -50,7 +50,7 @@ func wantRefused(t *testing.T, run *scenario.Run, read workItemReader, admitted 
 func TestAResumeAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5ResumeWorkflow)
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5ResumeWorkflow))
 		handOffDevelopment(t, run, maintainer, issue, read)
 		if _, found := association(t, mustRead(t, read)); found {
 			t.Fatal("development recorded an association, want none before the merge")
@@ -73,7 +73,7 @@ func TestAResumeAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
 func TestAReactivationAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Redo(true)))
 		handOffDevelopment(t, run, maintainer, issue, read)
 		run.MergePullRequest(maintainer, pullRequest)
 		run.Step()
@@ -95,7 +95,7 @@ func TestAReactivationAfterTheBranchsPullRequestWasMergedIsRefused(t *testing.T)
 func TestAReactivationOfAMergedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Redo(true))
+		run, maintainer, issue, read := v5Run(t, target, keptOpen(v5Redo(true)))
 		scriptProposal(run)
 		run.AddLabel(maintainer, issue, bindingLabelX)
 		run.Step()
@@ -119,7 +119,7 @@ func TestAReactivationOfAMergedChangeProposalIsRefused(t *testing.T) {
 // Request was closed without being merged starts no Attempt: review of
 // v5Workflow reactivates on a push to the Change Proposal. The approval
 // completes Attempt 1 on Pull Request #2, which a maintainer closes and then
-// pushes to omnigrex/issue-1. The push is refused with a comment that says
+// pushes to omnigrex/w-1. The push is refused with a comment that says
 // the Pull Request is closed.
 func TestAReactivatingPushOnAClosedChangeProposalIsRefused(t *testing.T) {
 	t.Parallel()
@@ -352,7 +352,7 @@ func waitingOnAnOpenProposal(t *testing.T, run *scenario.Run, maintainer fakegit
 }
 
 // N3: a Turn without an association adopts the Change Proposal that the
-// Developer App opened from omnigrex/issue-1 with the Work Item's marker
+// Developer App opened from omnigrex/w-1 with the Work Item's marker
 // before it is scoped, so its prompt and open_pr agree. The continuation of
 // development, which opened Pull Request #2 and waited, does not say that
 // the Work Item has no open Change Proposal.
@@ -453,7 +453,7 @@ stages:
   development:
     profile: developer
     instructions: Implement the Issue and open one Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: workflow.started
     outcomes:
@@ -464,7 +464,7 @@ stages:
   polish:
     profile: developer
     instructions: Polish the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
       - omnigrex_event: proposal.published
     outcomes:
@@ -475,9 +475,10 @@ stages:
   notes:
     profile: developer
     instructions: Add release notes to the Change Proposal.
-    inputs: [issue]
+    inputs: [work_item]
     triggers:
-      - github_command: notes
+      - omnigrex_action: notes
+        description: Runs notes.
     outcomes:
       published:
         kind: change_proposal_published
