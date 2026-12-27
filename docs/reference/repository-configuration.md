@@ -16,9 +16,19 @@ The members of a Workflow Definition have [pages of their own](README.md#workflo
 | `.agents/skills/<name>/SKILL.md` | Prepared working checkout | Explicitly authorized engineering procedures |
 | `mise.toml` and its scripts/hooks | Actual working checkout | Repository tool installation and activation |
 
-A change to these files on the default branch counts from the next Attempt.
-Default-branch configuration authority does not imply default-branch skills or tool installation during Change Proposal review.
 Unknown configuration is rejected rather than silently ignored.
+
+## When a change takes effect
+
+| You change | It counts |
+| --- | --- |
+| A Workflow Definition, an Agent Profile, `environment.yaml`, or `turn-configuration.yaml` | From the next Attempt, once it is on the default branch |
+| The `runtime` or `model` of a Profile, or the environment | From the next Attempt, too, and the agent then starts with a fresh Agent Session, without the memory of the earlier one |
+| A skill, or `mise.toml` with its scripts and hooks | When it is in the checkout that the agent works on, which can be the branch of the Change Proposal |
+
+A running Attempt keeps the commit that it started with.
+A person who resumes a Work Item starts a new Attempt, and so does a trigger with `reactivates` after the work ended, so a correction reaches stopped work when it goes on.
+Settings of the installation are the operator's: a change of `.env`, of secrets, or of the [agent guidance](../operators/agent-policy.md) counts after the orchestrator was recreated.
 
 The `development` template is this repository's [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml); [Adopt the development Workflow](../repository-owners/development-workflow.md) explains how to copy and change it.
 The `milestone` and `slice` templates, [`.omnigrex/workflows/milestone.yaml`](../../.omnigrex/workflows/milestone.yaml) and [`.omnigrex/workflows/slice.yaml`](../../.omnigrex/workflows/slice.yaml), deliver a milestone in slices; [Deliver a milestone](../repository-owners/deliver-a-milestone.md) explains them.
@@ -44,8 +54,8 @@ A Workflow Stage names the Profile of its Turns; the coordinator reads it at the
 Several Profiles may share a Role, and each Stage names one of them.
 A Planner Profile serves a Stage whose outcomes are of kind `plan_published`, `needs_human_input`, or `blocked`, such as the planning Stage of the [planned-development Workflow](../repository-owners/planning-workflow.md) or the `planning` Stage of the [new-Issue planning](../repository-owners/new-issue-planning.md) template.
 A Dispatcher Profile serves a Stage whose outcomes are of kind `done`, `needs_human_input`, or `blocked`, and manages Work Items on the human's behalf by [starting Work Items](started-work-items.md) with `create_work_item` and reading their state with [`list_work_items`](started-work-items.md#reading-started-work-items).
-Its Role Policy holds `get_work_item`, `list_conversation`, `post_message`, `create_work_item`, `list_work_items`, `complete_stage`, `get_plan`, and the clarification tools, and no repository write or Change Proposal tool; it edits no files and discards its workspace.
-Only the Dispatcher holds `create_work_item`.
+It has no tool that writes to the repository or a Change Proposal, edits no files, and discards its workspace.
+[Tools of the agents](agent-tools.md) lists the MCP tools of every Role.
 Every Role holds [`get_plan`](started-work-items.md#pinned-plans-and-get_plan), which reads the Work Item's plan revisions and the plans it was started under.
 Doctor and binding share the validation of the repository configuration: the coordinator's Definition loader with the GitHub provider's rules, at one default-branch commit.
 It covers every Workflow Definition with the rules of its labels and [state indicators](workflow-definitions.md#state-indicators), and every Agent Profile, whether or not a Stage names it.

@@ -159,9 +159,37 @@ Do this for every repository that you add later, too.
 1. [Turn the UI on](omnigrex-ui.md).
    Without it, people work through GitHub Issues only.
 2. Let one small [first Work Item](../users/first-work-item.md) run.
-3. Set up [backups](backup.md) and [monitoring](observability.md).
+3. Set up [backups](backup.md#plan-your-backups) and [monitoring](observability.md), and read how to [maintain the host](host-maintenance.md).
 
 The rest of this page is for looking things up.
+
+## What runs on the host
+
+```mermaid
+flowchart LR
+  github["GitHub"] -->|webhooks| proxy["Your HTTPS proxy"]
+  people["People"] -->|UI| proxy
+  subgraph host["Your host"]
+    proxy -->|"port 8080: webhooks, 8082: UI"| orchestrator["Orchestrator"]
+    orchestrator --> postgres[("PostgreSQL")]
+    orchestrator -->|starts and stops| agents["Agent environments: containers or virtual machines"]
+    agents -->|"port 8081: tools"| orchestrator
+  end
+  orchestrator -->|GitHub Apps| github
+  agents --> models["Model providers"]
+```
+
+The orchestrator and PostgreSQL run all the time.
+Each Agent Turn has an environment of its own, which Omnigrex removes when the Turn has ended.
+
+| Volume | What it holds | Backup |
+| --- | --- | --- |
+| `omnigrex-postgres` | Work Items, conversations, plans, and the history | [Yes](backup.md) |
+| `omnigrex-runtime-state` | Agent Sessions and Workspace Captures | Yes, together with the database |
+| `omnigrex-provider-auth` | The sign-in to ChatGPT, if you use one | [Yes](provider-authentication.md#renewal-and-storage) |
+| `omnigrex-workspaces` | Checkouts of your repositories | No, Omnigrex creates them again |
+| `omnigrex-mise` | Tools that the repositories install | No, the same |
+| `omnigrex-microsandbox`, only with Microsandbox | Image cache, virtual machines, and the native journal | The journal only, as the backup procedure does |
 
 ## HTTPS ingress
 
@@ -194,7 +222,7 @@ Leave room for the orchestrator, PostgreSQL, and what your repositories compile,
 | --- | --- |
 | `OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT` | How many Agent Turns run at the same time |
 | `OMNIGREX_AGENT_TURN_MEMORY_MIB` | Memory of each |
-| `OMNIGREX_CONTROL_PLANE_MEMORY` | Memory limit of the orchestrator; with Microsandbox it includes the virtual machines, so raise it with the two above |
+| `OMNIGREX_CONTROL_PLANE_MEMORY` | Memory limit of the orchestrator, `6g` by default; with Microsandbox it includes the virtual machines, so raise it with the two above |
 | `OMNIGREX_MICROSANDBOX_CPUS`, `OMNIGREX_MICROSANDBOX_ROOT_DISK_MIB` | CPUs and disk of each virtual machine |
 
 A Turn that prepares a large repository can need more than the ten minutes of `OMNIGREX_PI_STARTUP_TIMEOUT`.

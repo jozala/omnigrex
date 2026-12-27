@@ -7,12 +7,13 @@ You may perform both responsibilities yourself.
 ## First setup
 
 1. [Connect a repository](connect-a-repository.md).
-2. [Configure its agents](configure-agents.md).
-3. [Adopt the development Workflow](development-workflow.md), in which agents implement, check, and review a Work Item, and optionally a planning template, as [planning and implementation consent](#planning-and-implementation-consent) describes, or the milestone templates, as [deliver a milestone](deliver-a-milestone.md) describes.
+2. [Choose a Workflow](choose-a-workflow.md), and copy it as its guide says; the [development Workflow](development-workflow.md) is a good first one.
+3. [Configure the agents](configure-agents.md) that it names.
 4. Coordinate operator preflight, then follow [Your first Work Item](../users/first-work-item.md).
 
 ## Customize the project
 
+- [Write or change a Workflow](write-a-workflow.md): build a Definition step by step, and check it before it counts.
 - [Repository skills](repository-skills.md): engineering procedures loaded from the working checkout.
 - [Development environments](development-environments.md): prebuilt images, required capabilities, and tool installation.
 - [Tool paths and caches](tool-paths-and-caches.md): disk-backed scratch and reusable caches.
@@ -22,7 +23,8 @@ You may perform both responsibilities yourself.
 - [Merge Stage](../reference/merge-stage.md): a `github_merge` Stage that merges the approved Change Proposal, and the approvals bypass it needs on a branch that requires approving reviews, which [Merge past required approvals](merge-past-required-approvals.md) sets up step by step.
 - [Publish Stage](../reference/publish-stage.md): a `repository_publish` Stage that writes an Omnigrex-held plan into the repository through a Side Pull Request.
 - [Repository configuration reference](../reference/repository-configuration.md): supported files, Agent Profiles, and provenance.
-- [Workflow reference](../reference/README.md#workflows): triggers, inputs, outcomes, and every kind of Stage.
+- [Workflow reference](../reference/README.md#workflows): every member, triggers, inputs, outcomes, and every kind of Stage.
+- [Tools of the agents](../reference/agent-tools.md): what each Role can read and write on GitHub and in Omnigrex.
 - [Troubleshooting](troubleshooting.md): configuration and onboarding failures.
 
 Several Profiles may share a Role, and each agent Stage names the one it runs.

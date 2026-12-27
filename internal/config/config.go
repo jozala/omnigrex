@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,10 @@ import (
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 )
+
+// githubLogin matches the login of a GitHub user or organization. That of a
+// managed user has an underscore.
+var githubLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 const (
 	defaultDatabaseURL                 = "postgres://omnigrex@postgres:5432/omnigrex?sslmode=disable"
@@ -112,7 +117,11 @@ type Config struct {
 	UIUserHeader, UINameHeader, UIEmailHeader string
 	// GitHubCollaborationOff turns GitHub collaboration off for the whole
 	// deployment: every Work Item is treated as one without a Linked Issue.
-	GitHubCollaborationOff                bool
+	GitHubCollaborationOff bool
+	// GitHubAccounts are the logins of the GitHub accounts that Omnigrex works
+	// for, or empty for every account that the Apps are installed on
+	// (OMNIGREX_GITHUB_ACCOUNTS).
+	GitHubAccounts                        []string
 	GitHubDeveloperAppID                  int64
 	GitHubReviewerAppID                   int64
 	GitHubDeveloperPrivateKeyFile         string
@@ -383,6 +392,16 @@ func Load(getenv func(string) string, lookup ...func(string) (string, bool)) (Co
 		config.GitHubCollaborationOff = true
 	default:
 		problems = append(problems, fmt.Errorf("OMNIGREX_GITHUB_COLLABORATION must be on or off"))
+	}
+	if value := getenv("OMNIGREX_GITHUB_ACCOUNTS"); strings.TrimSpace(value) != "" {
+		for account := range strings.SplitSeq(value, ",") {
+			account = strings.TrimSpace(account)
+			if !githubLogin.MatchString(account) {
+				problems = append(problems, fmt.Errorf("OMNIGREX_GITHUB_ACCOUNTS must be GitHub account names separated by commas"))
+				break
+			}
+			config.GitHubAccounts = append(config.GitHubAccounts, account)
+		}
 	}
 	gitRemoteBaseURL, err := gitremote.ParseBaseURL(config.GitRemoteBaseURL)
 	if err != nil {

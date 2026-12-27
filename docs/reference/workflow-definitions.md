@@ -14,7 +14,7 @@ The files that define Workflows, how they present states, and the rules that app
   The next activation moves the Work Item to Human Handoff, unless the Stage [routes its exhausted budget](workflow-triggers.md#routing-an-exhausted-budget).
 
 One invalid file makes every Workflow of the repository unusable.
-[`omnigrex workflow-schema`](commands.md#workflow-schema) writes the schema of all members, and this page and the [other Workflow pages](README.md#workflows) explain them.
+[Members of a Workflow Definition](workflow-definition-members.md) lists all of them, and this page and the [other Workflow pages](README.md#workflows) explain them.
 
 ## State indicators
 

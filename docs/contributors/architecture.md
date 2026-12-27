@@ -62,7 +62,7 @@ Agent Events of a running Turn ----------------+
 The stream names the Work Items that changed, and says for each running Turn its Stage, its last tool, and its steps.
 It carries no text of a Work Item, and nothing in it is stored: a page that lost it connects again and reads everything anew.
 So a page works without the stream, too, but does not update by itself.
-[Live updates](../reference/deployment-configuration.md#live-updates) has the times and limits, and `ui/src/live/` the application's side.
+[Live updates](../reference/omnigrex-ui.md#live-updates) has the times and limits, and `ui/src/live/` the application's side.
 
 ## Execution platform and Workflow coordination
 
@@ -243,7 +243,7 @@ Other fully validated rows leave the target unchanged, including older publicati
 Reviewer reads, handoff lookup, and mutation actions retain their original targeting rules.
 See [decision 0038](../decisions/0038-derive-publication-read-targets-from-the-turn-ledger.md) for the authority boundary.
 
-Collection responses identify the queried commit even when empty: `get_check_runs` retains `{head_sha, check_runs}` and extends it with bounded [required-CI evidence and target provenance](../reference/ci-evidence.md), and `list_review_threads` returns `{head_sha, threads}`.
+Collection responses identify the queried commit even when empty: `get_check_runs` retains `{head_sha, check_runs}` and extends it with bounded [required-CI evidence and target provenance](ci-evidence.md), and `list_review_threads` returns `{head_sha, threads}`.
 PR metadata identifies it in `head.sha`; existing CI diagnostic responses retain their head metadata.
 Consumers must read the named collection field.
 

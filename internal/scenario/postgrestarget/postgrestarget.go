@@ -135,6 +135,10 @@ func factory(t testing.TB, observed *configurabletarget.Intake, probe *Probe) sc
 	}
 }
 
+// clockShift is shiftStatements of the template database, whose schema every
+// target copies. migrate sets it before the first copy exists.
+var clockShift []string
+
 // migrate brings the template database of every target to the bundled
 // schema once, so targets copy it instead of each running the migrations;
 // store.Open still checks the copy's migration history.
@@ -147,7 +151,8 @@ func migrate(ctx context.Context, databaseURL string) error {
 	if err := migrations.Run(ctx, pool); err != nil {
 		return fmt.Errorf("postgrestarget: migrate the template database: %w", err)
 	}
-	return nil
+	clockShift, err = shiftStatements(ctx, pool)
+	return err
 }
 
 type target struct {
@@ -185,7 +190,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if built.pool, err = pgxpool.New(ctx, databaseURL); err != nil {
 		return nil, fmt.Errorf("postgrestarget: open the database pool: %w", err)
 	}
-	built.clock = &databaseClock{pool: built.pool}
+	built.clock = &databaseClock{pool: built.pool, shift: clockShift}
 	// The coordinator records times, such as a Human Handoff's handoff_at,
 	// with the real time of this process, which AdvanceClock then moves
 	// back with every persisted time. Comments carry times of the same
@@ -496,7 +501,7 @@ func (apps appCredentials) token(ctx context.Context, slug string, repositoryID 
 }
 
 func (apps appCredentials) installed(ctx context.Context) (githubapi.InstalledRepositories, error) {
-	return apps.client.InstalledRepositories(ctx, apps.github.AppJWT(scenario.DeveloperApp))
+	return apps.client.InstalledRepositories(ctx, apps.github.AppJWT(scenario.DeveloperApp), nil)
 }
 
 func (apps appCredentials) DeveloperCredential(ctx context.Context, repository mcpgithub.RepositoryScope) (string, error) {

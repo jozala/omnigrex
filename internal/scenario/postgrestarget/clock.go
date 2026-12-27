@@ -43,18 +43,39 @@ import (
 // times, or every persisted time would move twice as far as d.
 type databaseClock struct {
 	pool *pgxpool.Pool
+	// shift is shiftStatements of the database's schema.
+	shift []string
 }
 
-// advance moves every persisted time back by d.
+// advance moves every persisted time back by d. Scenarios advance the clock
+// far more often than anything else they do on the database, so the
+// statements travel together instead of each waiting for the one before.
 func (clock *databaseClock) advance(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return nil
 	}
 	return pgx.BeginFunc(ctx, clock.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
-			return fmt.Errorf("postgrestarget: suspend triggers for the clock shift: %w", err)
+		batch := &pgx.Batch{}
+		batch.Queue(`SET LOCAL session_replication_role = replica`)
+		for _, statement := range clock.shift {
+			batch.Queue(statement, d.Microseconds())
 		}
-		rows, err := tx.Query(ctx, `
+		batch.Queue(`
+UPDATE jobs
+SET payload = jsonb_set(payload, '{retain_until}', to_jsonb((payload->>'retain_until')::timestamptz - $1 * interval '1 microsecond'))
+WHERE kind = $2 AND payload ? 'retain_until'`, d.Microseconds(), store.CollectParticipantsJobKind)
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return fmt.Errorf("postgrestarget: shift the persisted times: %w", err)
+		}
+		return nil
+	})
+}
+
+// shiftStatements returns one statement for each table of the application
+// schema that holds times, which moves them back by its argument in
+// microseconds.
+func shiftStatements(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	rows, err := pool.Query(ctx, `
 SELECT column_info.table_name, column_info.column_name
 FROM information_schema.columns AS column_info
 JOIN information_schema.tables AS table_info
@@ -63,43 +84,26 @@ WHERE column_info.table_schema = current_schema() AND table_info.table_type = 'B
   AND column_info.data_type IN ('timestamp with time zone', 'timestamp without time zone')
   AND column_info.is_generated = 'NEVER'
 ORDER BY column_info.table_name, column_info.column_name`)
-		if err != nil {
-			return fmt.Errorf("postgrestarget: list persisted times: %w", err)
+	if err != nil {
+		return nil, fmt.Errorf("postgrestarget: list persisted times: %w", err)
+	}
+	var tables []string
+	assignments := map[string][]string{}
+	var table, column string
+	_, err = pgx.ForEachRow(rows, []any{&table, &column}, func() error {
+		if len(assignments[table]) == 0 {
+			tables = append(tables, table)
 		}
-		var tables []string
-		columns := map[string][]string{}
-		for rows.Next() {
-			var table, column string
-			if err := rows.Scan(&table, &column); err != nil {
-				rows.Close()
-				return err
-			}
-			if len(columns[table]) == 0 {
-				tables = append(tables, table)
-			}
-			columns[table] = append(columns[table], column)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		for _, table := range tables {
-			assignments := make([]string, 0, len(columns[table]))
-			for _, column := range columns[table] {
-				name := pgx.Identifier{column}.Sanitize()
-				assignments = append(assignments, name+" = "+name+" - $1 * interval '1 microsecond'")
-			}
-			statement := "UPDATE " + pgx.Identifier{table}.Sanitize() + " SET " + strings.Join(assignments, ", ")
-			if _, err := tx.Exec(ctx, statement, d.Microseconds()); err != nil {
-				return fmt.Errorf("postgrestarget: shift the persisted times of %s: %w", table, err)
-			}
-		}
-		if _, err := tx.Exec(ctx, `
-UPDATE jobs
-SET payload = jsonb_set(payload, '{retain_until}', to_jsonb((payload->>'retain_until')::timestamptz - $1 * interval '1 microsecond'))
-WHERE kind = $2 AND payload ? 'retain_until'`, d.Microseconds(), store.CollectParticipantsJobKind); err != nil {
-			return fmt.Errorf("postgrestarget: shift the retention deadlines of the Participant collection jobs: %w", err)
-		}
+		name := pgx.Identifier{column}.Sanitize()
+		assignments[table] = append(assignments[table], name+" = "+name+" - $1 * interval '1 microsecond'")
 		return nil
 	})
+	if err != nil {
+		return nil, fmt.Errorf("postgrestarget: list persisted times: %w", err)
+	}
+	statements := make([]string, 0, len(tables))
+	for _, table := range tables {
+		statements = append(statements, "UPDATE "+pgx.Identifier{table}.Sanitize()+" SET "+strings.Join(assignments[table], ", "))
+	}
+	return statements, nil
 }

@@ -80,6 +80,21 @@ func TestDeveloperPreflightRequiresThePushEvent(t *testing.T) {
 	}
 }
 
+// Doctor says that the setting leaves out the account of the repository.
+func TestDeveloperPreflightRequiresAnAllowedAccount(t *testing.T) {
+	state := developerPreflight(t, developerAppEvents)
+	state.repo = Repository{Owner: "acme", Name: "app"}
+	const want = "OMNIGREX_GITHUB_ACCOUNTS does not name acme, so Omnigrex ignores its repositories"
+	state.settings.GitHubAccounts = []string{"zebra"}
+	if err := state.checkDeveloperInstallation(t.Context()); err == nil || err.Error() != want {
+		t.Errorf("preflight of a repository of another account: error = %v, want %q", err, want)
+	}
+	state.settings.GitHubAccounts = []string{"zebra", "Acme"}
+	if err := state.checkDeveloperInstallation(t.Context()); err != nil && err.Error() == want {
+		t.Errorf("preflight of a repository of an allowed account: error = %v, want the account check to pass", err)
+	}
+}
+
 // githubEventNames maps the GitHub App settings' display names of webhook
 // events to their event names.
 var githubEventNames = map[string]string{

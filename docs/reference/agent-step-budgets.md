@@ -1,6 +1,6 @@
 # Agent Turn step budgets
 
-[Repository configuration](repository-configuration.md) · [Deployment configuration](deployment-configuration.md)
+[Reference](README.md) · [Repository configuration](repository-configuration.md) · [Deployment configuration](deployment-configuration.md)
 
 ## Configure a ceiling
 
@@ -18,76 +18,27 @@ Omitting the field inherits `OMNIGREX_AGENT_MAX_STEPS`; an unset environment var
 The operator fallback is not a security cap on trusted repository configuration.
 Both boundaries reject zero, negative, fractional, unknown, overflowing, and empty values.
 Profile integers are YAML integers, not quoted numeric strings; `unlimited` is the only accepted string.
-The finite implementation bound is 2147483647, representable on 32-bit Go and exactly in JavaScript.
+The highest finite limit is 2147483647.
 
-Selecting the Profile and resolving its budget against the operator fallback belong to the coordinator that admits a Turn.
-Omnigrex resolves the budget of the Stage's Agent Profile, at the Attempt's commit, when it requests the Turn, and fixes it in the Turn request.
-The execution platform launches a Turn with the budget fixed in its Turn configuration; a queued or running Turn never rereads checkout configuration or recomputes against a changed fallback.
-Session Continuation receives a fresh counter at the next admitted prompt, regardless of prior history.
-History Replay is metadata presentation and never reconstructs a live budget.
+Omnigrex takes the budget from the Stage's Agent Profile, at the Attempt's commit, when it requests a Turn, and a queued or running Turn keeps it.
+Every new Turn starts with a fresh budget, also when it continues an Agent Session.
 
-## Runtime semantics
+## What happens at the limit
 
-A finite limit N permits at most N conversational iterations total.
-Iterations before N retain configured tools; already admitted tools finish before iteration N.
-Iteration N removes all provider-visible tool declarations and executable local/MCP access, including nested deferred-tool access.
-Only this reserved iteration receives the summary instruction: completed work, unfinished work, blockers, permission to be incomplete, and a prohibition on claiming unfinished work is complete.
-Ordinary requests receive no numeric allowance, countdown, or urgency instruction.
-A limit of one permits only a tool-free summary.
-Early conversational completion does not force a reserved budget-summary request.
+With a finite limit N, a Turn makes at most N model requests:
 
-The owned runner chains Pi's supported SDK hooks; it does not fork the loop or introduce a runtime service.
-At the final response boundary it ends the inner loop and synchronously requests public Session abort without awaiting idle inside the callback.
-This also stops queued-message and pre-settlement outer continuations.
-Pi native compaction maintenance is not a conversational iteration and never resets or replenishes the allowance.
-Pre-prompt compaction, between-request threshold compaction, and overflow compact-and-retry share the admitted prompt's counter; the retried conversational request consumes the next iteration.
-See [native compaction](../operators/context-compaction.md) for its separate provider cost, cancellation, and failure behavior.
-Queued continuation input left by this stop is cleared rather than executed against another Turn's allowance.
-Configured tools are restored after activity settles; summary transcript projections are request-only and never become stale Session instructions.
+1. Before request N, the agent works with all its tools, and is told neither the limit nor a countdown.
+2. Request N has no tools.
+   It asks the agent for a summary of what is done, what is not, and what blocks it.
+3. The Turn ends.
 
-## Completion and recovery
+A limit of one therefore permits only such a summary.
+An agent that finishes earlier makes no summary request.
+[Compaction](../operators/context-compaction.md) of a long context uses no step, and never refills the budget.
 
-Summary-only entry does not prove failure.
-The summary's wording cannot establish completion.
-The Turn's technical result carries the step-budget observation, with the effective limit and usage, and the bounded/redacted agent summary when available.
-When the budget stopped a Turn before it declared an outcome, the coordinator moves the Work Item to Human Handoff with cause `STEP_BUDGET_EXHAUSTED` and never retries the Turn.
-A new Turn has a fresh allowance, not proof that prior work was complete.
-
-Provider errors, explicit cancellation, transport loss, and token-length limits are not positive step exhaustion.
-They follow the ordinary failure and recovery policies even when summary-only mode was entered.
-A request admitted at the SDK request-preparation boundary consumes an iteration even if routing/provider transport fails or cancellation prevents a successful response.
-Finalized error/cancelled responses increment the response count; missing responses never count as successful work.
-
-## Typed observation contract
-
-`internal/stepbudget.Limit` is the validated finite-or-unlimited type.
-`agent.OutcomeEvidence` is the durable settlement schema.
-`internal/stepbudget.Observation` is the enforcement counter's bounded source of truth, translated by the Pi adapter into `agent.Outcome.StepBudget` and `agentevent.OperationalMetadata.StepBudget`.
-The neutral event contract exposes the same schema as `agentevent.StepBudgetObservation`, reused by terminal outcomes without coupling the agent interface directly to configuration packages.
-Consumers must reuse this evidence rather than parse log text or maintain another counter.
-The owned runner captures its framed writer before Pi installs the extension stdout guard, keeping budget evidence on the orchestrator transport rather than stderr.
-Queue cleanup and tool restoration run before the externally visible settlement receipt, so an immediate next prompt cannot race late queue events.
-The owned JSONL record `omnigrex_step_budget` carries a `data` object:
-
-| Field | Meaning |
-| --- | --- |
-| `limit` | Positive integer or `"unlimited"` resolved at preparation |
-| `used` | Admitted conversational requests, including a reserved summary request |
-| `responses` | Finalized responses, including error/cancellation; never greater than `used` |
-| `summary` | Entry into the reserved summary-only request, independent of completion |
-| `stopped` | Successful final response stopped by the ceiling, not yet an incomplete-work verdict |
-| `complete` | Live usage observation reached Session settlement, not Work Item completion |
-
-Usage counters are bounded by JavaScript's largest safe integer (9007199254740991); representational overflow is a protocol failure, never positive exhaustion.
-The adapter validates field presence, types, bounds, monotonicity, and agreement with the prepared budget.
-A configured runtime missing settlement evidence is a protocol failure, not invented zero usage or exhaustion.
-The optional `summary` record field accepts at most 2048 UTF-8 bytes of untrusted text, used only by the credential-redacting settlement diagnostic path, never as a completion claim or metric label.
-Oversized summaries are omitted wholesale; runtime truncation or normalization before orchestrator credential redaction could leak a credential fragment.
-The orchestrator redacts full accepted text before control-character normalization and final diagnostic truncation.
-No metric export or provider/tool payload is required for enforcement or settlement.
-For an admitted terminal response the Turn outcome retains the minimal budget observation alongside admission/status evidence.
-Failed or uncertain transport outcomes report the last observation through correlated usage diagnostics, without inventing complete durable prompt evidence.
-A Turn that its step budget stopped moves the Work Item to Human Handoff with the cause `STEP_BUDGET_EXHAUSTED`; the settlement evidence carries no separate exhaustion flag.
+When the budget ended a Turn before the agent declared an outcome, the Work Item moves to [Human Handoff](../users/human-handoffs.md) with the cause `STEP_BUDGET_EXHAUSTED`, and Omnigrex does not retry the Turn.
+A person who resumes the work gives the agent a fresh budget.
+A provider error, a cancellation, or a token limit is no exhausted budget and is handled as any other failed Turn.
 
 ## Per-Turn diagnostics
 
@@ -98,14 +49,4 @@ No observation means usage is unknown, not zero.
 Do not classify every summary entry as a failed Turn or an exhausted-work handoff.
 See the [aggregate telemetry contract](agent-metrics.md#agent-turn-step-budget-metrics) for orchestrator-side instruments, bounded labels, and partial/unknown usage.
 
-## Runtime compatibility and qualification
-
-Runtime Profiles inventory the owned `step-budget.mjs` alongside the pinned runner and packages.
-A finite budget on an image without budget support fails preparation instead of running unbounded.
-
-The shared protocol configuration gate executes durable controlled-provider SDK regression tests and production bootstrap tests on Docker and Microsandbox.
-`TestPiControlledWorkflow` also includes bounded step-budget subtests that verify the summary boundary and that the platform launches no unrequested Turn afterwards.
-Run local Docker gates; executable Microsandbox qualification belongs to the PR's Linux/KVM CI job, not nested virtualization inside an Agent Turn.
-Passing local Docker tests alone does not prove native startup, packaging, transport, cancellation, or lifecycle compatibility.
-
-See [runtime qualification](../contributors/runtime-qualification.md) for the gates of a Pi image.
+[Step budget internals](../contributors/step-budget-internals.md) has the runtime semantics and the observation contract.
