@@ -369,7 +369,7 @@ func (state *productionState) checkDeveloperInstallation(ctx context.Context) er
 		return fmt.Errorf("OMNIGREX_GITHUB_ACCOUNTS does not name %s, so Omnigrex ignores its repositories", state.repo.Owner)
 	}
 	if err := state.checkAppConfiguration(ctx, state.developer, state.settings.GitHubDeveloperAppID,
-		githubapi.DeveloperAppPermissions(), []string{"issues", "issue_comment", "pull_request", "pull_request_review", "push", "repository"}); err != nil {
+		githubapi.DeveloperAppPermissions(), githubapi.DeveloperAppEvents()); err != nil {
 		return err
 	}
 	if err := state.checkDeveloperWebhook(ctx); err != nil {

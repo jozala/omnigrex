@@ -4,7 +4,7 @@
 
 The image entry point runs the orchestrator without a subcommand.
 Use `/usr/local/bin/omnigrex` inside the selected deployment service for operational commands.
-Preserve the exact `COMPOSE_FILE` and mounts.
+Run the commands in the `deploy` directory of the installation, whose `.env` selects the Compose files.
 Unknown commands and invalid arguments return exit code 2.
 
 ## doctor
@@ -100,16 +100,16 @@ An answer addresses the agent that asked its round, an amendment the agent of th
 Input for the agent of the active Stage is queued only while that Stage can pause for human input, has declared no other outcome, and is not finishing; otherwise it is not queued, and the acknowledgment says why.
 Input for any other agent is queued and delivered when that agent next runs on the Work Item.
 Once the Change Proposal was merged, no input is queued for any agent, and the acknowledgment says so.
-The shipped templates declare their own [actions](repository-configuration.md#declared-actions), such as `/omnigrex implement` of the [planned-development Workflow](../repository-owners/planning-workflow.md) and `/omnigrex dispatch` of the [milestone Workflow](../repository-owners/deliver-a-milestone.md); [Commands and labels](../users/commands.md) lists every command and label of the shipped templates.
-These commands do not recover Human Handoff; adding `omnigrex:run` to the Issue or to the Work Item's Change Proposal does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
+The shipped templates declare their own [actions](workflow-triggers.md#declared-actions), such as `/omnigrex implement` of the [planned-development Workflow](../repository-owners/planning-workflow.md) and `/omnigrex dispatch` of the [milestone Workflow](../repository-owners/deliver-a-milestone.md); [Commands and labels](../users/commands.md) lists every command and label of the shipped templates.
+These commands do not recover Human Handoff; adding `omnigrex:run` to the Issue or to the Work Item's Change Proposal does, as [resume](resume-and-reactivation.md) describes.
 On a pull request, these commands are ignored without an acknowledgment, because they work only on the Issue.
 A Work Item without a Linked Issue takes no command at all, also not on its pull request.
 
-A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow [declares the action](repository-configuration.md#declared-actions) of that name.
+A first nonblank line that is exactly `/omnigrex <name>`, with a lowercase name of letters, digits, and inner hyphens of at most 32 characters other than `answer`, `amend`, and `steer`, is a trigger command when a Stage of the Work Item's Workflow [declares the action](workflow-triggers.md#declared-actions) of that name.
 On the Issue and on the Work Item's current Change Proposal, it activates that Stage when its author has repository write permission, and is otherwise ignored without an acknowledgment.
 A command that lacks the text that its action requires, or whose Stage needs an open Change Proposal when there is none, activates nothing, and Omnigrex explains why on the Issue.
-Once the latest Attempt ended, a command whose action does not name that state in `reactivates` is ignored without an acknowledgment, as [resume and reactivation](repository-configuration.md#resume-and-reactivation) describes.
-A Side Pull Request, which a [publish Stage](repository-configuration.md#publish-stage-repository_publish-stages) opens, is never the Change Proposal: a trigger command on it activates no Stage, and `omnigrex:run` on it resumes nothing, so use the Issue for both.
+Once the latest Attempt ended, a command whose action does not name that state in `reactivates` is ignored without an acknowledgment, as [resume and reactivation](resume-and-reactivation.md) describes.
+A Side Pull Request, which a [publish Stage](publish-stage.md) opens, is never the Change Proposal: a trigger command on it activates no Stage, and `omnigrex:run` on it resumes nothing, so use the Issue for both.
 Any other `/omnigrex` command line on the Issue, an undeclared `/omnigrex <name>` included, receives feedback that names the supported collaboration commands and lists every declared action of the Work Item's Workflow with the Stage it runs and its description; on a pull request it is ignored without feedback.
 See [clarification and steering](../users/clarification.md) for partial answers, immutable history, acknowledgment identifiers, rejections, and waiting behavior.
 
@@ -124,7 +124,7 @@ For an answer to single questions, it lists only the answered ones there and the
 For an amendment, it names the input that is amended and lists no question as answered; when the amended answer was one to single questions, it names those that this answer left open.
 The `body` of a record is the text of the input.
 When a person answered single questions of a round instead of the whole round with one text, it names each answered question with the label of the chosen option and what the person wrote, and then the questions that the answer leaves open, whose IDs the record also holds in `open_questions`.
-Single questions are answered [in Omnigrex itself](repository-configuration.md#acting-in-omnigrex-itself); an answer on GitHub is always one text.
+Single questions are answered [in Omnigrex itself](acting-in-omnigrex.md); an answer on GitHub is always one text.
 In that `body`, every question ID, label, and text stands in quotes with backslash escapes, such as `\\d` for `\d`, so undo the escapes before you use one.
 An amendment of such an answer is a record of its own with free text, and the answer that it amends stays as it was given.
 A `clarification_history` record holds its questions with their `options`, each with `id` and `label`, and the ID of the `recommended` one.
@@ -153,7 +153,7 @@ Human-facing references do not replace internal reconciliation identities.
 
 ## Agent plan reads
 
-Developer, Reviewer, Planner, and Dispatcher can call the read tool `get_plan`, which returns the Work Item's plan revisions and the [Pinned plans](repository-configuration.md#pinned-plans-and-get_plan) it was started under.
+Developer, Reviewer, Planner, and Dispatcher can call the read tool `get_plan`, which returns the Work Item's plan revisions and the [Pinned plans](started-work-items.md#pinned-plans-and-get_plan) it was started under.
 
 ## `omnigrex image-maintenance`
 

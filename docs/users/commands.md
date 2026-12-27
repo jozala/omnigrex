@@ -5,7 +5,7 @@
 This page lists every `/omnigrex` command and every Omnigrex label of the Workflows that this repository ships.
 You need them only when you work through GitHub: in the [Omnigrex UI](omnigrex-ui.md) the same things are buttons.
 They need [GitHub collaboration](../operators/github-collaboration.md) and a Linked Issue.
-A repository with its own Workflow Definitions can have other actions and labels; the [repository configuration reference](../reference/repository-configuration.md#workflow-triggers) describes how.
+A repository with its own Workflow Definitions can have other actions and labels; the [reference of Workflow triggers](../reference/workflow-triggers.md) describes how.
 
 ## What you do where
 
@@ -40,7 +40,7 @@ On a Pull Request it is ignored.
 
 ## Actions of the shipped Workflows
 
-An action runs the Stage that [declares it](../reference/repository-configuration.md#declared-actions).
+An action runs the Stage that [declares it](../reference/workflow-triggers.md#declared-actions).
 
 | Action | Workflow | What it starts | Details |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ The `slice` Workflow admits a person's binding label and the milestone's Dispatc
 
 ## Labels that Omnigrex shows
 
-The shipped Workflows show the state of a Work Item on its Linked Issue with these labels, their [state indicators](../reference/repository-configuration.md#state-indicators).
+The shipped Workflows show the state of a Work Item on its Linked Issue with these labels, their [state indicators](../reference/workflow-definitions.md#state-indicators).
 The second column names the state that the UI shows at the same time.
 
 | Label | State in the UI | Shown while | Workflows |

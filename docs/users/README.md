@@ -29,10 +29,10 @@ A Workflow that [plans first](planning.md) also runs a Planner.
 The agents publish one **Change Proposal** for the Work Item, which is a Pull Request on GitHub.
 
 A Work Item can have a **Linked Issue** on GitHub, and needs none.
-With one, the two [mirror each other](../reference/repository-configuration.md#mirroring-to-the-linked-issue): the title, the description, whether they are closed, and what people and agents say.
+With one, the two [mirror each other](../reference/work-item-conversation.md#mirroring-to-the-linked-issue): the title, the description, whether they are closed, and what people and agents say.
 
 You remain responsible for the result: read the Pull Request and decide whether to merge it.
-Only a Workflow with a [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages) merges what the Reviewer approved by itself.
+Only a Workflow with a [merge Stage](../reference/merge-stage.md) merges what the Reviewer approved by itself.
 
 A repository that adopted [milestone delivery](../repository-owners/deliver-a-milestone.md) lets a Planner design a milestone with you and a Dispatcher deliver it in slices, each a Work Item of its own.
 

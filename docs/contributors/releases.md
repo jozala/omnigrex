@@ -25,7 +25,7 @@ The renderer consumes verified packaged `build.json`/candidate metadata, not cur
 Failed, cancelled, skipped, incomplete, or missing required qualification produces no ready guidance.
 This derived presentation is not another selection record or a new release asset; archives, checksums, designation, and byte-preserving promotion remain unchanged.
 For local fixture inspection, `go run ./scripts/release guidance CANDIDATE_DIRECTORY QUALIFIED_DEVELOPMENT_YAML` prints the same Markdown and rejects missing readiness evidence or invalid inputs.
-Operators do not need a checkout or this command: use the source run's summary/artifact and packaged release metadata as described in [installation](../operators/installation.md#3-resolve-and-provision-images).
+Operators do not need a checkout or this command: the [setup script](../operators/installation.md#2-run-the-setup-script) takes the exact images from the packaged release metadata.
 
 Schema-2 payloads capture the complete selected `pi_bundle` with its original source commit and qualification run/attempt/job IDs, separately from orchestrator build identity.
 Packaging resolves Pi from the checked-in selection, not a mutable tag or the newly published Pi candidate.

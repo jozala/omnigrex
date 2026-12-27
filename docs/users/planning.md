@@ -58,7 +58,7 @@ You need write permission in the repository.
 Every agent reads the current description when it starts, and earlier plans with `get_plan`.
 Agents treat the plan as the requirement where their Stage's instructions say so, as those of the shipped Workflows do.
 Whoever last changed the description counts as its author, so a plan that you edited is yours for them.
-A Work Item that a Workflow starts from this one keeps the plan that was current then, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
+A Work Item that a Workflow starts from this one keeps the plan that was current then, its [Pinned plan](../reference/started-work-items.md#pinned-plans-and-get_plan).
 
 ## Plan in a new Work Item
 
@@ -73,4 +73,4 @@ If yours has an Issue, the new one gets an Issue, too, below yours.
 
 Your first Work Item stays open until you close it.
 
-A repository can also publish plans elsewhere; see [published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+A repository can also publish plans elsewhere; see [published output](../reference/workflow-outcomes-and-actions.md).

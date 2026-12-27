@@ -18,7 +18,7 @@ So let running work finish, and copy what you still need.
 Skip this step if you keep the Release and the backend.
 
 Otherwise prepare the new deployment in a directory of its own before you stop anything, with the four preparing steps of [Update](upgrades.md#update).
-For another backend, select its overlay in `COMPOSE_FILE` and take its orchestrator image and its settings.
+For another backend, select its file in `COMPOSE_FILE` and take its orchestrator image and its settings.
 Do not skip the check of the effective images: with the old ones, the old version would start on the empty database, and the new version would need another empty one.
 
 If the Pi image changes, the owners also prepare the [images of their repositories](upgrades.md#runtime-profile-image-change).
@@ -26,7 +26,7 @@ If the backend changes, they check that it supports the [`requirements`](../refe
 
 ## 2. Stop and back up
 
-In the directory of the old deployment, in a shell with its own `COMPOSE_FILE`:
+In the directory of the old deployment:
 
 1. Stop the installation as [Stop writers](backup.md#stop-writers) describes.
 2. If you may want to go back, [create the coordinated recovery set](backup.md#create-the-coordinated-recovery-set), and do not restart afterwards.
@@ -44,7 +44,7 @@ docker volume rm omnigrex-postgres omnigrex-runtime-state omnigrex-workspaces om
 ```
 
 For Microsandbox, also delete `omnigrex-microsandbox`.
-To keep the old volumes instead, give the new installation other storage and network names, as [parallel installations](installation.md#2-stage-deployment-files) need them.
+To keep the old volumes instead, give the new installation other storage and network names, as [parallel installations](installation.md#parallel-installations) need them.
 
 Do not use `docker compose down -v`, because it also deletes `omnigrex-provider-auth`, the volume with the [ChatGPT sign-in](provider-authentication.md#renewal-and-storage), which the new installation can go on using.
 
@@ -65,7 +65,7 @@ For the same reason, connect a repository to one installation only.
 
 ## 5. Start again
 
-1. In the directory of the new deployment, or of the old one if you only reset, start as [step 6 of the installation](installation.md#6-start-the-selected-bundle) describes, with ingress still closed and without its `doctor` command, which comes in the next step.
+1. In the directory of the new deployment, or of the old one if you only reset, start as [step 6 of the installation](installation.md#6-start-omnigrex) describes, with ingress still closed.
    For Microsandbox, the new native home holds no image, so first pull the Pi image and every image that a managed repository names in `.omnigrex/environment.yaml`.
    The GitHub Apps, their keys, and the secrets stay the same.
 2. Let the owners merge the pull requests that they prepared, and require [readiness and preflight](health-and-diagnostics.md) for every managed repository.

@@ -21,8 +21,8 @@ The Definition declares `omnigrex:planning` as the Stage's status, and the indic
 ## What the Workflow does
 
 1. A human starts the Workflow `planning` on a Work Item, in the UI or with the label `omnigrex:workflow:planning` on an Issue, which starts the `planning` Stage.
-2. The Planner reads the Work Item and its [conversation](../reference/repository-configuration.md#the-conversation-of-a-work-item), investigates the repository, and may ask the humans a question or declare itself blocked.
-3. The Planner declares the outcome `planned` with the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+2. The Planner reads the Work Item and its [conversation](../reference/work-item-conversation.md), investigates the repository, and may ask the humans a question or declare itself blocked.
+3. The Planner declares the outcome `planned` with the plan as its [Stage output](../reference/workflow-outcomes-and-actions.md).
 4. The `work_item_create` action creates the new Work Item with the title of the planned one and the plan as its description; no Workflow runs on it.
 5. The template's comment on the Linked Issue says how to continue, and the Attempt is COMPLETED; without a Linked Issue the comment is skipped.
 6. When the planned Work Item has a Linked Issue, Omnigrex creates one for the new Work Item a moment later through the Developer App, with the labels you configure and a "Planned in #N" line below the plan, and adds it to the planned Issue as a sub-issue, so both link each other.
@@ -41,7 +41,7 @@ A Workflow of your own that you start on a Planned Work Item needs the same inst
 A Planned Work Item pins no plan: no Dispatcher started it, so its agents' `get_plan` lists only its own plans, and the plan it was created from is its description.
 
 A `work_item_create` action or a label action cannot add a binding label, since Omnigrex ignores the events that it causes, so a Definition that names `omnigrex:workflow:<name>` in the `labels` of a `work_item_create` action or in a label action fails to load.
-To create Work Items on which a Workflow starts without a human, use a Dispatcher Stage and [Started Work Items](../reference/repository-configuration.md#started-work-items).
+To create Work Items on which a Workflow starts without a human, use a Dispatcher Stage and [Started Work Items](../reference/started-work-items.md).
 
 ## Change the Definition
 
@@ -57,6 +57,6 @@ To create Work Items on which a Workflow starts without a human, use a Dispatche
 | `redact` | As for `github_comment`, but `redact: false` keeps the agent's text as written in the Work Item only: the Issue never gets the deployment's credentials |
 
 An action without `text` needs `include_agent_output` or, in `on_handoff`, `include_handoff_cause`.
-Nothing waits for GitHub: the new Work Item exists at once, and Omnigrex retries the creation of its Issue and the sub-issue, as [the Issue of a created Work Item](../reference/repository-configuration.md#the-issue-of-a-created-work-item) describes.
+Nothing waits for GitHub: the new Work Item exists at once, and Omnigrex retries the creation of its Issue and the sub-issue, as [the Issue of a created Work Item](../reference/started-work-items.md#the-issue-of-a-created-work-item) describes.
 The action may stand wherever `github_comment` may, for example in an outcome of kind `done`, where it publishes the summary.
-See the [repository configuration reference](../reference/repository-configuration.md#outcome-guidance-and-published-output) for how the output is rendered and when `complete_stage` refuses one that would not fit.
+See the [reference of outcomes and actions](../reference/workflow-outcomes-and-actions.md) for how the output is rendered and when `complete_stage` refuses one that would not fit.

@@ -40,7 +40,7 @@ The GitHub provider normalizes `issues.unlabeled` deliveries, and only a GitHub 
 - [Phase-two plan, sections 3.11 and 3.14](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#311-presentation)
 - [Decision 0083](0083-own-workflow-states-and-project-them-on-github.md)
 - [Decision 0087](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md)
-- [State indicators](../reference/repository-configuration.md#state-indicators)
+- [State indicators](../reference/workflow-definitions.md#state-indicators)
 
 ## Later changes
 Noted on 2026-12-27.

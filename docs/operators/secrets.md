@@ -2,13 +2,14 @@
 
 [Operator guide](README.md) · [Installation](installation.md)
 
-Start in the private deployment directory with the selected `COMPOSE_FILE` exported.
-Create `secrets/` with mode 0700 if the installation procedure has not already done so.
+Work in the `deploy` directory of the installation.
+The [setup script](installation.md#2-run-the-setup-script) creates `secrets/` with the database password and the webhook secret, and sets the group and mode of every file there.
+Run it again after you added or replaced a file.
 Keep `.env`, private keys, provider bundles, compatibility artifacts containing deployment metadata, and backups out of source control.
 
 ## Create secret files
 
-Generate independent database and webhook secrets:
+Without the script, create `secrets/` with mode 0700 and generate independent database and webhook secrets:
 
 ```sh
 openssl rand -base64 32 > secrets/database-password
@@ -20,7 +21,7 @@ For API-key authentication, copy a Pi-native API-key bundle:
 
 ```sh
 cp /secure/path/pi-auth.json secrets/provider-credentials.json
-chmod 0640 secrets/*
+sh setup.sh
 ```
 
 The bundle is a nonempty JSON object with literal API keys:
@@ -43,18 +44,21 @@ Trusted repository code can deliberately copy supplied keys, so this is not cred
 
 ## Secret file group
 
-For Docker on Linux, obtain the socket's numeric group:
+The setup script finds the group of the backend, too.
+Without it, for Docker on Linux, obtain the socket's numeric group:
 
 ```sh
 stat -c '%g' /var/run/docker.sock
 ```
 
 Set `OMNIGREX_DOCKER_GID` to that number, or `0` for Docker Desktop.
-Microsandbox instead uses the KVM device group as described in [installation](installation.md#microsandbox-bundle).
+For Microsandbox, set `OMNIGREX_MICROSANDBOX_KVM_GID` to the group of `/dev/kvm` instead.
 
-Create a dedicated host group using the operating system's account-management tools.
-Change `secrets/*` to that group and set its numeric ID as `OMNIGREX_SECRET_GID`.
-It must differ from the selected backend's socket or KVM group, and unrelated users must not belong to it.
+The containers read the secrets through the group `OMNIGREX_SECRET_GID`.
+The setup script sets it to your own group, or to 10001 when you run it as root, and gives `secrets/*` this group and mode 0640.
+Other members of the group cannot read the files, because `secrets/` itself has mode 0700.
+To use a dedicated group instead, set its numeric ID in `.env` and run the script again.
+The group must differ from the socket or KVM group of the backend.
 The orchestrator runs as UID/GID 10001 and receives supplementary groups through Compose.
 Socket group membership has host-root authority; mounting the socket read-only does not restrict API operations.
 
@@ -84,4 +88,4 @@ Configuration changes require recreation with the same Compose file set:
 docker compose up -d --force-recreate orchestrator
 ```
 
-Next: [Installation verification](installation.md#7-verify-and-hand-over).
+Next: [Start Omnigrex](installation.md#6-start-omnigrex).

@@ -1,19 +1,50 @@
 # Reference
 
-Use reference pages to look up a contract after choosing an [audience guide](../README.md).
-
-- [Repository configuration](repository-configuration.md): files, schemas, permissions, provenance, and lifecycle.
-- [Deployment configuration](deployment-configuration.md): Compose/binary settings and operational defaults.
-- [Commands](commands.md): operational CLI and diagnostic arguments.
-- [Domain language](../../CONTEXT.md): project terminology.
-- [Application observability contract](../observability/application.md): instruments and queue semantics.
-
-Task instructions stay in the user, repository-owner, operator, and contributor guides.
-
 [Documentation hub](../README.md)
 
-- [Agent step budgets](agent-step-budgets.md): configuration, preparation lifecycle, typed evidence, and per-Turn diagnosis.
+Use the reference to look up a contract after choosing an [audience guide](../README.md).
+Task instructions stay in the user, repository-owner, operator, and contributor guides.
 
-- [CI evidence](ci-evidence.md): required policy, observations, verified test-merge reads and continuations.
+## Repository files
 
-- [Default-branch snapshots](default-branch-snapshots.md): scoped in-Turn acquisition, freshness, limits, and recovery.
+| Page | What it covers |
+| --- | --- |
+| [Repository configuration](repository-configuration.md) | Every file that Omnigrex reads from a repository, Agent Profiles, the environment, and tool paths |
+| [Agent step budgets](agent-step-budgets.md) | How many steps a Turn may take, and what happens at the limit |
+
+## Workflows
+
+| Page | What it covers |
+| --- | --- |
+| [Workflow Definitions](workflow-definitions.md) | The files, state indicators, and rules across members |
+| [Workflow triggers](workflow-triggers.md) | What starts a Stage, declared actions, the activation queue, and exhausted budgets |
+| [Stage inputs](stage-inputs.md) | What an agent finds in its prompt |
+| [Outcomes, actions, and published output](workflow-outcomes-and-actions.md) | How a Stage ends, and what Omnigrex does then |
+| [CI gate](ci-gate.md) | Stages that wait for the checks of a Change Proposal or the default branch |
+| [Merge Stage](merge-stage.md) | Stages that merge the Change Proposal, and closing after a merge |
+| [Publish Stage](publish-stage.md) | Stages that write a plan into the repository |
+| [Resume and reactivation](resume-and-reactivation.md) | How work goes on after a Human Handoff, a completion, or a closing |
+
+## Work Items
+
+| Page | What it covers |
+| --- | --- |
+| [The conversation of a Work Item](work-item-conversation.md) | What Omnigrex records, Reviews, and mirroring to the Linked Issue |
+| [Acting in Omnigrex itself](acting-in-omnigrex.md) | What people can do in the UI, and when Omnigrex refuses it |
+| [Started Work Items](started-work-items.md) | Work Items that a Dispatcher starts, their events, and Pinned plans |
+
+## Running Omnigrex
+
+| Page | What it covers |
+| --- | --- |
+| [Deployment configuration](deployment-configuration.md) | Settings of the installation and their defaults |
+| [Commands](commands.md) | The operational command line and `/omnigrex` commands |
+| [Application observability](../observability/application.md) | Metrics, traces, and log events |
+
+## How it works inside
+
+| Page | What it covers |
+| --- | --- |
+| [CI evidence](ci-evidence.md) | How Omnigrex reads and judges checks |
+| [Default-branch snapshots](default-branch-snapshots.md) | How an agent gets the latest default branch during a Turn |
+| [Domain language](../../CONTEXT.md) | The terms of the project |

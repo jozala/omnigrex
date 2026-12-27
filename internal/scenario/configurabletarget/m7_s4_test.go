@@ -32,7 +32,7 @@ package configurabletarget_test
 //     with a done outcome and only the work_item input. A non-agent handling
 //     Stage has no scenario in S4: the only non-agent kind today,
 //     github_checks, needs a Change Proposal head on every trigger, which no
-//     hook's event carries (repository-configuration.md, CI gate). The
+//     hook's event carries (docs/reference/ci-gate.md). The
 //     case waits for a non-agent kind that a hook's event can activate,
 //     such as those of S5 and S7.
 
