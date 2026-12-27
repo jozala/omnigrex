@@ -35,7 +35,7 @@ Omnigrex runs the Workflows that a repository defines.
 - **What a Workflow does.** Its Stages run agents, wait for [checks](reference/ci-gate.md), [merge](reference/merge-stage.md), or [publish a plan](reference/publish-stage.md), one at a time per Work Item, and [events and human triggers](reference/workflow-triggers.md) lead from one to the next.
   When no Stage can go on, the Work Item moves to [Human Handoff](users/human-handoffs.md), and a person resumes it.
 - **How it ends.** Omnigrex closes the Work Item and its Issue [after its Change Proposal was merged](users/workflow-and-labels.md#after-a-merge), unless the Definition sets `close_on_merge: false`; a person can also close it at any time.
-- **Workflows to copy.** [Development](repository-owners/development-workflow.md), [planned development](repository-owners/planning-workflow.md), [new-Issue planning](repository-owners/new-issue-planning.md), and [milestones with their slices](repository-owners/deliver-a-milestone.md).
+- **Workflows to copy.** [Choose one](repository-owners/choose-a-workflow.md): [development](repository-owners/development-workflow.md), [planned development](repository-owners/planning-workflow.md), [new-Issue planning](repository-owners/new-issue-planning.md), and [milestones with their slices](repository-owners/deliver-a-milestone.md).
   The user guides follow the development Workflow, and the [planning guide](users/planning.md) the two planning templates; [Commands and labels](users/commands.md) lists every `/omnigrex` command and Omnigrex label.
 
 ## Look up a contract

@@ -77,5 +77,5 @@ While a closing or reopening in Omnigrex waits for GitHub, it stands, and Omnigr
 
 When GitHub fails, Omnigrex tries up to eight times in all with growing pauses, from one minute up to about an hour, and holds back the later entries of the same Work Item for the same place meanwhile, so their order stays: Reviews on the pull request and entries on the Issue do not wait for each other.
 When GitHub refuses an entry for good, such as on a locked or a transferred Issue, or the tries are used up, Omnigrex gives that entry up and goes on with the next one.
-The failure stays on the Work Item with its cause and time until mirroring works again: its page in the [Omnigrex UI](deployment-configuration.md#the-ui-listener) shows which part does not work and what to do about it, and the operator finds it in the [log](log-events.md#mirroring-to-github).
+The failure stays on the Work Item with its cause and time until mirroring works again: its page in the [Omnigrex UI](omnigrex-ui.md) shows which part does not work and what to do about it, and the operator finds it in the [log](log-events.md#mirroring-to-github).
 An entry that was given up stays off the Issue or the pull request; the conversation in Omnigrex is complete.

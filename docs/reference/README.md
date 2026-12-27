@@ -10,6 +10,7 @@ Task instructions stay in the user, repository-owner, operator, and contributor 
 | Page | What it covers |
 | --- | --- |
 | [Repository configuration](repository-configuration.md) | Every file that Omnigrex reads from a repository, Agent Profiles, the environment, and tool paths |
+| [Tools of the agents](agent-tools.md) | Which MCP tools each Role has |
 | [Agent step budgets](agent-step-budgets.md) | How many steps a Turn may take, and what happens at the limit |
 
 ## Workflows
@@ -17,6 +18,7 @@ Task instructions stay in the user, repository-owner, operator, and contributor 
 | Page | What it covers |
 | --- | --- |
 | [Workflow Definitions](workflow-definitions.md) | The files, state indicators, and rules across members |
+| [Members of a Workflow Definition](workflow-definition-members.md) | Every member, with its type, limits, and default |
 | [Workflow triggers](workflow-triggers.md) | What starts a Stage, declared actions, the activation queue, and exhausted budgets |
 | [Stage inputs](stage-inputs.md) | What an agent finds in its prompt |
 | [Outcomes, actions, and published output](workflow-outcomes-and-actions.md) | How a Stage ends, and what Omnigrex does then |
@@ -30,6 +32,7 @@ Task instructions stay in the user, repository-owner, operator, and contributor 
 | Page | What it covers |
 | --- | --- |
 | [The conversation of a Work Item](work-item-conversation.md) | What Omnigrex records, Reviews, and mirroring to the Linked Issue |
+| [What the Omnigrex UI shows](omnigrex-ui.md) | The pages, the inbox, costs, and live updates |
 | [Acting in Omnigrex itself](acting-in-omnigrex.md) | What people can do in the UI, and when Omnigrex refuses it |
 | [Started Work Items](started-work-items.md) | Work Items that a Dispatcher starts, their events, and Pinned plans |
 
@@ -43,10 +46,7 @@ Task instructions stay in the user, repository-owner, operator, and contributor 
 | [Application observability](../observability/application.md) | Traces, and the metrics of the queue, operations, and Work Items |
 | [Agent Turn and storage metrics](agent-metrics.md) | Metrics of prompts, tools, step budgets, and storage |
 
-## How it works inside
+## Terms
 
-| Page | What it covers |
-| --- | --- |
-| [CI evidence](ci-evidence.md) | How Omnigrex reads and judges checks |
-| [Default-branch snapshots](default-branch-snapshots.md) | How an agent gets the latest default branch during a Turn |
-| [Domain language](../../CONTEXT.md) | The terms of the project |
+[Domain language](../../CONTEXT.md) explains the terms of the project.
+How Omnigrex works inside is in the [contributor guide](../contributors/README.md).

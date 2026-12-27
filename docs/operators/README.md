@@ -18,6 +18,7 @@ For a personal installation you may have all three responsibilities.
 | --- | --- |
 | Configure App permissions and installations | [GitHub Apps](github-apps.md) |
 | Turn the UI on, put a proxy before it, and check that nobody gets around it | [The Omnigrex UI](omnigrex-ui.md) |
+| Let people into the UI, or keep them out | [Add and remove people](omnigrex-ui.md#add-and-remove-people) |
 | Turn Linked Issues, labels, and commands off or on | [GitHub collaboration](github-collaboration.md) |
 | Place or rotate credentials | [Secrets](secrets.md) |
 | Sign in with ChatGPT or select OpenAI API-key authentication | [Provider authentication](provider-authentication.md) |
@@ -28,7 +29,8 @@ For a personal installation you may have all three responsibilities.
 | Collect logs, traces, and application metrics | [Observability](observability.md) |
 | Manage retained Sessions, images, and cache storage | [Retention](retention.md) |
 | Check what a collection removed, and list the images that are still needed | [Storage and images](storage-maintenance.md) |
-| Create a coordinated recovery set | [Backup](backup.md) |
+| Restart or update the host, and keep its disk from filling up | [Host maintenance](host-maintenance.md) |
+| Plan and create backups | [Backup](backup.md) |
 | Recover a compatible installation | [Restore](restore.md) |
 | Update to a newer release, with its Pi image, or go back | [Updates](upgrades.md) |
 | Replace an installation with an empty one | [Start over](start-over.md) |

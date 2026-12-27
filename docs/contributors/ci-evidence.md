@@ -1,6 +1,6 @@
 # CI evidence through MCP tools
 
-[Reference](README.md) · [GitHub Apps](../operators/github-apps.md)
+[Contributor guide](README.md) · [GitHub Apps](../operators/github-apps.md)
 
 CI tools use orchestrator-owned Developer/Orchestrator credentials for every Role.
 They never expose GitHub credentials to an Agent and do not change Reviewer launch timing, Workflow transitions, approval policy, polling guidance or readiness requirements.
