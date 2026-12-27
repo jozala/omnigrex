@@ -10,6 +10,7 @@ They are not installation or usage instructions: use the [audience guides](../RE
 ## Current work
 
 - [Documentation of current behavior only](2026-12-27-current-behavior-documentation.md).
+- [Redesign of the Omnigrex UI](2026-12-27-ui-redesign.md).
 
 ## Workflows, Work Items, and the UI
 

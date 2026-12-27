@@ -173,6 +173,7 @@ Answer: "yes. What's \"idle attempt\"?"
 
 Clause: The inbox shows Work Items that wait for input, are in Human Handoff, have an Idle Attempt, or are COMPLETED with an open Change Proposal; the "involving me" filter shows those the user created or acted on.
 An Idle Attempt was then explained as active with nothing running or queued, such as a finished design that waits for `dispatch`.
+[Decision 0119](../decisions/0119-show-what-needs-a-person-on-home.md) amended this and UI-Q23 on 2026-12-27: one page shows both lists.
 
 ### UI-Q23 Overview
 
