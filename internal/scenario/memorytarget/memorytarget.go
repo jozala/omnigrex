@@ -195,7 +195,7 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 		Turns: built.platform, Launcher: launcher, Workspace: runtime, AgentEventSink: agentEvents{target: built},
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: "scenario-execution-worker", LeaseDuration: 10 * time.Minute, HeartbeatInterval: time.Minute,
-		IdlePollInterval: time.Second, TurnTimeout: time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: 1,
+		IdlePollInterval: time.Second, TurnTimeout: time.Minute, CleanupTimeout: 30 * time.Second, ConcurrencyLimit: environment.Deployment.TurnConcurrencyLimit(),
 		ProviderCredentialJSON: scenario.ProviderCredential,
 	})
 	if err != nil {
@@ -222,8 +222,11 @@ func newTarget(config Config, environment scenario.Environment) (*target, error)
 	if err != nil {
 		return nil, fmt.Errorf("memorytarget: webhook handler: %w", err)
 	}
-	built.workers = append([]scenario.Worker{scenario.WorkerFunc(built.processDelivery), scenario.RunsTurns(scriptedEndings{executions})}, maintenance...)
-	built.workers = append(built.workers, coordinator.Workers()...)
+	built.workers = []scenario.Worker{scenario.WorkerFunc(built.processDelivery)}
+	for range environment.Deployment.TurnConcurrencyLimit() {
+		built.workers = append(built.workers, scenario.RunsTurns(scriptedEndings{executions}))
+	}
+	built.workers = append(append(built.workers, maintenance...), coordinator.Workers()...)
 	return built, nil
 }
 
