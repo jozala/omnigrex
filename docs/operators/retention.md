@@ -18,7 +18,7 @@ stateDiagram-v2
 | --- | --- |
 | Agent Sessions, workspaces, caches, and native logs of a Work Item | Until the retention after its closure ends |
 | Work Items, conversations, plans, and usage | Forever |
-| Agent Images in the backend's cache | Until you remove those that no Session needs; see [Storage collection and image inventory](storage-maintenance.md) |
+| Agent Images in the backend's cache | Omnigrex never removes them; [the image inventory](storage-maintenance.md#native-image-maintenance-inventory) lists those that are still needed |
 
 ## Session retention
 
