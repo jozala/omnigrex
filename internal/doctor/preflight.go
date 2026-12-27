@@ -365,6 +365,9 @@ func (state *productionState) githubAPI() (*githubapi.APIClient, error) {
 }
 
 func (state *productionState) checkDeveloperInstallation(ctx context.Context) error {
+	if !githubapi.Accounts(state.settings.GitHubAccounts).Allow(state.repo.Owner) {
+		return fmt.Errorf("OMNIGREX_GITHUB_ACCOUNTS does not name %s, so Omnigrex ignores its repositories", state.repo.Owner)
+	}
 	if err := state.checkAppConfiguration(ctx, state.developer, state.settings.GitHubDeveloperAppID,
 		githubapi.DeveloperAppPermissions(), githubapi.DeveloperAppEvents()); err != nil {
 		return err

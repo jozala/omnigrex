@@ -652,8 +652,10 @@ type configuredGitHub struct {
 	reviewerSigner  *githubapi.AppJWTSigner
 	// developer and reviewer resolve the bot logins of the Developer and
 	// Reviewer Apps, each from its own App identity.
-	developer      *appLogin
-	reviewer       *appLogin
+	developer *appLogin
+	reviewer  *appLogin
+	// accounts are the GitHub accounts that Omnigrex works for.
+	accounts       githubapi.Accounts
 	inbox          store.WebhookInbox
 	webhookHandler *webhook.Handler
 	// processor composes the webhook Processor over the inbox once the
@@ -691,7 +693,7 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 		return nil, fmt.Errorf("read GitHub webhook secret: %w", err)
 	}
 	inbox := database.WebhookInbox()
-	handler, err := webhook.NewHandler(webhookSecret, inbox, func(err error) {
+	handler, err := webhook.NewHandler(webhookSecret, webhook.AccountInbox{Inbox: inbox, Accounts: settings.GitHubAccounts}, func(err error) {
 		logger.Error("handle GitHub webhook delivery", "error", err)
 	})
 	if err != nil {
@@ -735,7 +737,8 @@ func configureGitHub(settings config.Config, database *store.Store, logger *slog
 	return &configuredGitHub{
 		api: api, developerSigner: developerSigner, reviewerSigner: reviewerSigner,
 		developer: &appLogin{api: api, signer: developerSigner}, reviewer: &appLogin{api: api, signer: reviewerSigner},
-		inbox: inbox, webhookHandler: handler, processor: processor, claimOwner: claimOwner,
+		accounts: settings.GitHubAccounts,
+		inbox:    inbox, webhookHandler: handler, processor: processor, claimOwner: claimOwner,
 	}, nil
 }
 
@@ -746,13 +749,13 @@ func (github *configuredGitHub) roleCredentials(developer, reviewer *githubapi.R
 }
 
 // installedRepositories lists the repositories that the Developer App is
-// installed on.
+// installed on, of the accounts that Omnigrex works for.
 func (github *configuredGitHub) installedRepositories(ctx context.Context) (githubapi.InstalledRepositories, error) {
 	appJWT, err := github.developerSigner.AppJWT(ctx)
 	if err != nil {
 		return githubapi.InstalledRepositories{}, fmt.Errorf("create the Developer App JWT: %w", err)
 	}
-	return github.api.InstalledRepositories(ctx, appJWT)
+	return github.api.InstalledRepositories(ctx, appJWT, github.accounts)
 }
 
 // withAppLogins returns config with the bot logins of the Omnigrex Apps

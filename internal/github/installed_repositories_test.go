@@ -55,11 +55,15 @@ func TestInstalledRepositoriesListsEveryInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []githubapi.InstallationRepository{{ID: 7, Owner: "acme", Name: "widgets"}, {ID: 8, Owner: "acme", Name: "gadgets"}, {ID: 9, Owner: "acme", Name: "app"}, {ID: 10, Owner: "acme", Name: "site"}}
-	if got, err := client.InstalledRepositories(t.Context(), "app-jwt"); err != nil || len(got.Unread) != 0 || !slices.Equal(got.Repositories, want) {
+	if got, err := client.InstalledRepositories(t.Context(), "app-jwt", nil); err != nil || len(got.Unread) != 0 || !slices.Equal(got.Repositories, want) {
 		t.Errorf("InstalledRepositories() = %+v, %v, want %+v", got, err, want)
 	}
+	// The installation of an account that is not allowed is not even read.
 	broken = true
-	got, err := client.InstalledRepositories(t.Context(), "app-jwt")
+	if got, err := client.InstalledRepositories(t.Context(), "app-jwt", githubapi.Accounts{"ACME", "yak"}); err != nil || len(got.Unread) != 0 || !slices.Equal(got.Repositories, []githubapi.InstallationRepository{want[0], want[1], want[3]}) {
+		t.Errorf("InstalledRepositories() of two accounts = %+v, %v, want only theirs", got, err)
+	}
+	got, err := client.InstalledRepositories(t.Context(), "app-jwt", nil)
 	if want = slices.Delete(want, 2, 3); err != nil || !slices.Equal(got.Repositories, want) || len(got.Unread) != 1 || got.Unread[0].Account != "zebra" || got.Unread[0].Err == nil {
 		t.Errorf("InstalledRepositories() with an installation that fails = %+v, %v, want %+v and what failed of zebra", got, err, want)
 	}
