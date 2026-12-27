@@ -21,11 +21,20 @@ Keep the backend, the storage names, the namespace, and the set of Compose files
 
 ## Update
 
+Use a separate shell for each version, in its own directory and with its own `COMPOSE_FILE`.
+
 Prepare everything first, so that the installation is not down for a configuration that cannot start:
 
 1. Stage the files of the new Release in a directory of its own, and pull its images, as steps [2](installation.md#2-stage-deployment-files) and [3](installation.md#3-resolve-and-provision-images) of the installation describe.
-2. Carry over your `.env` values, `secrets/`, and your own Compose files with what they mount.
-   The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), so copy them with `sudo cp -Rp`.
+2. Carry over your `.env` values and your own Compose files with what they mount.
+   Copy the secrets with their [group and mode](secrets.md#secret-file-group), here from the directory of the new version:
+
+   ```sh
+   sudo cp -Rp /path/to/old/deploy/secrets/. secrets/
+   sudo ls -ln secrets/
+   ```
+
+   Compare the list with the old directory, because `docker compose config` does not notice a missing secret file.
    Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the new Release, and leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty.
 3. Compare the rest of `.env` with the [deployment settings](../reference/deployment-configuration.md), and read your [agent guidance](agent-policy.md) again.
 4. In the new directory, run the [check of the effective images](installation.md#4-configure-apps-secrets-and-ingress), because an exported variable overrides `.env`.
@@ -85,6 +94,8 @@ In addition to the steps of the update:
 4. Merge the prepared pull requests when the new version has started, and require [preflight](health-and-diagnostics.md#repository-preflight) for every repository before you reopen ingress.
 
 A Role that joins a running Work Item for the first time after the change uses the new image, while the others keep theirs.
+In a repository with an image of its own, however, a running Attempt still reads the old digest, so a Role that joins it then fails and the Work Item moves to Human Handoff.
+Let such Work Items complete before the update, or ask people to **Resume** them after the merge, which starts a new Attempt with the new digest.
 [Decisions 0009](../decisions/0009-pin-participant-images-and-use-working-revision-tools.md) and [0012](../decisions/0012-qualify-repository-environments-without-rebinding-sessions.md) have the reasons.
 
 ### Imported compatibility results
@@ -125,9 +136,9 @@ There are no down migrations, so an older version cannot use the database of a n
 1. Close ingress, [stop the writers](backup.md#stop-writers) of the new version, and take it down with `docker compose down`.
 2. Change to the directory of the old version, with its `COMPOSE_FILE`, configuration, and images.
 3. After a Microsandbox version change, first [restore the native home](#restore-the-native-home), because every `msb` command of the old version, also the one in the restore, refuses the changed one.
-4. [Restore](restore.md) the backup, with all steps of that page.
-   They also remove leftover branches and tell what is missing since the backup.
-5. Let the owners revert the pull requests that they merged for the update, such as a new digest in `.omnigrex/environment.yaml`, and require preflight before you reopen ingress.
+4. Let the owners revert the pull requests that they merged for the update, such as a new digest in `.omnigrex/environment.yaml`, because the old version fails preflight with it.
+5. [Restore](restore.md) the backup, with all steps of that page.
+   They also remove leftover branches, verify the installation, and tell what is missing since the backup.
 
 A restore does not undo what happened on GitHub since the backup, so compare it before people resume their work.
 

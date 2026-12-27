@@ -22,13 +22,16 @@ For another backend, select its overlay in `COMPOSE_FILE` and take its orchestra
 Do not skip the check of the effective images: with the old ones, the old version would start on the empty database, and the new version would need another empty one.
 
 If the Pi image changes, the owners also prepare the [images of their repositories](upgrades.md#runtime-profile-image-change).
+If the backend changes, they check that it supports the [`requirements`](../reference/repository-configuration.md#environment) in their `.omnigrex/environment.yaml`.
 
 ## 2. Stop and back up
 
-In the directory of the old deployment:
+In the directory of the old deployment, in a shell with its own `COMPOSE_FILE`:
 
 1. Stop the installation as [Stop writers](backup.md#stop-writers) describes.
 2. If you may want to go back, [create the coordinated recovery set](backup.md#create-the-coordinated-recovery-set), and do not restart afterwards.
+   If the Microsandbox version changes, also [archive the native home](upgrades.md#microsandbox-version-change).
+   To return later, follow [Go back](upgrades.md#go-back); the branches that you delete below do not come back.
 3. Run `docker compose down`, which keeps the volumes.
 
 ## 3. Provide empty storage
