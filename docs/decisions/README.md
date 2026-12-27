@@ -125,6 +125,8 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0115: Document current behavior only](0115-document-current-behavior-only.md) | Accepted; amends [0031](0031-organize-documentation-around-reader-responsibilities.md) | 2026-12-27 |
 | [0116: Prepare an installation with a script of the release](0116-prepare-an-installation-with-a-script-of-the-release.md) | Accepted | 2026-12-27 |
 | [0117: Limit the GitHub accounts of an installation](0117-limit-the-github-accounts-of-an-installation.md) | Accepted; amends [0106](0106-own-work-items-in-omnigrex.md) | 2026-12-27 |
+| [0118: Build the UI from a design system on shadcn/ui](0118-build-the-ui-from-a-design-system-on-shadcn.md) | Accepted | 2026-12-27 |
+| [0119: Show what needs a person on Home](0119-show-what-needs-a-person-on-home.md) | Accepted | 2026-12-27 |
 
 ## Architectural decision records
 
