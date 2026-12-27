@@ -62,7 +62,9 @@ test('a refused action keeps what the person wrote, also when it is not possible
 });
 
 test('closing says what it does to active work', async ({ page }) => {
-  const cancels = page.getByText('Closing cancels the active Attempt');
+  const cancels = page.getByText('Closing cancels the active Attempt, and an agent that works on it stops.', {
+    exact: true,
+  });
   await answer(page, { pages: [page1('running')], actions: { 'W-1': { actions: [close] } } });
   await page.goto('/work-items/W-1');
   await expect(cancels).toBeVisible();
