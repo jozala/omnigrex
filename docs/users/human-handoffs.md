@@ -31,7 +31,7 @@ Treat an agent's reason as a claim to check, not as proof that nothing else fail
 | The plan cannot be published. | `PUBLISH_REFUSED` | See [Publish handoffs](#publish-handoffs) |
 | The plan could not be published in time. | `PUBLISH_TIMED_OUT` | See [Publish handoffs](#publish-handoffs) |
 
-The operator also finds the cause in the log; see [application observability](../observability/application.md).
+The operator also finds the cause in the log; see [log events](../reference/log-events.md#human-handoffs).
 
 ## Resume the work
 

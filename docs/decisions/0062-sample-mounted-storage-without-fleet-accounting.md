@@ -33,5 +33,5 @@ Live deployment acceptance remains separate.
 
 ## Links
 - [Work Item 183](https://github.com/jozala/omnigrex/issues/183)
-- [Application contract](../observability/application.md#prompt-tool-and-storage-observations)
+- [Application contract](../reference/agent-metrics.md#prompt-tool-and-storage-observations)
 - [Existing live observation boundary](0053-export-live-budget-observations-in-the-orchestrator.md)

@@ -25,7 +25,7 @@ Every Work Item then goes on as one without a Linked Issue:
 
 - Omnigrex reads and writes no Issue, Issue comment, or label, and nothing that people do there changes a Work Item.
 - Nobody can create an Issue for a Work Item in Omnigrex or link one; the refusal says why.
-- Labels and `/omnigrex` commands on a pull request do nothing, which the [log](../observability/application.md) tells.
+- Labels and `/omnigrex` commands on a pull request do nothing, which the [log](../reference/log-events.md#skipped-github-actions) tells.
 - Pushes, reviews, checks, and merges count as before, a plain comment on a pull request reaches the agents, and a person's Review in Omnigrex is still posted on the pull request.
 - The labels, comments, and indicators in Workflow Definitions have no effect; the Definitions stay valid, and `doctor` passes and names each Definition with those kinds.
 

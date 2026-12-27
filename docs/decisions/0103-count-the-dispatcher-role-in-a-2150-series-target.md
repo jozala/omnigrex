@@ -42,7 +42,7 @@ The Human Handoff counter grows by 12 series (2 causes × 6 roles), to 272 basel
 The ceiling reserves no MCP tool, so the next Handoff cause, Role, or MCP tool revises this budget.
 
 ## Links
-- [Application series budget](../observability/application.md#bounded-series-budget)
+- [Application series budget](../reference/agent-metrics.md#bounded-series-budget)
 - [Decision 0097: Let a Dispatcher start Work Items](0097-let-a-dispatcher-start-work-items-that-the-started-workflow-admits.md)
 - [Decision 0099: Merge Change Proposals through a `github_merge` Stage](0099-merge-change-proposals-through-a-github-merge-stage.md)
 - [M7 plan](../plans/m7-dispatcher.md)

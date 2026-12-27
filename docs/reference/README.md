@@ -39,7 +39,9 @@ Task instructions stay in the user, repository-owner, operator, and contributor 
 | --- | --- |
 | [Deployment configuration](deployment-configuration.md) | Settings of the installation and their defaults |
 | [Commands](commands.md) | The operational command line and `/omnigrex` commands |
-| [Application observability](../observability/application.md) | Metrics, traces, and log events |
+| [Log events](log-events.md) | What the coordinator logs about a Work Item, and how to find one in the log |
+| [Application observability](../observability/application.md) | Traces, and the metrics of the queue, operations, and Work Items |
+| [Agent Turn and storage metrics](agent-metrics.md) | Metrics of prompts, tools, step budgets, and storage |
 
 ## How it works inside
 
