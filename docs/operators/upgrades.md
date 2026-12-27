@@ -15,31 +15,46 @@ They say whether the release:
 - brings another Microsandbox version, in which case you also [archive the native home](#microsandbox-version-change), or
 - changes a Role Policy, in which case running work [hands off](#role-policy-changes-hand-off-running-work).
 
+The Pi image belongs to its Release too, so do not change it on its own.
 Treat an update path that the notes do not mention as untested.
 Keep the backend, the storage names, the namespace, and the set of Compose files as they are.
 
 ## Update
 
-1. Let running Work Items finish or stop, as far as the Release notes ask for it.
-2. Create a coordinated [backup](backup.md), with the configuration, the secrets, the deployed commit, and every image digest.
-   It is the only way back.
-3. Stage the files of the new Release in a directory of its own, and pull its images, as steps [2](installation.md#2-stage-deployment-files) and [3](installation.md#3-resolve-and-provision-images) of the installation describe.
-4. Carry over your `.env` values, `secrets/`, and your own Compose files with what they mount.
-   Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the new Release.
+Prepare everything first, so that the installation is not down for a configuration that cannot start:
+
+1. Stage the files of the new Release in a directory of its own, and pull its images, as steps [2](installation.md#2-stage-deployment-files) and [3](installation.md#3-resolve-and-provision-images) of the installation describe.
+2. Carry over your `.env` values, `secrets/`, and your own Compose files with what they mount.
    The files in `secrets/` must keep their [group and mode](secrets.md#secret-file-group), so copy them with `sudo cp -Rp`.
-5. Compare the rest of `.env` with the [deployment settings](../reference/deployment-configuration.md), and read your [agent guidance](agent-policy.md) again.
-6. Stop the old orchestrator, and never run two versions on the same volumes.
-7. Start the new version from its directory:
+   Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the new Release, and leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty.
+3. Compare the rest of `.env` with the [deployment settings](../reference/deployment-configuration.md), and read your [agent guidance](agent-policy.md) again.
+4. In the new directory, run the [check of the effective images](installation.md#4-configure-apps-secrets-and-ingress), because an exported variable overrides `.env`.
+
+Then replace the running version, and never run two versions on the same volumes:
+
+1. Let running Work Items finish or stop, as far as the Release notes ask for it.
+2. In the directory of the old version, [stop the writers](backup.md#stop-writers) and [create the backup](backup.md#create-the-coordinated-recovery-set), and do not restart afterwards.
+   The backup is the only way back, so it must hold everything up to this moment.
+   If the Microsandbox version changes, also [archive the native home](#microsandbox-version-change) now.
+3. For Microsandbox, pull the new images into the native cache from the directory of the new version, as [Provision exact images](backends.md#provision-exact-images) describes.
+4. In the directory of the new version, start it:
 
    ```sh
-   docker compose config --quiet
    docker compose up -d --no-build --wait
    ```
 
-Startup applies the database migrations.
-It refuses a database whose migration history it does not know, and changes nothing in it.
+   Startup applies the database migrations.
+   It refuses a database whose migration history it does not know, and changes nothing in it.
+5. Let the owners merge what they prepared for this update, and require [readiness and repository preflight](health-and-diagnostics.md) for every managed repository.
+6. [Reopen ingress](#reopen-ingress), and let one small Work Item run.
 
-Then require [readiness and repository preflight](health-and-diagnostics.md) for every managed repository, and let one small Work Item run.
+### Reopen ingress
+
+1. Open the ingress for GitHub and for the UI again.
+2. Write a comment on an Issue of a managed repository, and require that the Developer App's Advanced page shows its delivery with HTTP `202 Accepted`.
+3. GitHub does not repeat by itself what it could not deliver meanwhile.
+   Redeliver these webhooks from the Developer App's **Recent deliveries**, while GitHub still lists them.
+   Otherwise ask people to repeat what matters: to remove a label and add it again, or to write a new comment.
 
 ### Another PostgreSQL major version
 
@@ -55,24 +70,28 @@ Let running work reach one of these states before the update, or ask people to *
 
 ## Runtime Profile image change
 
-An Agent Participant keeps the exact image that it started with, and new Participants use the image that you configure now.
-So nothing has to be migrated, but the old images must stay available until their Participants are [collected](retention.md).
+An orchestrator accepts only an image with exactly the Pi resources that it was built with.
+So a new Pi image comes with a new Release, and you change both together in the [update](#update).
 
-1. For each repository with a [development environment](../repository-owners/development-environments.md) of its own, ask its owner to build and qualify an image from the new Pi image.
+An Agent Participant keeps the exact image that it started with, and new Participants use the image that you configure now.
+So no Session has to be migrated, but the old images must stay available until their Participants are [collected](retention.md).
+
+In addition to the steps of the update:
+
+1. Before it, let the owner of each repository with a [development environment](../repository-owners/development-environments.md) of its own build an image from the new Pi image, and prepare a pull request with its digest in `.omnigrex/environment.yaml`.
    Such an image does not follow the installation's image by itself, and preflight fails while it is built from another one.
-2. Create a [backup](backup.md), and keep every old image.
-3. Pull the new Pi image and the repository images into the backend, for Microsandbox as [Provision exact images](backends.md#provision-exact-images) describes.
-4. Pause new work, set `OMNIGREX_PI_IMAGE` and `OMNIGREX_PI_PLATFORM`, and let the owners merge the new digests into `.omnigrex/environment.yaml`.
-5. Recreate the orchestrator, require readiness, and run [preflight](health-and-diagnostics.md#repository-preflight) for every repository before new work starts.
+2. Keep every old image.
+3. Pull these repository images together with the new Pi image.
+4. Merge the prepared pull requests when the new version has started, and require [preflight](health-and-diagnostics.md#repository-preflight) for every repository before you reopen ingress.
 
 A Role that joins a running Work Item for the first time after the change uses the new image, while the others keep theirs.
 [Decisions 0009](../decisions/0009-pin-participant-images-and-use-working-revision-tools.md) and [0012](../decisions/0012-qualify-repository-environments-without-rebinding-sessions.md) have the reasons.
 
 ### Imported compatibility results
 
-`OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` is optional, and an ordinary change of the image does not need it.
-It imports the results of a [copied-state qualification](../contributors/runtime-qualification.md#pi-upgrade-and-state-recovery-qualification), and startup and doctor reject results for another image or backend.
-So leave it empty, or clear it when the image changes.
+`OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` is optional, and an update does not need it.
+It imports the results of a [copied-state qualification](../contributors/runtime-qualification.md#pi-upgrade-and-state-recovery-qualification), and startup and doctor reject results for another image, Runtime Profile contract, or backend.
+A Release can change the contract even with the same image, so leave the setting empty when you update.
 Importing results moves no Session to another image, and nothing else does.
 
 ## Microsandbox version change
@@ -80,7 +99,7 @@ Importing results moves no Session to another image, and nothing else does.
 A new Microsandbox version can change its catalog in the native home, and the older version then refuses it.
 The normal backup holds only the journal of that home, so archive the whole home as well.
 
-With the old deployment stopped as [Stop writers](backup.md#stop-writers) describes, and `BACKUP_DIR` set to the directory of the backup, run:
+Do it in the directory of the old version, right after the backup and before the new version starts, with `BACKUP_DIR` set to the directory of the backup:
 
 ```sh
 (
@@ -103,7 +122,41 @@ Never open the home with two versions, and never delete migration records or SQL
 
 There are no down migrations, so an older version cannot use the database of a newer one.
 
-1. Close ingress, and take the new version down with `docker compose down`.
-2. [Restore](restore.md) the backup with the release, the configuration, and the images that belong to it.
-   After a Microsandbox version change, also restore the archived native home into a volume of its own before the old version starts.
-3. Follow [Remove leftover branches](restore.md#remove-leftover-branches), and compare what happened on GitHub since the backup, because a restore does not undo it.
+1. Close ingress, [stop the writers](backup.md#stop-writers) of the new version, and take it down with `docker compose down`.
+2. Change to the directory of the old version, with its `COMPOSE_FILE`, configuration, and images.
+3. After a Microsandbox version change, first [restore the native home](#restore-the-native-home), because every `msb` command of the old version, also the one in the restore, refuses the changed one.
+4. [Restore](restore.md) the backup, with all steps of that page.
+   They also remove leftover branches and tell what is missing since the backup.
+5. Let the owners revert the pull requests that they merged for the update, such as a new digest in `.omnigrex/environment.yaml`, and require preflight before you reopen ingress.
+
+A restore does not undo what happened on GitHub since the backup, so compare it before people resume their work.
+
+### Restore the native home
+
+Extract the archive into a new volume, and keep the changed one until the old version works again.
+Set `BACKUP_DIR` to the absolute path of the backup:
+
+```sh
+(
+set -eu
+test -f "$BACKUP_DIR/microsandbox-home.tar.gz"
+(cd "$BACKUP_DIR"; shasum -a 256 -c SHA256SUMS)
+docker volume create omnigrex-microsandbox-restored
+docker run --rm --network none --read-only \
+  --mount type=volume,src=omnigrex-microsandbox-restored,dst=/target \
+  --mount "type=bind,src=$BACKUP_DIR,dst=/backup,readonly" \
+  'alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b' \
+  tar -xzf /backup/microsandbox-home.tar.gz -C /target
+)
+```
+
+Then give the old version this volume with a Compose file of your own, `compose.native-home.yaml`:
+
+```yaml
+volumes:
+  microsandbox-home:
+    name: omnigrex-microsandbox-restored
+```
+
+Append it to `COMPOSE_FILE`, and keep it there from now on.
+In the commands of [Backup](backup.md) and [Restore](restore.md), replace the volume name `omnigrex-microsandbox` with the new one.

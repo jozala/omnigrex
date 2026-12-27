@@ -24,7 +24,6 @@ Deleting the cited plans as well was rejected, because it would remove the evide
 ## Consequences
 This amends decision 0031: the relocation index of the former operator guide is gone, and historical material is no longer indexed for readers.
 Links from outside the repository to deleted or renamed pages break.
-From the first release with users on, an incompatible change needs upgrade instructions in its Release notes, and moving a page needs a redirect or a deliberate choice against one.
 
 ## Links
 - [Plan of the cleanup](../plans/2026-12-27-current-behavior-documentation.md)

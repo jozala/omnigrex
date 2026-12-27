@@ -29,7 +29,7 @@ Do not assume an unset binary default equals the value supplied by Compose.
 
 A change of the Pi image does not need `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE`.
 When configured, the artifact must match the exact target image/platform, Runtime Profile contract, and backend family/contract version; startup and doctor reject stale evidence.
-Clear the setting when the image changes, or replace it with separately qualified matching results.
+Leave the setting empty when you update, or replace it with separately qualified matching results.
 Import records compatibility only, not Session migration or Participant rebinding authority.
 See [imported compatibility results](../operators/upgrades.md#imported-compatibility-results).
 

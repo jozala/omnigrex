@@ -90,7 +90,7 @@ Releases and their assets are retained indefinitely; never prune exact images me
 
 ## The dedicated release App
 
-Only a tag of an older `main` commit with other workflow contents needs more than the workflow token: GitHub refuses it with HTTP 403, and `workflows: write` in the YAML permissions cannot grant that authority.
+The workflow token cannot create every release tag: GitHub can refuse one of an older `main` commit with other workflow contents with HTTP 403, and `workflows: write` in the YAML permissions cannot grant that authority.
 So a dedicated App creates the release tags ([Issue #160](https://github.com/jozala/omnigrex/issues/160)).
 
 To set it up, an administrator must:

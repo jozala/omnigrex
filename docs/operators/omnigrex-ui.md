@@ -313,7 +313,7 @@ The example ends one after 12 hours.
 The UI shows the tokens and the estimated cost of the work only when the Agent Image reports them.
 With an Agent Image that does not report them, the figures stay empty, and everything else works.
 The Pi image that Omnigrex selects now, Pi 1.10.0 built from commit `01d370b6`, does not report usage yet.
-The Release notes say when a new Pi image does; then [change the image](upgrades.md#runtime-profile-image-change).
+The Release notes say when a new Pi image does, which you get with the [update](upgrades.md) to that Release.
 Only agents that start on that image report usage, because running ones keep theirs.
 
 ## What Omnigrex stores about people

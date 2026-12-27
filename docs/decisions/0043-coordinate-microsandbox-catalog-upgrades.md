@@ -40,4 +40,3 @@ Passing a bounded CI regression is evidence for a particular revision, not autho
 - [Work Item #120 and supplied research](https://github.com/jozala/omnigrex/issues/120).
 - [SDK and POSIX bindings](0013-use-the-microsandbox-go-sdk-and-posix-bindings.md).
 - [Domain parent cgroups](0028-keep-a-domain-parent-for-nested-containers.md).
-- Operator upgrade and recovery.

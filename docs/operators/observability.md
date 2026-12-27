@@ -238,7 +238,7 @@ Temporary `/tmp` and `/run/pi-agent` observations require the runtime companion;
 After deployment configuration changes, use authorized backend inspection to confirm expected sample arrival and no-data handling; absence of telemetry warnings does not prove delivery.
 Client/native and server MCP counts have different boundaries and should not be merged as one population.
 
-The [live runtime producer contract](../observability/application.md#live-runtime-producers) supplies best-effort terminal native/client tool samples and periodic temporary-filesystem statistics .
+The [live runtime producer contract](../observability/application.md#live-runtime-producers) supplies best-effort terminal native/client tool samples and periodic temporary-filesystem statistics.
 Retained Participants keep their exact images: absent native duration or temporary samples mean unavailable coverage, not zero usage.
 Tool failure flags do not identify cancellation or validation causes, and client/native duration excludes preflight, post-hooks and delivery.
 Keep these populations separate from admitted MCP server work, which may outlive client waiting.

@@ -112,7 +112,7 @@ Unclassified reservation/database failures still require controlled recovery; a 
 Mutation-recovery diagnostics distinguish `unresolved_mutation_count` (actual UNKNOWN/RECONCILING rows), `successful_verification_count` (selected SUCCEEDED effects requiring verification), and `verification_candidate_count` (their sum).
 These counts appear in recovery operation attributes and the exhausted reconciliation job result.
 An all-success ledger can still exhaust reconciliation when fresh external-effect verification is unavailable, but does not imply unknown writes.
-A successful, correctly scoped local default-branch refresh can complete its historical barrier from its recorded receipt, without refetching or claiming new freshness.
+A successful, correctly scoped local default-branch refresh can complete its barrier from its recorded receipt, without refetching or claiming new freshness.
 An interrupted refresh remains conservative even if partial refs or packs exist; do not mark it successful or repair its files manually.
 This behavior does not continue any business work or authorize production ledger repair.
 

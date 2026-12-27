@@ -29,7 +29,7 @@ For a personal installation you may have all three responsibilities.
 | Manage retained Sessions, images, and cache storage | [Retention](retention.md) |
 | Create a coordinated recovery set | [Backup](backup.md) |
 | Recover a compatible installation | [Restore](restore.md) |
-| Update to a newer release, or change the Pi image | [Updates](upgrades.md) |
+| Update to a newer release, with its Pi image, or go back | [Updates](upgrades.md) |
 | Replace an installation with an empty one | [Start over](start-over.md) |
 | Investigate a failed or stuck deployment | [Troubleshooting](troubleshooting.md) |
 
