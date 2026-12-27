@@ -83,4 +83,3 @@ The second column names the state that the UI shows at the same time.
 
 These labels only show the state, and are on the Issue only.
 Omnigrex removes one that does not match the state, whoever added it, and adds back one that you remove while its state lasts.
-The former planning label `omnigrex:plan` does nothing, and no Workflow may use it.

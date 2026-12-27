@@ -1,4 +1,4 @@
-# The development Workflow: the legacy-equivalent template.
+# The development Workflow: a Work Item to a reviewed Change Proposal.
 #
 # A Developer implements the Work Item and opens a Change Proposal, a CI gate
 # waits for its checks with a repair loop, and a Reviewer approves it or
@@ -20,7 +20,7 @@
 #                                       v |                 v
 #                                     ci_fix          review_fix --fix.published--> ci
 #
-# The states and the active Stage show on the Linked Issue through the legacy
+# The states and the active Stage show on the Linked Issue through its
 # labels, which Omnigrex keeps there while each state lasts: it adds a label
 # that someone removed and removes one that the state no longer has. The
 # three Developer Stages share the status omnigrex:developing, which stays

@@ -3,7 +3,7 @@
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
 Skills provide engineering procedures that agents can load when relevant.
-Both Roles need `skill: allow` and `read: allow` in their Agent Profiles to use repository skills.
+An Agent Profile needs `skill: allow` and `read: allow` to use repository skills.
 
 ## Create a skill
 
@@ -40,7 +40,7 @@ For an existing Change Proposal, ensure its checkout contains newly required ski
 An agent that cannot load a required skill reports the specific reason rather than guessing.
 
 A Change Proposal can modify skills used in its own review.
-The [human approval gate for skill changes](https://github.com/jozala/omnigrex/issues/43) is planned, not enforced.
+Omnigrex asks for no separate approval of such a change, so look at it when you review the pull request.
 See [ADR 0012](../adr/0012-load-repository-skills-from-the-current-checkout.md) and [Pi resource ownership](../decisions/0014-own-pi-resource-loading-with-a-pinned-runner.md) for the rationale.
 
 Next: [Development environments](development-environments.md).

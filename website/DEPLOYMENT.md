@@ -63,7 +63,6 @@ Set these environment variables:
 | `WEBSITE_SSH_USER` | Dedicated account restricted to the website root through `rrsync` |
 | `WEBSITE_SSH_PORT` | SSH port; empty uses `22` |
 
-Delete the former `WEBSITE_DEPLOY_PATH` variable when migrating an existing setup.
 Choose the document root only in the server's forced command, never in GitHub configuration.
 
 Set these environment secrets:

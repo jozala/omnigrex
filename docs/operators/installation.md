@@ -4,15 +4,13 @@
 
 This procedure deploys published images without a source checkout.
 First read [requirements and the trust model](requirements.md) and choose one [backend](backends.md).
-Use a fresh installation for the supported baseline.
-Connect each repository to one installation only, and if an earlier installation worked on it, first close the pull requests of and delete its [leftover branches](upgrades.md#leftover-branches).
+Connect each repository to one installation only, and if another installation worked on it before, first [remove its leftover branches](start-over.md#leftover-branches).
 
 ## 1. Select a qualified commit
 
-Select a stable [GitHub Release](https://github.com/jozala/omnigrex/releases) recommended for users, or explicitly opt into an alpha prerelease.
+Select the latest stable [GitHub Release](https://github.com/jozala/omnigrex/releases), or an alpha prerelease if you want to try what comes next.
 Both are pre-1.0: stable does not promise production readiness or permanent backward compatibility.
-Read its human notes, breaking-change declaration, upgrade requirements, and `release.json` before proceeding.
-Use a fresh installation unless a compatible upgrade path and its manual prerequisites have been established.
+Read its notes and its `release.json` before you go on.
 See [release publication](../contributors/releases.md) for candidate selection and retained qualification evidence.
 
 ## 2. Stage deployment files
@@ -21,7 +19,7 @@ Download `payload.tar.gz`, `candidate.json`, `SHA256SUMS`, and `release.json` fr
 For example, after replacing `VERSION` with the selected version:
 
 ```sh
-VERSION=0.1.0
+VERSION=X.Y.Z
 mkdir omnigrex-pi-deploy
 cd omnigrex-pi-deploy
 for asset in payload.tar.gz candidate.json SHA256SUMS release.json; do
@@ -154,7 +152,6 @@ Use the Developer App's Advanced page to inspect or redeliver a real webhook and
 Doctor cannot prove that GitHub's remote secret, public DNS, TLS, firewall, and proxy work together.
 Complete the [repository readiness handoff](../repository-owners/connect-a-repository.md#confirm-readiness).
 Then give people the address of [the UI](omnigrex-ui.md), if you turned it on, and [Your first Work Item](../users/first-work-item.md).
-To replace an installation with an earlier schema baseline, follow [Installations that need a fresh database](upgrades.md#installations-that-need-a-fresh-database) instead.
 
 ## HTTPS ingress
 

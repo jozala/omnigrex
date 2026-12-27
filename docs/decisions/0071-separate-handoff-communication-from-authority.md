@@ -35,8 +35,8 @@ An additive optional value reuses those guarantees without a mutable handoff tab
 - [Tracking without resuming](0022-track-heads-without-resuming-work.md).
 - [Exact predecessor carry-forward](0052-carry-current-handoff-publication-across-tracking-revisions.md).
 
-## Omnigrex 2.0
-Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
+## Later changes
+Noted on 2026-12-12.
 Omnigrex 2.0 keeps the rule that no transition or qualification policy reads agent prose, and it replaces the communication mechanism.
 Instead of an optional communication context in the blocked terminal intent, an agent blocks with `complete_stage(blocked, summary)`, and the bounded summary is the Human Handoff's reason ([decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md)).
 Instead of an Orchestrator-rendered artifact association and continuation, the Definition's `on_handoff` hook actions publish the Handoff comment ([decision 0083](0083-own-workflow-states-and-project-them-on-github.md)), which may append the Handoff's cause and the agent's summary as quoted, neutralized text instead of safe Markdown ([decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md)); the template's comment says how to resume.

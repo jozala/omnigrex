@@ -10,7 +10,7 @@ Record a choice when future contributors might reasonably question or reverse it
 Examples include instruction precedence, when a Workflow waits for a human, and deployment compatibility policy.
 Routine refactoring, progress updates, test results, and restatements of existing decisions belong in code, issues, or plans instead.
 
-Read `docs/decisions/README.md`, relevant existing records, and applicable legacy ADRs under `docs/adr/` before adding a record.
+Read `docs/decisions/README.md`, relevant existing records, and applicable ADRs under `docs/adr/` before adding a record.
 Keep one authoritative record per decision; link existing decisions rather than copying them.
 Use `CONTEXT.md` terminology.
 

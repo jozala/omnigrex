@@ -2,23 +2,21 @@
 
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
-The development Workflow gives a repository the behavior of the legacy code-defined Workflow.
+The development Workflow takes a Work Item to a reviewed pull request.
 A Developer implements the Work Item and opens a Change Proposal, a CI gate waits for its checks and lets the Developer repair failures, and a Reviewer approves it or requests changes that the Developer addresses.
 Agents can ask the humans a question, a stuck Work Item moves to Human Handoff, and closing the Work Item stops the work.
 A person merges the approved Change Proposal, which [closes the Work Item](../users/workflow-and-labels.md#after-a-merge).
 
 The template is this repository's own Workflow Definition, [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml).
 Its comments explain each Stage.
-The test suite replays every legacy scenario on exactly that file and compares the result with the legacy coordinator's recording, so a copy of it behaves as the legacy Workflow did, apart from the reviewed differences of the [divergence map](../../internal/scenario/testdata/baseline/DIVERGENCES.md).
 
 ## Copy the Definition
 
 Copy [`.omnigrex/workflows/development.yaml`](../../.omnigrex/workflows/development.yaml) to the same path on your default branch.
 
-The Definition declares the legacy labels as its [state indicators](../reference/repository-configuration.md#state-indicators): `omnigrex:pr-ready` for a completed Attempt, `omnigrex:needs-human` for a Human Handoff, `omnigrex:waiting-for-input` while an agent waits for an answer, and the status labels `omnigrex:developing` of the three Developer Stages, `omnigrex:waiting-for-ci` of the `ci` Stage, and `omnigrex:reviewing` of the `review` Stage.
+The Definition declares these labels as its [state indicators](../reference/repository-configuration.md#state-indicators): `omnigrex:pr-ready` for a completed Attempt, `omnigrex:needs-human` for a Human Handoff, `omnigrex:waiting-for-input` while an agent waits for an answer, and the status labels `omnigrex:developing` of the three Developer Stages, `omnigrex:waiting-for-ci` of the `ci` Stage, and `omnigrex:reviewing` of the `review` Stage.
 Change or remove an indicator to show other labels, or none.
 They show only on a [Linked Issue](README.md#what-people-see-of-your-workflow); the UI shows the state of every Work Item without them.
-A repository that still holds the `.omnigrex/github.yaml` file of an earlier version can delete it: Omnigrex ignores it, and doctor says so.
 
 A changed copy must still pass the schema that [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) writes.
 An invalid Definition starts nothing: the UI offers no Workflow of the repository and says why, and on an Issue Omnigrex removes the binding label and explains why in a comment.
@@ -65,7 +63,7 @@ Add a `github_comment` to `on_handoff` only to say something beside the notice, 
 A human push to the Change Proposal starts `ci` on the new head, and then `review` again, so an approval never stands for a head it did not see.
 Omnigrex sees pushes only when the Developer App subscribes to the [Push event](../operators/github-apps.md).
 Because the push trigger has `reactivates: [completed]`, a push also starts a new Attempt after the Work Item completed.
-During a Human Handoff a push only moves the head, as in the legacy Workflow: the work stays stopped until a human resumes it, on the pushed head.
+During a Human Handoff a push only moves the head: the work stays stopped until a human resumes it, on the pushed head.
 Write `reactivates: true` to let a push also resume a Work Item in Human Handoff, or remove `reactivates` so that a push starts nothing once an Attempt ended; see [Workflow triggers](../reference/repository-configuration.md#workflow-triggers).
 
 ## When a person requests changes
@@ -96,22 +94,7 @@ This trigger of `review_fix` does it, in `development.yaml` and in [`planned-dev
   The agents then read the Review when they next work on the Work Item, and a person who asks for changes also has to resume the work.
 - **To let it count only while an Attempt is active**, remove only the line with `reactivates`.
 
-A copy of the template from before it had this trigger starts nothing for a person's Review.
-To add it, change the inputs and the triggers of `review_fix`:
-
-```yaml
-stages:
-  review_fix:
-    # ...
-    inputs: [work_item, change_proposal, {event: {optional: true}}, {review: {optional: true}}]
-    triggers:
-      - omnigrex_event: review.changes_requested
-      - review: changes_requested
-        reactivates: [completed]
-```
-
-The first trigger is the Reviewer agent's verdict, which comes with the `event` input, and the second one a person's, which comes with the `review` input, so both inputs are optional.
-Take over the instructions of the Stage from the template, too, because the earlier ones name only the review that the event reports.
+The Reviewer agent's verdict comes with the `event` input of `review_fix` and a person's with its `review` input, so both inputs are optional.
 
 A Review that only comments never starts a Stage, and `review: approved` works in the same way for an approval.
 On GitHub the trigger needs repository write permission, or the `actor` that you name; [in the UI it needs none](../reference/repository-configuration.md#reviews).
@@ -125,16 +108,16 @@ A Stage's `on_limit_exhausted` may instead route its first exhaustion in an Atte
 Budgets are never reset within an Attempt, also not by a passing CI run.
 
 - `ci_fix: 3` allows three CI repairs; the fourth CI failure hands off.
-- `review_fix: 2` allows two rounds of requested changes; the third changes-requested review hands off, as in the legacy Workflow.
+- `review_fix: 2` allows two rounds of requested changes; the third changes-requested review hands off.
   A person's requests count, too, but one on a completed Work Item starts a new Attempt with fresh budgets.
 - `review: 3` allows the three reviews that two fixes need.
   Keep it one above `review_fix`: every fix leads to another review, and a review refused by its budget hands off before the Reviewer could approve.
 
 The CI deadline is the `deadline` of the `ci` Stage, from `1s` to `2h`.
-A Turn that fails for an infrastructure cause is retried under the deployment's `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT`, one retry by default as in the legacy Workflow, which the operator sets; see [deployment configuration](../reference/deployment-configuration.md).
+A Turn that fails for an infrastructure cause is retried under the deployment's `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT`, one retry by default, which the operator sets; see [deployment configuration](../reference/deployment-configuration.md).
 
 ## The `omnigrex:developing` label
 
-The Issue shows `omnigrex:developing` while one of the three Developer Stages works, as in the legacy Workflow.
+The Issue shows `omnigrex:developing` while one of the three Developer Stages works.
 The three Stages declare it as their shared `status` indicator, so Omnigrex removes it when the Stage ends, whatever the way out, and no hook or outcome action needs to.
 The label stays while a Stage waits for an answer to its question, because the Stage is still active.

@@ -27,7 +27,7 @@ Rejected commands record a durable non-actionable outcome without label cleanup.
 Duplicate deliveries, concurrent Issue and Pull Request commands, and pending or deferred replay remain safe through existing deduplication and fencing.
 See the delivery plan in [issue 45](https://github.com/jozala/omnigrex/issues/45); accepted policy is distinct from shipped behavior.
 
-## Omnigrex 2.0
+## Later changes
 Omnigrex 2.0 implements this decision through the provider boundary of [decision 0087](0087-keep-the-coordinator-core-behind-a-neutral-provider-boundary.md), in slice V10 of the [phase-two plan](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md).
 The GitHub provider reports `omnigrex:run` added to a Pull Request as the resume trigger made on that Change Proposal, and the core resumes exactly as from the Issue, under the same write-or-above resume policy.
 The current Change Proposal is the durable association, or, before an outcome recorded one, the one open Pull Request that the Developer App opened with the Work Item's marker from the Work Item's branch.

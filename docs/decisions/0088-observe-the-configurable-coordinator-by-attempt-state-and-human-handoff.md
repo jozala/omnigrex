@@ -29,7 +29,7 @@ Recording the Roles when the Attempt starts costs no read; reading the Agent Pro
 
 ## Consequences
 The application series baseline grows from 120 to 237, within the 2050-series target.
-Dashboards built on the legacy series need the old-to-new mapping in the [application observability contract](../observability/application.md#legacy-coordinator-series).
+Dashboards built on the legacy series needed the old-to-new mapping of the observability contract, which [decision 0115](0115-document-current-behavior-only.md) removed.
 The counter is best-effort like every counter: a write whose commit outcome is unknown may lose its count.
 Every application instrument now exports its declared unit, which earlier releases dropped, so a backend that adds unit suffixes renames the series with seconds or bytes units; the contract lists the renamed series.
 

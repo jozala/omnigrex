@@ -8,7 +8,7 @@ You may perform both responsibilities yourself.
 
 1. [Connect a repository](connect-a-repository.md).
 2. [Configure its agents](configure-agents.md).
-3. [Adopt the development Workflow](development-workflow.md), the template that reproduces the legacy Workflow, and optionally a planning template, as [planning and implementation consent](#planning-and-implementation-consent) describes, or the milestone templates, as [deliver a milestone](deliver-a-milestone.md) describes.
+3. [Adopt the development Workflow](development-workflow.md), in which agents implement, check, and review a Work Item, and optionally a planning template, as [planning and implementation consent](#planning-and-implementation-consent) describes, or the milestone templates, as [deliver a milestone](deliver-a-milestone.md) describes.
 4. Coordinate operator preflight, then follow [Your first Work Item](../users/first-work-item.md).
 
 ## Customize the project
@@ -51,7 +51,7 @@ Your Workflow Definitions stay valid, and every Work Item then runs like one wit
 So give each Stage that a person starts an [`omnigrex_action`](../reference/repository-configuration.md#declared-actions) trigger beside its `github_label`, so that people can run the action [in Omnigrex itself](../reference/repository-configuration.md#acting-in-omnigrex-itself).
 Leave out a Stage whose label only a maintainer may use, by its `actor`: an action takes no `actor`, so with one everybody who may act could start the Stage, as [Declared actions](../reference/repository-configuration.md#declared-actions) says.
 The `actor` of a `review` trigger is no such gate either: it counts for reviews on GitHub, and a [Review given in Omnigrex](../reference/repository-configuration.md#reviews) needs no role, so everybody whom the authentication proxy lets in can approve there.
-A `github_push` trigger, a `review` trigger, and the CI, merge, and publish Stages work as before.
+A `github_push` trigger, a `review` trigger, and the CI, merge, and publish Stages work without it.
 
 ## Planning and implementation consent
 

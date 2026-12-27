@@ -36,6 +36,6 @@ An interface does not promise cross-agent conversation migration.
 ## Links
 
 - [Contract design](../plans/2026-10-07-runtime-boundary-contracts.md)
-- [Superseded ADR 0002](../plans/runtime-history/adr-0002.md)
+- [Superseded ADR 0002](../adr/0002-use-acp-as-the-agent-runtime-boundary.md)
 - [Pi evidence](../experiments/pi.md)
 - [Pi runtime Work Item](https://github.com/jozala/omnigrex/issues/33)

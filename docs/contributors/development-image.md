@@ -10,9 +10,8 @@ The derived environment preserves Pi resources, entrypoint, workspace, UID/GID 1
 ## Prerequisites
 
 Use Microsandbox on Linux/amd64 KVM with `hardware-isolation`, `nested-containers`, and `tool-installation` capabilities.
-Use the matching release's native orchestrator with its patched guest agent; changing only the repository image cannot repair memory-controller delegation in an older orchestrator.
-New Participants have a 512-PID aggregate workload ceiling, while retained canonical 128-PID contracts keep their budgets and identities.
-Older orchestrators cannot read new 512-PID contracts; preserve compatible recovery orchestrators.
+Use the native orchestrator of the same release, because its patched guest agent delegates the memory controller.
+An Agent Participant has an aggregate ceiling of 512 PIDs for its workload.
 See [decisions 0028](../decisions/0028-keep-a-domain-parent-for-nested-containers.md) and [0029](../decisions/0029-preserve-historical-pid-budgets-and-size-new-participants.md).
 
 ## Build and exercise locally
@@ -33,7 +32,6 @@ For bootstrap fixes, explicitly build and qualify a new Pi candidate through the
 The older selected base does not acquire bootstrap changes from the current checkout; ordinary Mise qualification will expose that mismatch rather than bypass it.
 For an externally qualified base, build with `--platform linux/amd64 --target development --file agent/environments/omnigrex/Dockerfile --build-arg OMNIGREX_GOLDEN_IMAGE=<exact-golden-reference>`.
 The base must provide supported `pi-rpc/v2` storage under `/home/omnigrex/.local/share/mise` and `/home/omnigrex/.local/share/omnigrex-tool-data`.
-Pre-baseline golden images are unsupported.
 
 Only the `development` target is published.
 Cache/repository qualification targets add disposable fixtures excluded from the production image.
@@ -66,7 +64,7 @@ This qualifies native scratch, not permission fidelity of retained mounts; see [
 
 CI publishes `ghcr.io/jozala/omnigrex/development:sha-<commit>` and records the exact digest/golden base.
 The `development-smoke-microsandbox` job runs actual checkout and Docker integration checks across two fresh environments sharing Participant caches and Pi Session.
-It tests nested Compose networking/volumes/cleanup, concurrent orphan/sentinel containers, historical/current PID persistence, nested background termination, and real Pi diagnostic MCP initialization.
+It tests nested Compose networking/volumes/cleanup, concurrent orphan/sentinel containers, the persistence of PID budgets, nested background termination, and real Pi diagnostic MCP initialization.
 Only a successful job emits the digest-pinned `development-environment` artifact for repository promotion.
 After product release readiness also succeeds, the `release-candidate` job reuses this artifact in its qualified deployment guidance summary and `deployment-guidance-RUN-ATTEMPT` Markdown artifact.
 The development YAML is specific to the Omnigrex repository and independently adopted, not an automatic update for every managed repository or part of the product release payload.
@@ -89,4 +87,3 @@ The checked-in `.omnigrex/environment.yaml.example` has no usable digest and is 
 Ask the operator to provision the exact image, retain readable registry artifacts for flat materialization, and run repository doctor before work.
 Later promotions update the digest explicitly; retained Participants keep their original images/caches.
 The environment document does not size VM memory or disk: set those deployment limits for the actual build/test workload.
-See the [delivery plan](../plans/2026-10-16-development-image.md) for recorded implementation evidence.

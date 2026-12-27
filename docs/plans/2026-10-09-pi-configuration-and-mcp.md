@@ -2,7 +2,7 @@
 
 ## Prerequisite and implementation scope
 
-This implements Step 10 of the [combined implementation plan](2026-10-05-pi-and-pluggable-execution-backends.md), following the [Step 09 protocol adapter](2026-10-09-pi-protocol-adapter.md).
+This implements Step 10 of the [combined implementation plan](2026-10-05-pi-and-pluggable-execution-backends.md), following the Step 09 protocol adapter.
 It applies decisions [0002](../decisions/0002-use-current-deployment-agent-instructions.md), [0003](../decisions/0003-separate-personality-from-platform-and-workflow-guidance.md), [0006](../decisions/0006-use-pi-through-an-agent-specific-adapter.md), [0007](../decisions/0007-supply-provider-api-keys-through-disposable-files.md), and [0014](../decisions/0014-own-pi-resource-loading-with-a-pinned-runner.md), plus [ADR 0012](../adr/0012-load-repository-skills-from-the-current-checkout.md)'s checkout-local skill contract.
 
 `internal/runtime/pi` renders trusted Profile inputs, translates local permissions into Pi's exact tool allowlist, bootstraps the owned runner over the execution transport, and verifies model/thinking selection before prompt admission.

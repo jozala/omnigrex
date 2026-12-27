@@ -22,7 +22,7 @@ Read the minimum repository context needed for the change.
 - `api/openapi.yaml` - the contract of the REST API, from which the web application's client is generated.
 - `internal/store/migrations/` - forward-only embedded PostgreSQL migrations, starting from one clean baseline.
 - `agent/pi/` - common non-root Pi Runtime Process image, owned runner, MCP extension, and qualification fixtures.
-- `.omnigrex/team/` - repository Agent Profiles (one per Workflow Role).
+- `.omnigrex/team/` - repository Agent Profiles, each with one Workflow Role.
 - `compose.yaml`, `Dockerfile`, `mise.toml`, `.env.example` - stack, images, pinned toolchain, and local configuration shape.
 
 ## How to work
