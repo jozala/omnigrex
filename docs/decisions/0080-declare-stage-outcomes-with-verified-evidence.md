@@ -36,13 +36,15 @@ Outcome kinds live in a registry with one file per kind.
 
 ## Amendment (2026-12-27)
 The evidence of `change_proposal_published` also holds without a publication of the declaring Turn, when the associated or bound Change Proposal is open, Omnigrex published its current head for the same Work Item earlier, and no accepted outcome of that kind has reported that head yet.
-What the declaring Turn published counts as before.
+What the declaring Turn published counts as before, and so does a Pull Request that it opened, at whatever head the branch has.
+A Developer opens another one only after a person closed or merged the last one, so this exception to the points below stays.
 
 - The published heads are those of the recorded publications (`publish_changes`) of all Turns of the Work Item that moved the branch, including one whose outcome was unknown until recovery found it on the branch.
-- A head that a person pushed never counts, and neither does a published head that the Change Proposal has left.
+- A head that a person pushed is no published head, and neither is a published head that the Change Proposal has left.
 - A head is reported by an accepted outcome of any Attempt and Stage, whose kind is that of the Definition which that Attempt runs.
   A verdict of the same head reports no publication.
-- After a request for changes or failed checks the Developer therefore still has to publish something new, because the judged head was already reported.
+- After a request for changes or failed checks the Developer therefore still has to publish something new when the judged head was reported, as it is in every Workflow that reviews or checks what an outcome published.
+- A Turn that a retry repeats after an infrastructure failure works on the Change Proposal of its first submission, so a first Turn that was lost after it opened the Pull Request can still end in a Human Handoff, which a resume now leaves.
 
 Before this, an instruction or an answer that arrived after a publication and needed no change ended in a Human Handoff that no resume could leave: the next Turn had nothing to publish, and its declaration was refused.
 Mariusz decided this on 2026-12-27.

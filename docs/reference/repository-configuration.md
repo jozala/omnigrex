@@ -326,7 +326,7 @@ Every outcome of an agent Stage has one of these kinds, which says who may decla
 
 | Kind | Roles that declare it | Evidence and effect |
 | --- | --- | --- |
-| `change_proposal_published` | Developer | The open Change Proposal stands at a head that Omnigrex published for the Work Item, in this Turn or, if no such outcome reported it yet, in an earlier one |
+| `change_proposal_published` | Developer | The open Change Proposal stands at a head that Omnigrex published for the Work Item, in this Turn or, if no such outcome reported it yet, in an earlier one, or this Turn opened it |
 | `review_approved`, `review_changes_requested` | Reviewer | The Reviewer's own [Review](#reviews) with that verdict of the current head |
 | `plan_published` | Planner | The plan as the Stage output, which becomes the next [plan revision](#other-definition-rules) |
 | `done` | Developer, Reviewer, Dispatcher | None |
