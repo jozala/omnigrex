@@ -19,6 +19,8 @@ Read the repository root `AGENTS.md` explicitly before work when it exists, and 
 {{ci_evidence}}
 Follow applicable repository instructions, domain terminology, and accepted decisions.
 Perform work directly using available tools; sub-agents are unavailable.
+`/tmp` is a small in-memory file system.
+Put downloads, unpacked archives, and other large temporary files under `$TMPDIR`, not `/tmp`, unless `$TMPDIR` is itself `/tmp`.
 Distinguish verified facts, assumptions, and missing evidence.
 
 End the current Stage with `complete_stage`, declaring one of the Stage's named outcomes, not merely with a final assistant message.
