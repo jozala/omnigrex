@@ -42,7 +42,7 @@ It restarts the Stage that stopped, in the same Agent Session.
 The agent learns why the work stopped, and reads your note and what people wrote on the Work Item since then.
 When the restarted Stage runs no agent, such as the one that waits for the checks, the next agent learns it.
 
-Nothing else resumes the work: not a comment, an answer, a push, or checks that pass, unless the Workflow says so with [`reactivates`](../reference/repository-configuration.md#workflow-triggers).
+Nothing else resumes the work: not a comment, an answer, a push, or checks that pass, unless the Workflow says so with [`reactivates`](../reference/workflow-triggers.md).
 You can start [another Workflow](workflow-and-labels.md#start-work-again) instead, or close the Work Item.
 
 ### When you cannot resume
@@ -64,11 +64,11 @@ Delete the branch first if the work should start from the default branch.
 | Review or CI-repair budget exhausted, incomplete CI evidence at deadline, or a Change Proposal requiring human judgment | Project maintainer |
 | Invalid Agent Profile, missing skill, or unsupported repository environment | [Repository owner](../repository-owners/troubleshooting.md) |
 | Provider access, GitHub App permissions, missing images, storage, or runtime failure | [Operator](../operators/troubleshooting.md) |
-| A merge Stage refused by branch protection or a ruleset, such as a missing approvals bypass of the Developer App | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
+| A merge Stage refused by branch protection or a ruleset, such as a missing approvals bypass of the Developer App | [Repository owner](../reference/merge-stage.md) |
 | A merge Stage whose comparison or branch policy read GitHub denied the Developer App, such as for a missing Contents or Administration read permission | [Operator](../operators/github-apps.md) |
-| A merge Stage whose comparison or branch policy read GitHub answered with HTTP 404, finding no such base branch or comparison | [Repository owner](../reference/repository-configuration.md#merge-stage-github_merge-stages) |
+| A merge Stage whose comparison or branch policy read GitHub answered with HTTP 404, finding no such base branch or comparison | [Repository owner](../reference/merge-stage.md) |
 | A merge Stage whose pull request moved or was closed after the review | Project maintainer |
-| A publish Stage refused by branch protection or a ruleset, or one whose path or message does not fit the Work Item | [Repository owner](../reference/repository-configuration.md#publish-stage-repository_publish-stages) |
+| A publish Stage refused by branch protection or a ruleset, or one whose path or message does not fit the Work Item | [Repository owner](../reference/publish-stage.md) |
 | A publish Stage whose Work Item holds no plan to publish yet | Project maintainer, who runs the Planner Stage first |
 | A publish Stage whose branch, commit, Side Pull Request, or merge GitHub denied the Developer App with HTTP 403, such as for a missing Contents or Pull requests write permission | [Operator](../operators/github-apps.md) |
 | A publish Stage whose Side Pull Request failed its checks, conflicts, is behind the default branch, or was changed or closed by someone else | Project maintainer |
@@ -91,7 +91,7 @@ Late CI completion alone does not resume the work.
 
 A merge Stage merges only the head that the Reviewer approved, so it hands off rather than merge anything else.
 `MERGE_REFUSED` quotes why: no approval to merge, GitHub's message when it refused the merge or denied the Developer App permission, GitHub's answer when it refused the comparison of the base branch with the approved head or the read of the base branch's policy, or a Work Item whose Issue or pull request reference Omnigrex cannot read, which the operator should investigate.
-When GitHub refused the merge itself on a default branch that requires approving reviews, the usual fix is the Developer App's approvals bypass that the [Merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes, which doctor also reports when it is missing; the repository owner sets it up.
+When GitHub refused the merge itself on a default branch that requires approving reviews, the usual fix is the Developer App's approvals bypass that the [Merge Stage reference](../reference/merge-stage.md) describes, which doctor also reports when it is missing; the repository owner sets it up.
 The Stage compares the base branch with the approved head, and reads the base branch's classic protection and rulesets when the head is behind, to tell whether the base requires up-to-date branches.
 When GitHub denied one of those reads, such as with HTTP 403 for a missing Contents read or Administration read permission of the Developer App, the operator restores the permission that the [GitHub App setup](../operators/github-apps.md) lists.
 When it answered HTTP 404, GitHub found no such base branch or no such comparison, and the detail quotes GitHub's message; the repository owner checks the base branch and restores it if it was deleted.
@@ -108,7 +108,7 @@ A merge that conflicts with the base branch is no handoff: the Workflow decides 
 
 A publish Stage writes a plan that Omnigrex holds into the repository through a Side Pull Request, which is never the Work Item's Change Proposal, and hands off rather than write or merge anything else.
 `PUBLISH_REFUSED` quotes why: the Work Item holds no plan to publish yet, a placeholder of the Stage's path or message has no value for this Work Item, GitHub refused the branch, the commit, the Side Pull Request, the comment that links it on the Issue, such as on a locked or deleted Issue, or the merge, with GitHub's answer, another branch's name, such as `omnigrex/publish` or `omnigrex/publish/w-<n>`, blocks the Stage's branch, another pull request uses the Stage's branch, a required check failed, the Side Pull Request conflicts with the default branch or is behind one that requires up-to-date branches, the open Side Pull Request is at a commit that the Stage did not record, someone pushed to the Stage's branch while it wrote the plan, or someone else closed it, merged it at another head, retargeted it, or pushed to it before the Stage published the plan through it, with or without `merge`.
-A missing plan needs a Planner Stage to publish one first; a path or message that does not fit needs the repository owner to change the [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages).
+A missing plan needs a Planner Stage to publish one first; a path or message that does not fit needs the repository owner to change the [publish Stage](../reference/publish-stage.md).
 A branch that blocks the Stage's branch needs to be renamed or deleted before you resume.
 When GitHub refused the merge on a default branch that requires approving reviews, the usual fix is the same approvals bypass as for a merge Stage.
 A refusal that is not temporary, such as a ruleset's or push protection's, hands off at once with GitHub's answer; fix the policy, the plan, or the Stage's path and resume.

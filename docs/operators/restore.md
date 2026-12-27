@@ -116,7 +116,7 @@ Require readiness, all-pass repository diagnostics, and real webhook delivery ve
 Retained Sessions cannot continue when their exact digests are missing.
 Preserve the original logical namespace instead of remapping state to new names.
 
-Omnigrex learns of comments, of edits of an Issue, and of the reviews of people and bots only from webhooks, so what they wrote after the backup or while ingress was closed is missing from the [conversations](../reference/repository-configuration.md#the-conversation-of-a-work-item) and stays missing.
+Omnigrex learns of comments, of edits of an Issue, and of the reviews of people and bots only from webhooks, so what they wrote after the backup or while ingress was closed is missing from the [conversations](../reference/work-item-conversation.md) and stays missing.
 Redeliver those webhooks, `issue_comment`, `issues`, and `pull_request_review`, from the Developer App's **Recent deliveries** while GitHub still lists them, or ask people to repeat what matters in a new comment.
 Nothing can be redelivered of what people did in the UI after the backup, so ask them to do it again there.
 

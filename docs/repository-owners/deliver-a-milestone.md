@@ -66,7 +66,7 @@ These steps work in the UI and on GitHub: `dispatch` and `redesign` are buttons 
    The closing wakes the Dispatcher, which reads the comment then, and without the comment the acceptance counts the slice's clauses as gaps.
 8. When every slice is resolved, the Planner accepts the delivery, and the accepted plan reaches the default branch through another Side Pull Request, which completes the milestone.
 
-A later `redesign` writes a new plan revision, and your next `dispatch` publishes it and wakes the Dispatcher, unless [an acceptance comes in between](#a-redesign-around-the-acceptance); meanwhile the Dispatcher starts slices from the published plan, and every slice keeps reading the plan it was started under, its [Pinned plan](../reference/repository-configuration.md#pinned-plans-and-get_plan).
+A later `redesign` writes a new plan revision, and your next `dispatch` publishes it and wakes the Dispatcher, unless [an acceptance comes in between](#a-redesign-around-the-acceptance); meanwhile the Dispatcher starts slices from the published plan, and every slice keeps reading the plan it was started under, its [Pinned plan](../reference/started-work-items.md#pinned-plans-and-get_plan).
 `dispatch` on a completed milestone starts it again from the publish Stage.
 Closing the milestone closes none of its slices: they continue, and Omnigrex comments with the slices that stay open.
 A milestone without a Linked Issue starts slices without one: labels and comments are skipped, and the plans, the Dispatcher's updates, and the ATDD commits stand in the conversations.
@@ -76,9 +76,9 @@ A milestone without a Linked Issue starts slices without one: labels and comment
 | Stage | Runs | Starts when | Budget per Attempt |
 | --- | --- | --- | --- |
 | `design` | `planner` | The Attempt starts, or a human runs `redesign` | 10 |
-| `publish_plan` | A [publish Stage](../reference/repository-configuration.md#publish-stage-repository_publish-stages) with `merge` | A human runs `dispatch`, also on a completed milestone, or acceptance finds gaps | None |
+| `publish_plan` | A [publish Stage](../reference/publish-stage.md) with `merge` | A human runs `dispatch`, also on a completed milestone, or acceptance finds gaps | None |
 | `dispatch` | `dispatcher` | The plan is published, or a slice finished, asks, stopped, or was closed | 200 |
-| `main_checks` | A [CI gate on the default branch](../reference/repository-configuration.md#checks-on-the-default-branch) with `checks: all` and a 4h deadline | The Dispatcher declares every slice resolved | None |
+| `main_checks` | A [CI gate on the default branch](../reference/ci-gate.md#checks-on-the-default-branch) with `checks: all` and a 4h deadline | The Dispatcher declares every slice resolved | None |
 | `acceptance` | `planner` | `main_checks` passed, failed, or timed out | 3 |
 | `publish_final` | A publish Stage with `merge` | Acceptance accepted the delivery | None |
 
@@ -108,7 +108,7 @@ It declares it once per round, that is once after it last started a slice or rea
 
 ### How acceptance works
 
-`main_checks` waits for every check suite, check run, and commit status on the default branch's head, as it was when `main_checks` started, for up to 4 hours, so the deployment checks that run only after a merge count too; see [`checks: all`](../reference/repository-configuration.md#checks-on-the-default-branch) for Apps whose check suites never complete.
+`main_checks` waits for every check suite, check run, and commit status on the default branch's head, as it was when `main_checks` started, for up to 4 hours, so the deployment checks that run only after a merge count too; see [`checks: all`](../reference/ci-gate.md#checks-on-the-default-branch) for Apps whose check suites never complete.
 Whatever it decides, `passed`, `failed`, or `timed_out`, it starts `acceptance`, whose prompt names the failing or unfinished checks.
 `acceptance` runs the `planner` Profile, so it continues the design Agent Session that holds your answers.
 It checks the default branch against the approved record of the published plan clause by clause and relies on CI on the default branch for the gates, heavy ones included; no human qualification step follows.
@@ -139,7 +139,7 @@ The redesign would wait for the acceptance and then run before the publish Stage
 | `integrity_review` | `integrity-reviewer` | CI passed | 6 |
 | `correctness_review` | `correctness-reviewer` | The integrity review approved | 6 |
 | `review_fix` | `developer` | A review requested changes | 3 |
-| `merge` | A [merge Stage](../reference/repository-configuration.md#merge-stage-github_merge-stages), `squash` | The correctness review approved | None |
+| `merge` | A [merge Stage](../reference/merge-stage.md), `squash` | The correctness review approved | None |
 | `resolve_conflict` | `developer` | The merge found a conflict, or a head behind a branch that requires up-to-date branches | 2 |
 
 - `planning` reads the slice's description and conversation and, with `get_plan` at level 1, the milestone plan, and writes a slice plan that names the decisions the slice implements; the plan is posted on the slice's page and Issue and continues directly into `atdd`.
@@ -375,7 +375,7 @@ A ruleset's bypass list covers the whole ruleset, so the Developer App can then 
 7. Click **Create**.
 
 Then move any approval requirement out of other rulesets and classic branch protection, since a rule that the Developer App cannot bypass still refuses its merges, and run doctor: it reports no missing bypass once the Developer App can bypass every rule that requires approving reviews.
-For classic branch protection instead of rulesets, add the Developer App to the apps allowed to bypass required pull requests, as the [merge Stage reference](../reference/repository-configuration.md#merge-stage-github_merge-stages) describes; that bypass also lets it push directly.
+For classic branch protection instead of rulesets, add the Developer App to the apps allowed to bypass required pull requests, as the [merge Stage reference](../reference/merge-stage.md) describes; that bypass also lets it push directly.
 
 ## What Omnigrex does not do
 

@@ -35,4 +35,4 @@ Parallel Stages and joins are out of scope, and one activation runs at a time pe
 
 ## Links
 - [Phase-two plan, sections 3.4 and 3.5](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#34-signaling-between-stages)
-- [Workflow triggers](../reference/repository-configuration.md#workflow-triggers)
+- [Workflow triggers](../reference/workflow-triggers.md)
