@@ -326,7 +326,7 @@ Every outcome of an agent Stage has one of these kinds, which says who may decla
 
 | Kind | Roles that declare it | Evidence and effect |
 | --- | --- | --- |
-| `change_proposal_published` | Developer | The open Change Proposal stands at the head that this Turn published |
+| `change_proposal_published` | Developer | The open Change Proposal stands at a head that Omnigrex published for the Work Item, in this Turn or, if no such outcome reported it yet, in an earlier one, or this Turn opened it |
 | `review_approved`, `review_changes_requested` | Reviewer | The Reviewer's own [Review](#reviews) with that verdict of the current head |
 | `plan_published` | Planner | The plan as the Stage output, which becomes the next [plan revision](#other-definition-rules) |
 | `done` | Developer, Reviewer, Dispatcher | None |
@@ -650,7 +650,7 @@ A label trigger or an action carries no revision, and no human trigger provides 
 Every Turn still works on the Work Item's Change Proposal: an activation's first Turn at the revision of its request, if any, and every other Turn at the head when the Turn was first submitted, so a continuation works on what an earlier Turn of the activation pushed.
 A Change Proposal that was closed or merged is worked on by no Turn: the Turn's submission moves the Work Item to Human Handoff with the cause `CHANGE_PROPOSAL_CHANGED`, as a CI gate does, and so does the submission of a Stage that takes `change_proposal` when the Work Item has none, except on a resume.
 A Turn of a Work Item whose Change Proposal no outcome recorded yet works on the one open Pull Request that the Developer App opened from the Work Item's branch with its marker, if there is one, at its head when the Turn was first submitted, and its prompt names that Pull Request.
-When such a Turn declares that it published the Pull Request, the Pull Request becomes the Work Item's Change Proposal with the head branch, base branch, and base repository that Omnigrex read when the Turn first adopted it, so a CI gate verifies it as it verifies one that `open_pr` opened, and a Pull Request retargeted after that read hands the gate off with the cause `CHANGE_PROPOSAL_CHANGED`.
+When such a Turn declares the Pull Request published, the Pull Request becomes the Work Item's Change Proposal with the head branch, base branch, and base repository that Omnigrex read when the Turn first adopted it, so a CI gate verifies it as it verifies one that `open_pr` opened, and a Pull Request retargeted after that read hands the gate off with the cause `CHANGE_PROPOSAL_CHANGED`.
 
 ### Declared actions
 

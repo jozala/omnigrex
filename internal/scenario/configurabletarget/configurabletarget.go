@@ -726,7 +726,7 @@ func (sessions *sessions) ProvisionSession(ctx context.Context, session coordina
 			return err
 		}
 	}
-	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime}); err != nil {
+	if err := sessions.ports.ProvisionSession(memory.Session{WorkItem: session.WorkItem, ParticipantID: session.Participant, SessionID: session.Session, Runtime: runtime}); err != nil {
 		return err
 	}
 	sessions.provisioned[session.Session] = session.Participant

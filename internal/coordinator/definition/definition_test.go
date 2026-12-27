@@ -363,6 +363,23 @@ func TestDeclarePublishedWithEvidenceEndsTheAttempt(t *testing.T) {
 	}
 }
 
+// A head that Omnigrex published for an earlier Turn holds until an outcome
+// reported it; the Turn's own publication holds either way (decision 0080, amended
+// 2026-12-27).
+func TestDeclarePublishedAtAnEarlierOrTheOwnHead(t *testing.T) {
+	t.Parallel()
+	for name, proposal := range map[string]definition.ChangeProposalEvidence{
+		"published earlier":                      {Associated: true, Open: true, Head: publishedHead, PublishedEarlier: true},
+		"published earlier, own head was behind": {Associated: true, Open: true, Head: publishedHead, PublishedHead: otherHead, PublishedEarlier: true},
+		"own publication":                        {Associated: true, Open: true, Head: publishedHead, PublishedHead: publishedHead, PublishedEarlier: true, Reported: true},
+	} {
+		declaration, err := developmentStage(t).Declare(t.Context(), role.Developer, "published", &evidence{proposal: proposal})
+		if err != nil || declaration.Head != publishedHead {
+			t.Errorf("%s: Declare() = %+v, %v, want the head %s", name, declaration, err, publishedHead)
+		}
+	}
+}
+
 // complete_stage is refused for an outcome kind the Turn's Role may not
 // declare (Q18), before any evidence is read.
 func TestDeclareRefusesAnOutcomeKindTheRoleMayNotDeclare(t *testing.T) {
@@ -400,6 +417,9 @@ func TestDeclareRefusesChangeProposalPublishedWithoutEvidence(t *testing.T) {
 		"nothing published":             {Associated: true, Open: true, Head: publishedHead},
 		"head moved after publishing":   {Associated: true, Open: true, Head: otherHead, PublishedHead: publishedHead},
 		"unobserved head":               {Associated: true, Open: true, PublishedHead: publishedHead},
+		"unobserved unpublished head":   {Associated: true, Open: true},
+		"head reported before":          {Associated: true, Open: true, Head: publishedHead, PublishedEarlier: true, Reported: true},
+		"closed with an earlier head":   {Associated: true, Head: publishedHead, PublishedEarlier: true},
 	} {
 		_, err := developmentStage(t).Declare(t.Context(), role.Developer, "published", &evidence{proposal: proposal})
 		if !errors.Is(err, definition.ErrOutcomeEvidence) {

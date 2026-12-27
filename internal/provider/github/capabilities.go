@@ -118,16 +118,15 @@ func (evidence stageEvidence) RefreshedDefaultBranch(scope mcp.ToolScope) string
 }
 
 // ObserveChangeProposal observes the Pull Request this Turn's own
-// publications opened or restored, or, for a Turn bound to the Work Item's
-// Change Proposal, such as a fix after a change request, or to one it
-// adopted, the bound one once the Turn's publications moved its head (Q20):
-// its current state through the Role Policy's credential for
-// complete_stage, and the head Omnigrex published for the Turn. Its
-// reference carries the refs open_pr verified, or the bound reference's
-// (boundPorts).
+// publications opened or restored, or else the one that the Turn is bound to,
+// the Work Item's Change Proposal, such as in a fix after a change request, or
+// one it adopted (Q20): its current state through the Role Policy's credential
+// for complete_stage, the head Omnigrex published for the Turn, and for any
+// other head whether Omnigrex published it for the Work Item. Its reference
+// carries the refs open_pr verified, or the bound reference's (boundPorts).
 func (evidence stageEvidence) ObserveChangeProposal(ctx context.Context, invocation mcp.Invocation) (definition.ChangeProposalEvidence, error) {
 	scope := invocation.Scope
-	published := evidence.github.PublishedPullRequest(scope)
+	published, publishedHead := evidence.github.PublishedPullRequest(scope), evidence.github.PublishedHead(scope)
 	reference := PullRequest{}
 	if published != nil {
 		// open_pr opened it from the Turn's branch onto the default branch
@@ -135,7 +134,11 @@ func (evidence stageEvidence) ObserveChangeProposal(ctx context.Context, invocat
 		turn := mcpgithub.TurnScopeOf(scope)
 		reference.HeadRef, reference.BaseRef, reference.BaseRepositoryID = turn.Branch, turn.DefaultBranch, turn.Repository.ID
 	}
-	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil && evidence.github.PublishedHead(scope) != bound.HeadSHA {
+	if bound := mcpgithub.TurnScopeOf(scope); published == nil && bound.PullRequest != nil {
+		if publishedHead == bound.HeadSHA {
+			// The Turn published nothing: the bound head is not its own.
+			publishedHead = ""
+		}
 		pullRequest := *bound.PullRequest
 		published = &pullRequest
 		if ports, ok := invocation.Ports.(boundPorts); ok {
@@ -163,10 +166,20 @@ func (evidence stageEvidence) ObserveChangeProposal(ctx context.Context, invocat
 	if err != nil {
 		return definition.ChangeProposalEvidence{}, err
 	}
-	return definition.ChangeProposalEvidence{
+	observed := definition.ChangeProposalEvidence{
 		Associated: true, Open: pullRequest.State == "open" && !pullRequest.Merged,
-		Head: pullRequest.Head.SHA, PublishedHead: evidence.github.PublishedHead(scope), Reference: encoded,
-	}, nil
+		Head: pullRequest.Head.SHA, PublishedHead: publishedHead, Reference: encoded,
+	}
+	if observed.Open && observed.Head != publishedHead {
+		heads, ok := invocation.Ports.(mcpgithub.PublishedHeadPorts)
+		if !ok {
+			return definition.ChangeProposalEvidence{}, mcp.ErrToolDependency
+		}
+		if observed.PublishedEarlier, err = heads.HasPublishedHead(ctx, observed.Head); err != nil {
+			return definition.ChangeProposalEvidence{}, err
+		}
+	}
+	return observed, nil
 }
 
 // boundPorts are the ports of a Turn bound to a Change Proposal (Q20): the
@@ -254,6 +267,7 @@ type turnPorts struct {
 
 var (
 	_ mcpgithub.PublicationReadPorts       = turnPorts{}
+	_ mcpgithub.PublishedHeadPorts         = turnPorts{}
 	_ mcpgithub.PublicationTipPorts        = turnPorts{}
 	_ mcpgithub.SnapshotInstallationPorts  = turnPorts{}
 	_ mcpgithub.ReviewHistoryPorts         = turnPorts{}
@@ -272,6 +286,16 @@ func (ports turnPorts) ListPublicationReads(ctx context.Context, includeReplays 
 		return nil, mcp.ErrToolDependency
 	}
 	return reads.ListPublicationReads(ctx, includeReplays)
+}
+
+// HasPublishedHead reports from the platform whether Omnigrex published head
+// for the Turn's Work Item.
+func (ports turnPorts) HasPublishedHead(ctx context.Context, head string) (bool, error) {
+	heads, ok := ports.platform.(mcpgithub.PublishedHeadPorts)
+	if !ok {
+		return false, mcp.ErrToolDependency
+	}
+	return heads.HasPublishedHead(ctx, head)
 }
 
 // WithSnapshotInstallationFence holds the execution's live authority on the

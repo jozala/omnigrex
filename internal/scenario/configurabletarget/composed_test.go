@@ -331,7 +331,7 @@ func (sessions *composedSessions) ProvisionSession(_ context.Context, session co
 		}
 		return nil
 	}
-	if err := sessions.ports.ProvisionSession(memory.Session{ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.ports.Runtime}); err != nil {
+	if err := sessions.ports.ProvisionSession(memory.Session{WorkItem: session.WorkItem, ParticipantID: session.Participant, SessionID: session.Session, Runtime: sessions.ports.Runtime}); err != nil {
 		return err
 	}
 	sessions.provisioned[session.Session] = session.Participant

@@ -1689,7 +1689,7 @@ func (ports turnPorts) CompleteStage(ctx context.Context, request completestage.
 			}
 			return declared(state.stage, *state.activation)
 		}
-		observed := &observedEvidence{Evidence: evidence}
+		observed := &observedEvidence{Evidence: evidence, coordinator: ports.coordinator, item: state.item}
 		declaration, err := state.stage.Declare(ctx, ports.turn.Role, request.Outcome, observed)
 		if err != nil {
 			return definition.Declaration{}, err
@@ -1805,19 +1805,55 @@ func (ports turnPorts) turnSecrets() []string {
 	return ports.secrets.all()
 }
 
-// observedEvidence remembers the Change Proposal evidence a declaration
-// observed.
+// observedEvidence adds what item records to the Change Proposal evidence of
+// a declaration, and remembers it.
 type observedEvidence struct {
 	definition.Evidence
-	proposal *definition.ChangeProposalEvidence
+	coordinator *Coordinator
+	item        repository.WorkItem
+	proposal    *definition.ChangeProposalEvidence
 }
 
 func (evidence *observedEvidence) ChangeProposal(ctx context.Context) (definition.ChangeProposalEvidence, error) {
 	proposal, err := evidence.Evidence.ChangeProposal(ctx)
-	if err == nil {
-		evidence.proposal = &proposal
+	if err == nil && proposal.PublishedEarlier {
+		proposal.Reported, err = evidence.coordinator.reported(ctx, evidence.item, proposal.Head)
 	}
-	return proposal, err
+	if err != nil {
+		return definition.ChangeProposalEvidence{}, err
+	}
+	evidence.proposal = &proposal
+	return proposal, nil
+}
+
+// reported reports whether an accepted outcome of kind
+// change_proposal_published, of any Attempt of item, verified head. The kind of
+// an outcome is that of the Definition its Attempt runs, so neither a verdict
+// that verified head nor a later Definition plays a part.
+func (coordinator *Coordinator) reported(ctx context.Context, item repository.WorkItem, head string) (bool, error) {
+	for _, attempt := range item.Attempts {
+		for _, activation := range attempt.Activations {
+			if activation.OutcomeHead != head {
+				continue
+			}
+			restored, err := coordinator.restore(ctx, attempt.Definition)
+			if err != nil {
+				return false, err
+			}
+			stage, found := restored.Stage(activation.Stage)
+			if !found {
+				return false, fmt.Errorf("the Definition snapshot of Work Item %s Attempt %d has no Stage %s", item.ID, attempt.Number, activation.Stage)
+			}
+			declaration, err := declared(stage, activation)
+			if err != nil {
+				return false, err
+			}
+			if declaration.Kind == definition.KindChangeProposalPublished {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // ObserveReview observes the review evidence of the Turn's declaration (Q5,

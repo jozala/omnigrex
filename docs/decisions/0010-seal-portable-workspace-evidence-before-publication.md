@@ -53,4 +53,4 @@ More selective inventory encoding or different limits require a versioned refine
 Noted on 2026-12-12 for the `omnigrex-2.0` integration branch.
 Omnigrex 2.0 keeps the sealed version 1 capture manifests, their bounds, and their storage.
 It replaces the last Decision clause, "Corroborate against a fresh trusted checkout of the terminal intent's exact published SHA": terminal corroboration was removed with the legacy coordinator ([decision 0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md)).
-[Decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) replaces it in substance: Omnigrex verifies the evidence of each `complete_stage` declaration when it accepts it, such as that the Change Proposal's head is the head Omnigrex published for the declaring Turn.
+[Decision 0080](0080-declare-stage-outcomes-with-verified-evidence.md) replaces it in substance: Omnigrex verifies the evidence of each `complete_stage` declaration when it accepts it, such as that Omnigrex published the Change Proposal's head.

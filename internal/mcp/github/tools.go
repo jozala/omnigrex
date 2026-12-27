@@ -22,6 +22,15 @@ type PublicationReadPorts interface {
 	ListPublicationReads(ctx context.Context, includeReplays bool) ([]PublicationRecord, error)
 }
 
+// PublishedHeadPorts reports whether Omnigrex published head for the owner of
+// the live Turn, its Work Item: whether a publication of any of the owner's
+// Turns, also one of a retired Participant or one that recovery settled, moved
+// the branch to head. A publication that found nothing to publish moved
+// nothing, and one whose outcome is unknown does not count yet.
+type PublishedHeadPorts interface {
+	HasPublishedHead(ctx context.Context, head string) (bool, error)
+}
+
 // PublicationTipPorts binds a validated proposed Git tip to the live publication reservation.
 type PublicationTipPorts interface {
 	RecordProposedPublicationTip(ctx context.Context, mutationID, tip string) error

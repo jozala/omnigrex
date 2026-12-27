@@ -79,8 +79,10 @@ type Execution struct {
 }
 
 // Session is an Agent Session owner record provisioned outside the port
-// contract: its Participant and immutable Runtime Profile binding.
+// contract: its Participant, the Work Item that owns the Participant, "" when
+// it has none, and its immutable Runtime Profile binding.
 type Session struct {
+	WorkItem      string
 	ParticipantID string
 	SessionID     string
 	Runtime       runtimeprofile.Binding
@@ -104,8 +106,9 @@ type Platform struct {
 }
 
 type sessionState struct {
-	record  session.Record
-	binding runtimeprofile.Binding
+	record   session.Record
+	workItem string
+	binding  runtimeprofile.Binding
 }
 
 type requestState struct {
@@ -151,7 +154,7 @@ func (platform *Platform) ProvisionSession(owner Session) error {
 		return fmt.Errorf("%w: duplicate Session %s", ErrInvalidConfig, owner.SessionID)
 	}
 	platform.sessions[owner.SessionID] = &sessionState{
-		binding: binding,
+		workItem: owner.WorkItem, binding: binding,
 		record: session.Record{
 			ID: owner.SessionID, ParticipantID: owner.ParticipantID,
 			RuntimeProfileContentSHA256: binding.ContentSHA256, RuntimeImageDigest: binding.Image,
