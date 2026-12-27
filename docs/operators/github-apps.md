@@ -105,15 +105,21 @@ See [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) a
 
 To use one installation of Omnigrex for repositories of several accounts, make both Apps public in their settings on GitHub.
 Anybody can then install them on repositories of their own, and Omnigrex would run agents there at your cost.
-So name your accounts, users and organizations, in the private deployment `.env` before you make the Apps public:
+So first name your accounts, users and organizations, in the private deployment `.env`:
 
 ```dotenv
 OMNIGREX_GITHUB_ACCOUNTS=your-user,your-organization
 ```
 
-Recreate the orchestrator afterwards; a mere restart keeps the old value.
+Then recreate the orchestrator; a mere restart keeps the old value, and Omnigrex would go on working for every account.
+Only after that make both Apps public, install them on each account, and run preflight for its repositories.
+
 Omnigrex then drops the webhook deliveries of every other account and does not offer its repositories, and preflight fails for a repository of an account that is missing here.
-Change the setting too when an account changes its name.
+GitHub shows such a delivery as accepted with HTTP 202, and Omnigrex does not log it.
+When an account changes its name, change the setting at once: somebody else may take the old name, and would then be allowed.
+
+Taking an account out of the setting does not stop work that already runs there: close those Work Items in Omnigrex to stop it.
+The UI says about such a Work Item that Omnigrex is not installed on its repository.
 Without the setting Omnigrex works for every account that the Apps are installed on.
 
 ## Clarification command delivery

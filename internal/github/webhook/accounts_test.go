@@ -23,6 +23,8 @@ func TestAccountInboxStoresTheDeliveriesOfItsAccounts(t *testing.T) {
 		{"other owner of an event without a consumer", "check_run", `{"action":"completed","repository":{"owner":{"login":"stranger"}}}`, githubapi.Accounts{"acme"}, 0},
 		{"allowed installation", "installation", `{"action":"created","installation":{"id":1,"account":{"login":"acme"}}}`, githubapi.Accounts{"acme"}, 1},
 		{"other installation", "installation", `{"action":"created","installation":{"id":1,"account":{"login":"stranger"}}}`, githubapi.Accounts{"acme"}, 0},
+		{"other installation that changes", "installation_repositories", `{"action":"added","installation":{"id":1,"account":{"login":"stranger"}},"repositories_added":[{"id":2,"full_name":"stranger/app"}]}`, githubapi.Accounts{"acme"}, 0},
+		{"other account that is renamed", "installation_target", `{"action":"renamed","account":{"login":"stranger"},"installation":{"id":1},"changes":{"login":{"from":"somebody"}}}`, githubapi.Accounts{"acme"}, 0},
 		{"no account", "ping", `{"zen":"Keep it logically awesome."}`, githubapi.Accounts{"acme"}, 1},
 		{"every account", "installation", `{"action":"created","installation":{"id":1,"account":{"login":"stranger"}}}`, nil, 1},
 	} {

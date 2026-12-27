@@ -17,9 +17,12 @@ type AccountInbox struct {
 }
 
 // InsertWebhookDelivery implements DeliveryInbox. The account is the owner of
-// the repository, or of the installation in an event about an installation. A
-// delivery that names neither, such as a ping, belongs to the App itself.
+// the repository, or of the installation in an event about an installation. The
+// rare delivery that names neither, such as a ping, is stored: nothing acts on it.
 func (inbox AccountInbox) InsertWebhookDelivery(ctx context.Context, delivery Delivery) (bool, error) {
+	if len(inbox.Accounts) == 0 {
+		return inbox.Inbox.InsertWebhookDelivery(ctx, delivery)
+	}
 	type account struct {
 		Login string `json:"login"`
 	}
@@ -30,10 +33,12 @@ func (inbox AccountInbox) InsertWebhookDelivery(ctx context.Context, delivery De
 		Installation struct {
 			Account account `json:"account"`
 		} `json:"installation"`
+		// Account is the renamed one in an installation_target event.
+		Account account `json:"account"`
 	}
 	// The Handler stores a payload that it cannot read, and so does this.
 	_ = json.Unmarshal(delivery.Payload, &payload)
-	login := cmp.Or(delivery.RepositoryOwner, payload.Repository.Owner.Login, payload.Installation.Account.Login)
+	login := cmp.Or(payload.Repository.Owner.Login, payload.Installation.Account.Login, payload.Account.Login)
 	if login != "" && !inbox.Accounts.Allow(login) {
 		return false, nil
 	}
