@@ -4,7 +4,7 @@
 
 The image entry point runs the orchestrator without a subcommand.
 Use `/usr/local/bin/omnigrex` inside the selected deployment service for operational commands.
-Preserve the exact `COMPOSE_FILE` and mounts.
+Run the commands in the `deploy` directory of the installation, whose `.env` selects the Compose files.
 Unknown commands and invalid arguments return exit code 2.
 
 ## doctor

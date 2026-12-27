@@ -46,7 +46,7 @@ services:
           create_host_path: false
 ```
 
-Create the host directory, make files readable by the orchestrator, and append `:compose.instructions.yaml` to the already selected `COMPOSE_FILE` once.
+Create the host directory, make files readable by the orchestrator, and append `:compose.instructions.yaml` to `COMPOSE_FILE` in `.env` once.
 Preserve the common bundle, backend, and storage overrides in the same file set.
 The bundles forward the variable, but you must supply the corresponding mount.
 Only the orchestrator receives the directory; Runtime Processes receive composed text over stdin, not host paths or an environment entry.

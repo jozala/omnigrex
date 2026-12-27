@@ -123,6 +123,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0113: Drop the metric reader's own shutdown cancellation](0113-drop-the-metric-readers-own-shutdown-cancellation.md) | Accepted; amends [0104](0104-log-each-failed-telemetry-export-once.md) | 2026-12-23 |
 | [0114: Show agents the refusals of Omnigrex](0114-show-agents-the-refusals-of-omnigrex.md) | Accepted | 2026-12-26 |
 | [0115: Document current behavior only](0115-document-current-behavior-only.md) | Accepted; amends [0031](0031-organize-documentation-around-reader-responsibilities.md) | 2026-12-27 |
+| [0116: Prepare an installation with a script of the release](0116-prepare-an-installation-with-a-script-of-the-release.md) | Accepted | 2026-12-27 |
 
 ## Architectural decision records
 

@@ -2,7 +2,7 @@
 
 [Operator guide](README.md) · [Troubleshooting](troubleshooting.md)
 
-Use the selected deployment `COMPOSE_FILE` in every diagnostic shell.
+Run the commands in the `deploy` directory of the installation.
 Check health after installation, configuration changes, an update, a restore, or credential rotation.
 
 ## Liveness and readiness

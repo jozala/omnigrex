@@ -182,7 +182,7 @@ The Pi failure-boundary fixture also runs the subscription request/tool-history,
 
 Use fresh isolated database/storage and actual registry-pinned production environments for release qualification.
 Existing protected Participants keep original bindings.
-See [image provisioning](../operators/installation.md#3-resolve-and-provision-images) and [Agent Profile configuration](../repository-owners/configure-agents.md).
+See [image provisioning](../operators/installation.md#6-start-omnigrex) and [Agent Profile configuration](../repository-owners/configure-agents.md).
 
 ```sh
 mise run test-pi-workflow
