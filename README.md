@@ -53,8 +53,40 @@ It is not a list of shipped features.
 | Deploy and maintain an Omnigrex installation | [Operator guide](docs/operators/README.md) |
 | Build, test, or contribute to Omnigrex | [Contributing](CONTRIBUTING.md) |
 
-If you are self-hosting for your own project, first deploy an installation, then connect the repository, then create your first Work Item.
-The UI is part of the installation; an operator [turns it on](docs/operators/omnigrex-ui.md) behind a proxy that signs people in, or for one person without a proxy.
+## Install
+
+You need a Linux host on amd64 with Docker, a public host name for the webhook of GitHub, and an API key of a model provider or a ChatGPT subscription.
+Agents run code from your repositories, so read the [trust model](docs/operators/requirements.md#trust-and-credentials) first.
+
+1. Download a [release](https://github.com/jozala/omnigrex/releases), with its version in place of `X.Y.Z`, and run the setup script:
+
+   ```sh
+   VERSION=X.Y.Z
+   mkdir omnigrex && cd omnigrex
+   curl -fSL "https://github.com/jozala/omnigrex/releases/download/v${VERSION}/payload.tar.gz" | tar -xz
+   cd deploy
+   sh setup.sh
+   ```
+
+2. Open the two links that the script prints, and create the GitHub Apps with them.
+   Save their private keys in `secrets/`, and install both Apps on your repository.
+3. With an API key, write it to [`secrets/provider-credentials.json`](docs/operators/installation.md#4-give-agents-access-to-models).
+4. Forward `https://YOUR_HOST/webhooks/github` to `127.0.0.1:8080`, for example [with Caddy](docs/operators/installation.md#5-route-https-to-omnigrex).
+5. Run `sh setup.sh` again.
+   It asks for the IDs of the Apps, says what is still missing, and then prints the command that starts Omnigrex:
+
+   ```sh
+   docker compose up -d --no-build --wait
+   ```
+
+6. [Connect your repository](docs/repository-owners/connect-a-repository.md), and check everything together:
+
+   ```sh
+   docker compose exec orchestrator /usr/local/bin/omnigrex doctor --repository OWNER/REPOSITORY
+   ```
+
+Then [turn the UI on](docs/operators/omnigrex-ui.md) and create [your first Work Item](docs/users/first-work-item.md).
+The [installation guide](docs/operators/installation.md) explains each step, the ChatGPT sign-in, and the Microsandbox backend.
 
 ## Documentation
 

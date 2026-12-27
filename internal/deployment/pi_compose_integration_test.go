@@ -214,3 +214,49 @@ func TestPiDeployHealthcheckBudget(t *testing.T) {
 		})
 	}
 }
+
+// Compose needs nothing but the directory that setup.sh prepared: no exported
+// COMPOSE_FILE and no other setting.
+func TestPiDeployStartsFromThePreparedDirectory(t *testing.T) {
+	for backend, answers := range map[string][]string{
+		"docker":       {"docker", "", "1", "2"},
+		"microsandbox": {"microsandbox", "", "1", "2"},
+	} {
+		t.Run(backend, func(t *testing.T) {
+			deploy := unpackedRelease(t)
+			for _, name := range []string{"compose.pi.yaml", "compose.pi-docker.yaml", "compose.pi-microsandbox.yaml"} {
+				content, err := os.ReadFile(filepath.Join(repositoryRoot(t), "deploy", name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeSetupFile(t, filepath.Join(deploy, name), string(content))
+			}
+			if output, err := runSetup(t, deploy, linuxHost, answers...); err != nil {
+				t.Fatalf("setup: %v\n%s", err, output)
+			}
+			var environment []string
+			for _, entry := range os.Environ() {
+				if !strings.HasPrefix(entry, "COMPOSE_") && !strings.HasPrefix(entry, "OMNIGREX_") {
+					environment = append(environment, entry)
+				}
+			}
+			output, err := executeCompose(deploy, environment, 30*time.Second, "config", "--format", "json")
+			if err != nil {
+				t.Fatalf("render the prepared directory: %v\n%s", err, output)
+			}
+			var document struct {
+				Services map[string]struct {
+					Image       string
+					Environment map[string]string
+				}
+			}
+			if err := json.Unmarshal(output, &document); err != nil {
+				t.Fatal(err)
+			}
+			orchestrator := document.Services["orchestrator"]
+			if orchestrator.Environment["OMNIGREX_EXECUTION_BACKEND"] != backend || !strings.Contains(orchestrator.Image, "@sha256:") {
+				t.Errorf("orchestrator = %s on %s, want an exact image on %s", orchestrator.Image, orchestrator.Environment["OMNIGREX_EXECUTION_BACKEND"], backend)
+			}
+		})
+	}
+}

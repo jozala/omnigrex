@@ -185,7 +185,7 @@ If your first proxy serves other sites, too, keep it instead, and extend it as [
    ```
 
    Until the next step is done, GitHub cannot deliver webhooks, and it does not repeat them by itself.
-   [Redeliver](installation.md#7-verify-and-hand-over) those that failed.
+   [Redeliver](installation.md#7-connect-a-repository) those that failed.
 
 8. Start the new one, after Omnigrex, whose network it joins:
 
@@ -267,7 +267,7 @@ services:
     ports: ["127.0.0.1:8082:8082"]
 ```
 
-Append the file to `COMPOSE_FILE`, recreate the orchestrator, and open `http://localhost:8082`.
+Append the file to `COMPOSE_FILE` in `.env`, recreate the orchestrator, and open `http://localhost:8082`.
 Everyone who reaches that address is you.
 From another computer, use a tunnel, such as `ssh -L 8082:127.0.0.1:8082 HOST`, and open the same address.
 
@@ -302,7 +302,7 @@ Only `POST /webhooks/github` on port 8080 has to be public.
    ```
 
 4. From another computer, make sure that the host does not answer on port 8082.
-5. [Redeliver a webhook](installation.md#7-verify-and-hand-over), which must return HTTP 202.
+5. [Redeliver a webhook](installation.md#7-connect-a-repository), which must return HTTP 202.
 6. Give people the address and [their guide](../users/README.md).
 
 When a page says that Omnigrex did not answer although it runs, the sign-in has probably ended, and loading the page again leads to it.

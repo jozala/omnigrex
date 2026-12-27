@@ -2,6 +2,9 @@
 
 [Operator guide](README.md) · [Installation](installation.md)
 
+The [setup script](installation.md#2-run-the-setup-script) prints a link for each App that fills in the settings of this page.
+Use the page to create an App by hand, to check one, or to see why it needs a permission.
+
 Create two GitHub Apps under the account or organization owning the managed repositories.
 Names are operator-selected, but numeric App IDs and private keys must differ.
 User authorization, callback URLs, and OAuth features are unnecessary.
@@ -94,7 +97,7 @@ Each one is limited to the repository that it is used for, by the repository's I
 Only preflight, which knows a repository by its name, uses a token for the whole installation.
 
 Follow [secret placement and groups](secrets.md) before starting the orchestrator.
-Verify an actual Developer App delivery receives HTTP 202 as described in [installation](installation.md#7-verify-and-hand-over).
+Verify an actual Developer App delivery receives HTTP 202 as described in [installation](installation.md#7-connect-a-repository).
 
 See [ADR 0005](../adr/0005-use-separate-developer-and-reviewer-github-apps.md) and [ADR 0009](../adr/0009-select-github-app-credentials-by-operation.md) for identity and credential selection.
 

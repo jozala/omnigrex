@@ -21,11 +21,11 @@ Keep the backend, the storage names, the namespace, and the set of Compose files
 
 ## Update
 
-Use a separate shell for each version, in its own directory and with its own `COMPOSE_FILE`.
+Give each version a directory of its own, whose `.env` selects its Compose files and images.
 
 Prepare everything first, so that the installation is not down for a configuration that cannot start:
 
-1. Stage the files of the new Release in a directory of its own, and pull its images, as steps [2](installation.md#2-stage-deployment-files) and [3](installation.md#3-resolve-and-provision-images) of the installation describe.
+1. [Download and unpack](installation.md#1-download-a-release) the new Release in a directory of its own.
 2. Carry over your `.env` values and your own Compose files with what they mount.
    Copy the secrets with their [group and mode](secrets.md#secret-file-group), here from the directory of the new version:
 
@@ -35,9 +35,9 @@ Prepare everything first, so that the installation is not down for a configurati
    ```
 
    Compare the list with the old directory, because `docker compose config` does not notice a missing secret file.
-   Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from the new Release, and leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty.
+   Take `OMNIGREX_ORCHESTRATOR_IMAGE`, `OMNIGREX_PI_IMAGE`, and `OMNIGREX_PI_PLATFORM` from [`build.json`](installation.md#without-the-setup-script) of the new Release, and leave `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` empty.
 3. Compare the rest of `.env` with the [deployment settings](../reference/deployment-configuration.md), and read your [agent guidance](agent-policy.md) again.
-4. In the new directory, run the [check of the effective images](installation.md#4-configure-apps-secrets-and-ingress), because an exported variable overrides `.env`.
+4. In the new directory, run the [check of the effective images](installation.md#compose-files), because an exported variable overrides `.env`, and then `docker compose pull`.
 
 Then replace the running version, and never run two versions on the same volumes:
 
@@ -134,7 +134,7 @@ Never open the home with two versions, and never delete migration records or SQL
 There are no down migrations, so an older version cannot use the database of a newer one.
 
 1. Close ingress, [stop the writers](backup.md#stop-writers) of the new version, and take it down with `docker compose down`.
-2. Change to the directory of the old version, with its `COMPOSE_FILE`, configuration, and images.
+2. Change to the directory of the old version, with its configuration and images.
 3. After a Microsandbox version change, first [restore the native home](#restore-the-native-home), because every `msb` command of the old version, also the one in the restore, refuses the changed one.
 4. Let the owners revert the pull requests that they merged for the update, such as a new digest in `.omnigrex/environment.yaml`, because the old version fails preflight with it.
 5. [Restore](restore.md) the backup, with all steps of that page.
@@ -169,5 +169,5 @@ volumes:
     name: omnigrex-microsandbox-restored
 ```
 
-Append it to `COMPOSE_FILE`, and keep it there from now on.
+Append it to `COMPOSE_FILE` in `.env`, and keep it there from now on.
 In the commands of [Backup](backup.md) and [Restore](restore.md), replace the volume name `omnigrex-microsandbox` with the new one.
