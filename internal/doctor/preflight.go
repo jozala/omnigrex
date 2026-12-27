@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"slices"
 	"strings"
 
@@ -517,9 +516,7 @@ func (state *productionState) repositoryCredential(ctx context.Context, signer *
 // Stage whose Profile the commit does not hold, with its own error. Every
 // Profile is validated whether or not a Definition names it. A repository
 // without Definitions passes with a Notice, since its binding labels will be
-// rejected; without Agent Profiles as well, it has nothing else to check. A
-// repository that still holds the removed GitHub settings file passes with
-// a Notice that the file is ignored (removedSettingsNotice).
+// rejected; without Agent Profiles as well, it has nothing else to check.
 func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if state.developerToken == "" {
 		return errors.New("Developer GitHub installation check did not pass")
@@ -540,11 +537,6 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	if len(definitions.Names()) == 0 {
 		notices = append(notices, "the repository has no Workflow Definitions in "+definition.Directory+", so its binding labels will be rejected")
 	}
-	leftover, err := removedSettingsNotice(ctx, content, definitions.CommitSHA())
-	if err != nil {
-		return err
-	}
-	notices = append(notices, leftover...)
 	notices = append(notices, state.mergeBypassNotices(ctx, api, definitions)...)
 	if state.settings.GitHubCollaborationOff {
 		notices = append(notices, withoutEffectNotices(definitions)...)
@@ -584,24 +576,6 @@ func (state *productionState) checkAgentProfiles(ctx context.Context) error {
 	}
 	state.profilesLoaded = true
 	return noticeOf(notices)
-}
-
-// removedSettings is the GitHub settings file that Omnigrex read before the
-// Definitions declared their state indicators (plan section 3.11, Q31).
-const removedSettings = ".omnigrex/github.yaml"
-
-// removedSettingsNotice returns the Notice that the repository still holds
-// the removed GitHub settings file at commit, which nothing reads any more,
-// or none.
-func removedSettingsNotice(ctx context.Context, content definition.Content, commit string) ([]string, error) {
-	files, err := content.ListDirectoryFiles(ctx, path.Dir(removedSettings), commit)
-	if err != nil {
-		return nil, fmt.Errorf("list %s at %s: %w", path.Dir(removedSettings), commit, err)
-	}
-	if !slices.Contains(files, removedSettings) {
-		return nil, nil
-	}
-	return []string{removedSettings + " is ignored: a Workflow Definition declares the labels of its states as indicators (states and Stage status), so the file can be deleted"}, nil
 }
 
 // withoutEffectNotices returns the Notice that names each Workflow Definition
