@@ -8,8 +8,9 @@ package doctor
 // Definition fails the whole load), and the GitHub provider's rules.
 //
 // V12 (plan section 3.11, Q31, Q32): the projected-label rules are
-// Definition validation of the declared indicators: no indicator is a label Omnigrex owns or used by two states
-// or Stages, and no label action or trigger names one.
+// Definition validation of the declared indicators: no indicator is a label
+// Omnigrex owns or used by two states or Stages, and no label action or
+// trigger names one.
 //
 // The binding side of each fixture is
 // internal/scenario/configurabletarget/f2e2_parity_test.go, with the same
