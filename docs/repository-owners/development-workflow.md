@@ -37,6 +37,17 @@ After a Human Handoff, they [resume the work](../users/human-handoffs.md#resume-
 
 ## What the Workflow does
 
+```mermaid
+flowchart LR
+  development["development"] --> ci["ci: checks"]
+  ci -->|failed| ci_fix["ci_fix"]
+  ci_fix --> ci
+  ci -->|passed| review["review"]
+  review -->|changes requested| review_fix["review_fix"]
+  review_fix --> ci
+  review -->|approved| done["Completed: a person merges"]
+```
+
 | Stage | Runs | Starts when | Budget per Attempt |
 | --- | --- | --- | --- |
 | `development` | `developer` | The Attempt starts | 1 |

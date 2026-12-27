@@ -161,4 +161,4 @@ Bounded, read-only native image protection inventory for Microsandbox deployment
 Options: `--limit N` (default 1000, range 1-10000), repeatable `--pin EXACT_REGISTRY_IMAGE` (maximum 1000), and `--json`.
 `--apply` is recognized but always refuses with exit 1 before resource access because safe native GC is unqualified.
 Exit 0 reports successful inventory production, not complete provenance or freed space; exit 1 reports configuration/binding/access failure or refused apply; exit 2 reports invalid arguments.
-See [native maintenance](../operators/retention.md#native-image-maintenance-inventory) for prerequisites, incomplete results and the tracked dependency.
+See [native maintenance](../operators/storage-maintenance.md#native-image-maintenance-inventory) for prerequisites, incomplete results and the tracked dependency.

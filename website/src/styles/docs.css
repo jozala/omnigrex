@@ -12,3 +12,6 @@
 
 .header .brand { color: var(--sl-color-white); }
 .sl-banner { font-size: 0.875rem; }
+
+pre.mermaid[data-drawn] { padding: 0; border: 0; background: none; text-align: center; }
+pre.mermaid svg { max-width: 100%; height: auto; }

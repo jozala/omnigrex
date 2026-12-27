@@ -20,7 +20,7 @@ export default defineConfig({
     favicon: '/favicon.png',
     description: 'A self-hosted team of software-development agents that you lead.',
     customCss: ['./src/styles/brand.css', './src/styles/docs.css'],
-    components: { SiteTitle: './src/components/DocsSiteTitle.astro' },
+    components: { Head: './src/components/DocsHead.astro', SiteTitle: './src/components/DocsSiteTitle.astro' },
     social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/jozala/omnigrex' }],
     sidebar: [
       { label: 'Start here', items: [

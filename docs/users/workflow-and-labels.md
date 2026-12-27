@@ -13,6 +13,17 @@ An Attempt runs the Workflow Definition that was on the default branch when it s
 It ends when the work completes, stops in a Human Handoff, or is cancelled.
 A new Attempt has fresh budgets; the conversation, the plans, and the open Pull Request carry over.
 
+```mermaid
+stateDiagram-v2
+  state "Human Handoff" as handoff
+  [*] --> Active: start a Workflow
+  Active --> Completed: the Workflow reaches its result
+  Active --> handoff: a person has to act
+  Active --> Cancelled: the Work Item is closed
+  handoff --> Active: resume, as a new Attempt
+  Completed --> Active: start again, as a new Attempt
+```
+
 ## Start work again
 
 | Where the Work Item is | What starts it again |
