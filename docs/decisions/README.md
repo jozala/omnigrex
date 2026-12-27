@@ -133,7 +133,7 @@ Do not copy an existing ADR into a second record.
 
 - [0079: Activate Stages only through explicit triggers and `omnigrex_event` signals](0079-activate-stages-only-through-explicit-triggers.md) - Accepted, 2026-12-10; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) and [0109](0109-own-reviews-in-omnigrex.md).
 
-- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md), [0093](0093-show-a-stage-output-on-github-through-definition-actions.md), and [0109](0109-own-reviews-in-omnigrex.md).
+- [0080: Declare Stage outcomes through `complete_stage` with verified evidence](0080-declare-stage-outcomes-with-verified-evidence.md) - Accepted, 2026-12-10; amended by [0092](0092-build-the-planner-from-generic-stage-primitives.md), [0093](0093-show-a-stage-output-on-github-through-definition-actions.md), and [0109](0109-own-reviews-in-omnigrex.md); amended 2026-12-27 to let an earlier Turn's publication count until it is reported.
 
 - [0081: Bind agent Stages to named Agent Profiles](0081-bind-agent-stages-to-named-agent-profiles.md) - Accepted, 2026-12-10.
 

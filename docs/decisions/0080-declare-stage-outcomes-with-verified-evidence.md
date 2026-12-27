@@ -6,6 +6,7 @@ decision-makers: [Mariusz]
 # Declare Stage outcomes through `complete_stage` with verified evidence
 
 [Decision 0109](0109-own-reviews-in-omnigrex.md) amends this record: since milestone M8 the evidence of a review outcome is Omnigrex's own record of the Reviews of the declaring activation, and there is no review watermark.
+The amendment of 2026-12-27 below extends the evidence of `change_proposal_published` to an unreported head that an earlier Turn published.
 
 ## Context
 The legacy Workflow finished each Stage through Role-specific terminal tools, such as `request_review`, whose meaning the code-defined Workflow fixed.
@@ -32,6 +33,20 @@ An integration adapter neutralizes agent text when it publishes it: on GitHub it
 A Definition may give each outcome kind several named outcomes with their own descriptions, and the prompt lists every outcome of the Stage with its description (Q5, Q18).
 An outcome with `ends_attempt: true` moves the Attempt to COMPLETED.
 Outcome kinds live in a registry with one file per kind.
+
+## Amendment (2026-12-27)
+The evidence of `change_proposal_published` also holds without a publication of the declaring Turn, when the associated or bound Change Proposal is open, Omnigrex published its current head for the same Work Item earlier, and no accepted outcome of that kind has reported that head yet.
+What the declaring Turn published counts as before.
+
+- The published heads are those of the recorded publications (`publish_changes`) of all Turns of the Work Item that moved the branch, including one whose outcome was unknown until recovery found it on the branch.
+- A head that a person pushed never counts, and neither does a published head that the Change Proposal has left.
+- A head is reported by an accepted outcome of any Attempt and Stage, whose kind is that of the Definition which that Attempt runs.
+  A verdict of the same head reports no publication.
+- After a request for changes or failed checks the Developer therefore still has to publish something new, because the judged head was already reported.
+
+Before this, an instruction or an answer that arrived after a publication and needed no change ended in a Human Handoff that no resume could leave: the next Turn had nothing to publish, and its declaration was refused.
+Mariusz decided this on 2026-12-27.
+Counting any head that Omnigrex published was rejected, because an agent could then answer a request for changes by declaring the same head again.
 
 ## Rationale
 Verified evidence means that a summary can never stand in for the artifact it describes, and Role authority keeps a Developer from approving its own work.
