@@ -19,6 +19,7 @@ var (
 	_ mcp.Ledger                          = (*turnLedger)(nil)
 	_ mcp.TurnPorts                       = turnPorts{}
 	_ mcpgithub.PublicationReadPorts      = turnPorts{}
+	_ mcpgithub.PublishedHeadPorts        = turnPorts{}
 	_ mcpgithub.PublicationTipPorts       = turnPorts{}
 	_ mcpgithub.SnapshotInstallationPorts = turnPorts{}
 	_ mcpgithub.ReviewHistoryPorts        = turnPorts{}
@@ -231,6 +232,12 @@ func (ports turnPorts) ListPublicationReads(ctx context.Context, includeReplays 
 		records = append(records, publicationRecord(mutation))
 	}
 	return records, nil
+}
+
+// HasPublishedHead implements mcpgithub.PublishedHeadPorts.
+func (ports turnPorts) HasPublishedHead(ctx context.Context, head string) (bool, error) {
+	published, err := ports.ledger.store.HasOwnerPublishedHead(ctx, ports.ledger.lease, head)
+	return published, portError(err)
 }
 
 func (ports turnPorts) WithSnapshotInstallationFence(ctx context.Context, key execution.Key, apply func(context.Context) error) error {

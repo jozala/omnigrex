@@ -967,13 +967,18 @@ type ClarificationRequest struct {
 // ChangeProposalEvidence is what the coordinator observed for one
 // declaration: whether the Work Item has an associated Change Proposal (Q20),
 // whether it is open, its current head, and the head Omnigrex published to
-// it for the declaring Turn ("" when it published none). Reference is the
-// integration's reference to the associated Change Proposal, a JSON object
-// that the Work Item records as its association once the declaration holds.
+// it for the declaring Turn ("" when it published none). PublishedEarlier
+// says that Omnigrex published Head for an earlier Turn of the Work Item, and
+// Reported that an accepted outcome of KindChangeProposalPublished already
+// verified it; both are observed only of a Head that is not PublishedHead.
+// Reference is the integration's reference to the associated Change Proposal,
+// a JSON object that the Work Item records as its association once the
+// declaration holds.
 type ChangeProposalEvidence struct {
-	Associated, Open    bool
-	Head, PublishedHead string
-	Reference           []byte
+	Associated, Open           bool
+	Head, PublishedHead        string
+	PublishedEarlier, Reported bool
+	Reference                  []byte
 }
 
 // ReviewEvidence is what the coordinator observed for a review declaration:
