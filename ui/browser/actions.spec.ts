@@ -241,6 +241,26 @@ for (const state of ['not_started', 'human_handoff', 'completed', 'cancelled', '
   });
 }
 
+test('a refused close is reported after confirmation and leaves the work active', async ({ page }) => {
+  await show(page, 'running', { actions: [close] });
+  const reason = 'W-1 changed since this action was offered. Try again.';
+  const writes = await answerWrites(page, { accepted: false, reason });
+  await page.goto('/work-items/W-1');
+  await button(page, 'Close').click();
+  const dialog = page.getByRole('dialog', { name: 'Close W-1?' });
+  await dialog.getByRole('button', { name: 'Close Work Item', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('alert')).toContainText(reason);
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  expect(writes).toEqual([{ path: '/api/work-items/W-1/close', key: 'close-1', body: null }]);
+  // Retrying an action that was not accepted still asks before it sends anything.
+  await button(page, 'Close').click();
+  await expect(dialog).toBeVisible();
+  expect(writes).toHaveLength(1);
+  await dialog.getByRole('button', { name: 'Keep open' }).click();
+  expect(writes).toHaveLength(1);
+});
+
 test('closing active work by keyboard on a phone, with a retry', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await show(page, 'running', { actions: [close] });
