@@ -99,7 +99,7 @@ See [agent policy](../operators/agent-policy.md), [native backend settings](../o
 
 The UI and its API have a listener of their own, which is off until `OMNIGREX_UI_ADDR` names an address.
 The UI shows the overview of the Work Items of all repositories, the inbox, a page for each Work Item, and the page "Usage" at `/usage`.
-People [create Work Items, start Workflows on them, move them forward, and write to their agents](repository-configuration.md#acting-in-omnigrex-itself) in it.
+People [create Work Items, start Workflows on them, move them forward, and write to their agents](acting-in-omnigrex.md) in it.
 The inbox, at `/inbox`, lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open, each with what it needs, and the one that waits longest first.
 Its filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
 It reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request, so when one is lost, a completed Work Item stays in the inbox after its pull request was merged or closed.

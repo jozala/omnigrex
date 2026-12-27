@@ -18,7 +18,7 @@ Copy [`.omnigrex/workflows/planned-development.yaml`](../../.omnigrex/workflows/
 Its binding label is `omnigrex:workflow:planned-development`.
 A changed copy must still pass the schema that [`omnigrex workflow-schema`](../reference/commands.md#workflow-schema) writes.
 
-The Definition declares the development Workflow's labels as its [state indicators](../reference/repository-configuration.md#state-indicators), and two more: `omnigrex:planning`, the status of the `planning` Stage, and `omnigrex:plan-ready`, the indicator of the `idle` state, which shows while the plan waits for a human's decision.
+The Definition declares the development Workflow's labels as its [state indicators](../reference/workflow-definitions.md#state-indicators), and two more: `omnigrex:planning`, the status of the `planning` Stage, and `omnigrex:plan-ready`, the indicator of the `idle` state, which shows while the plan waits for a human's decision.
 Without a Linked Issue nobody sees these labels, and the UI shows the states Running and Idle instead.
 
 ## Provide the Agent Profiles
@@ -35,12 +35,12 @@ The Planner's Profile shapes the plan: this repository's [`.omnigrex/team/planne
 | `development` | `developer` | A human chooses `implement` | 1 |
 | `ci`, `ci_fix`, `review`, `review_fix` | As in the [development Workflow](development-workflow.md#what-the-workflow-does) | As there | As there |
 
-The `planning` Stage's `planned` outcome, of kind `plan_published`, carries the plan as its [Stage output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+The `planning` Stage's `planned` outcome, of kind `plan_published`, carries the plan as its [Stage output](../reference/workflow-outcomes-and-actions.md).
 Its first action, `work_item_description_update` with `include_agent_output: true`, replaces the Work Item's description with the plan, and its second, a `github_comment`, says that the plan is in the description and how to continue on GitHub; a Work Item without a Linked Issue skips it.
 The outcome neither emits an event nor ends the Attempt, so the Attempt is idle until a human chooses.
 The Planner can also ask the humans a question and continue with the answer, or declare itself blocked, which moves the Work Item to Human Handoff with its reason.
 
-`/omnigrex implement` and `/omnigrex replan` run the [declared actions](../reference/repository-configuration.md#declared-actions) `implement` and `replan`, on the Issue or on the Work Item's Change Proposal, and only a human with repository write permission or higher can run them there; the buttons of the UI run the same actions for everybody who may sign in.
+`/omnigrex implement` and `/omnigrex replan` run the [declared actions](../reference/workflow-triggers.md#declared-actions) `implement` and `replan`, on the Issue or on the Work Item's Change Proposal, and only a human with repository write permission or higher can run them there; the buttons of the UI run the same actions for everybody who may sign in.
 A person who requests changes starts `review_fix`, as in the [development Workflow](development-workflow.md#when-a-person-requests-changes).
 
 An action waits in the queue while another Stage runs: `/omnigrex implement` during planning implements the plan once it is published, and a `/omnigrex replan` after implementation started runs between Stages and updates the plan that later Stages read, without interrupting the Developer.
@@ -61,10 +61,10 @@ The `ci_fix`, `review`, and `review_fix` Stages are those of `development.yaml`,
 Each plan replaces the whole description of the Work Item, with no header, and its Linked Issue follows a moment later.
 A human edit made while the Planner works is overwritten by the next plan; Omnigrex keeps every earlier description as a revision with its author, and GitHub in its edit history.
 The author of the current description is whoever last changed it, so agents read a plan that a human edited as that human's description, and a replan reads it too.
-The plan renders as Markdown as a Stage output comment does: a mention stays live only for the Issue's human participants, `/omnigrex` lines are escaped, and HTML comments are removed; see [outcome guidance and published output](../reference/repository-configuration.md#outcome-guidance-and-published-output).
+The plan renders as Markdown as a Stage output comment does: a mention stays live only for the Issue's human participants, `/omnigrex` lines are escaped, and HTML comments are removed; see [outcome guidance and published output](../reference/workflow-outcomes-and-actions.md).
 `complete_stage` refuses a plan that would not fit in the description, so the Planner shortens it; a plan is never cut.
 
-Nothing waits for GitHub: the Work Item has the plan at once, and the writing of the Issue is retried like all [mirroring](../reference/repository-configuration.md#mirroring-to-the-linked-issue).
+Nothing waits for GitHub: the Work Item has the plan at once, and the writing of the Issue is retried like all [mirroring](../reference/work-item-conversation.md#mirroring-to-the-linked-issue).
 While GitHub fails, the continue comment may stand on the Issue before the plan does, and `/omnigrex implement` starts the Developer with the plan all the same.
 A write that Omnigrex gives up shows as a failure on the Work Item, not as a Human Handoff, and only a new title or description, closing or reopening the Work Item in Omnigrex, or its closing after a merge writes the plan then; closing or reopening the Issue on GitHub does not.
 

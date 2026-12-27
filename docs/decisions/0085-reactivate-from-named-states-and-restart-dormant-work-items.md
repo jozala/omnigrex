@@ -31,5 +31,5 @@ In the template, a push to the open Change Proposal of a reopened Work Item rest
 
 ## Links
 - [Phase-two plan, section 3.10](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md#310-human-interaction)
-- [Resume and reactivation](../reference/repository-configuration.md#resume-and-reactivation)
+- [Resume and reactivation](../reference/resume-and-reactivation.md)
 - [The development Workflow template](../../.omnigrex/workflows/development.yaml)

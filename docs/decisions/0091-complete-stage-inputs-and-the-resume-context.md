@@ -41,4 +41,4 @@ Decision 0003's Stage placement of mergeability guidance is amended.
 ## Links
 - [Phase-two plan, sections 3.6, 3.10, 3.15 LL2, LL5, LL9](../plans/omnigrex-2.0-phase-2-configurable-coordinator.md)
 - [0003: Separate personality from platform and Workflow guidance](0003-separate-personality-from-platform-and-workflow-guidance.md)
-- [Stage inputs](../reference/repository-configuration.md#stage-inputs)
+- [Stage inputs](../reference/stage-inputs.md)
