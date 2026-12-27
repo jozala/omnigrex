@@ -12,7 +12,7 @@ An earlier run at cba86646 failed in the Pi workflow gate through a deadlock bet
 On macOS, the lint, documentation, website, and UI gates, the browser suite, and the Go tests that need no Docker passed at 41d5dbf8, except those of `internal/workspace`, which fail there without M9 too.
 A trial installation with an empty database, a private repository, two GitHub Apps, and a live provider took five Work Items from GitHub and from the UI to an approved Change Proposal, and one of them to its merge.
 Its last version had the code of 41d5dbf8 except for #360, and it used an agent image built from the branch, because the selected production bundle reports no usage and shows agents no refusal texts yet.
-The installation has been removed, and nobody has run the [upgrade](../operators/upgrades.md#upgrade-to-the-release-that-brings-the-ui) on an existing one yet.
+The installation has been removed, and nobody has run the upgrade on an existing one yet.
 The amendments of decisions 0111 and 0112 and of the earlier decisions that they change, and decision 0114, record the choices made during the slices and the trial.
 Mariusz settled the design from 2026-12-21 to 2026-12-23 in the [design record](native-work-items-and-ui-design-record.md), which M9 shares with [M8, native Work Items](m8-native-work-items.md); this document cites it as "(UI-Q12)".
 The record states every approved clause, and this plan never narrows one.

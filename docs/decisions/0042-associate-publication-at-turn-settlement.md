@@ -35,7 +35,7 @@ Design acceptance is not deployment or qualification evidence; delivery and obse
 - [Work Item 116 and its revised compatibility scope](https://github.com/jozala/omnigrex/issues/116).
 - [Decision 0022](0022-track-heads-without-resuming-work.md).
 - [ADR 0001](../adr/0001-separate-visible-workflow-and-execution-state.md), [ADR 0003](../adr/0003-orchestrator-owns-session-control.md), and [ADR 0004](../adr/0004-mediate-agent-capabilities-through-mcp.md).
-- [Operator upgrade precondition](../operators/upgrades.md#publication-association-upgrade-precondition).
+- Operator upgrade precondition.
 
 ## Later changes
 Noted on 2026-12-12.

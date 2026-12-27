@@ -7,7 +7,7 @@
 The backend overlay selects `OMNIGREX_EXECUTION_BACKEND=docker` or `microsandbox` for the entire installation.
 There is no silent fallback, mixed-backend routing, or automatic retained-state conversion.
 The ledger's backend ownership, contract version, and storage namespace are immutable.
-Changing backend requires a fresh installation or a separately designed disposal/migration procedure.
+To change the backend, [start over](start-over.md) with an empty installation.
 
 | Guarantee or requirement | Docker | Microsandbox |
 | --- | --- | --- |
@@ -23,16 +23,15 @@ Changing backend requires a fresh installation or a separately designed disposal
 
 Both reject unsupported capabilities before repository execution.
 Backend selection does not change Workflow, Role, MCP, or trusted publication policy.
-Nested microVM execution is investigated, not a release gate.
+MicroVMs inside an execution environment are not supported.
 
 ## Microsandbox prerequisites
 
 The native image pins Microsandbox and its Go SDK to 0.7.11.
 It includes the pinned runtime, firmware, SDK library, CGO-enabled orchestrator, and trusted repository preparation tools.
 The source-pinned guest-agent patch selected by `MSB_AGENTD_PATH` places workload processes under `/microsandbox-workload/agent`, leaving the parent empty for Docker memory-controller delegation, aggregate PID limits, and freezing.
-See [decision 0028](../decisions/0028-keep-a-domain-parent-for-nested-containers.md) and [backend evidence](../plans/2026-10-09-microsandbox-backend.md).
+See [decision 0028](../decisions/0028-keep-a-domain-parent-for-nested-containers.md).
 Image-only hosts need no Rust or Go toolchain.
-For the coordinated v0.7.11 catalog migration, qualification, rollout, and backup recovery requirements, see [Microsandbox upgrade](microsandbox-upgrade.md).
 
 The control-plane process uses UID/GID 10001 and needs read/write KVM access through the device's numeric group.
 Use a separate dedicated group for secret files.
@@ -55,6 +54,7 @@ Keep the native home path at most 40 bytes for the pinned Unix-socket budget.
 It must be private to the control plane and disjoint from workspace, retained-state, and tool roots.
 Retain Session data and protected Workspace Captures separately with matching ownership.
 Never bind native home or entire storage roots into a guest.
+Never open the native home with two Microsandbox versions, and never delete SQLite, WAL, or SHM files in it.
 
 ## Provision exact images
 

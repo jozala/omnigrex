@@ -38,7 +38,7 @@ A second watcher or idle agent would duplicate existing durable coordination and
 - [Read-target authority, 0038](0038-derive-publication-read-targets-from-the-turn-ledger.md).
 - [Participant handoff provenance, 0048](0048-retain-participant-handoff-provenance.md).
 - [Code-defined Workflow, ADR 0007](../adr/0007-use-code-defined-workflow-definitions-and-durable-attempt-stages.md).
-- [Operator scheduling and rollout](../operators/review-scheduling.md).
+- Operator scheduling and rollout.
 
 ## Later changes
 Noted on 2026-12-12.

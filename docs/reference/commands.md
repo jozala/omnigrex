@@ -94,13 +94,13 @@ See [testing](../contributors/testing.md) and [mise.toml](../../mise.toml) for e
 
 On the first nonblank line of a new comment on the Work Item's Issue, use `/omnigrex answer R3`, `/omnigrex amend A7`, or `/omnigrex steer`, followed by natural-language content.
 Use the actual permanent short reference from the conversation; missing targets are never inferred from the current round.
-The configurable coordinator admits these commands only while the Work Item has an active Attempt.
+Omnigrex admits these commands only while the Work Item has an active Attempt.
 A command on a Work Item without one, by an actor below repository write permission, or by a bot or GitHub App is ignored without an acknowledgment.
 An answer addresses the agent that asked its round, an amendment the agent of the input it amends, and steering the agent of the active Stage.
 Input for the agent of the active Stage is queued only while that Stage can pause for human input, has declared no other outcome, and is not finishing; otherwise it is not queued, and the acknowledgment says why.
 Input for any other agent is queued and delivered when that agent next runs on the Work Item.
 Once the Change Proposal was merged, no input is queued for any agent, and the acknowledgment says so.
-There are no built-in planning or delivery commands: the shipped templates declare their own [actions](repository-configuration.md#declared-actions), such as `/omnigrex implement` of the [planned-development Workflow](../repository-owners/planning-workflow.md) and `/omnigrex dispatch` of the [milestone Workflow](../repository-owners/deliver-a-milestone.md); [Commands and labels](../users/commands.md) lists every command and label of the shipped templates.
+The shipped templates declare their own [actions](repository-configuration.md#declared-actions), such as `/omnigrex implement` of the [planned-development Workflow](../repository-owners/planning-workflow.md) and `/omnigrex dispatch` of the [milestone Workflow](../repository-owners/deliver-a-milestone.md); [Commands and labels](../users/commands.md) lists every command and label of the shipped templates.
 These commands do not recover Human Handoff; adding `omnigrex:run` to the Issue or to the Work Item's Change Proposal does, as [resume](repository-configuration.md#resume-and-reactivation) describes.
 On a pull request, these commands are ignored without an acknowledgment, because they work only on the Issue.
 A Work Item without a Linked Issue takes no command at all, also not on its pull request.
@@ -143,13 +143,12 @@ Neither retrieval nor command acceptance resolves questions or grants implementa
 Each recorded interpretation carries an orchestrator-owned `origin_operation_id`, identifying its durable mutation reservation rather than the agent's operation label or a GitHub artifact.
 The orchestrator records this origin atomically with the interpretation; agents cannot supply it in resolution arguments.
 Recovery requires matching origin, Work Item, Participant, round, and the complete requested interpretation batch.
-An identical historical interpretation from another operation is not proof that a cancelled or uncertain operation applied its effect.
-Earlier unattributed interpretations remain history but cannot establish operation-specific recovery proof.
+An identical interpretation from another operation is not proof that a cancelled or uncertain operation applied its effect.
 
 
 `assess_human_input` records each delivered input's explanation and `changed`, `unchanged`, `uncertain`, or exact-confirmation `confirmed` disposition, with immutable evidence IDs and optional natural-correction links.
 Every delivered input must be assessed before a Role completes work, and unresolved material uncertainty remains blocking outside the current question frontier.
-Assessment effects, including confirmation invalidation, are bound to their exact reservation; identical historical content from another operation is not recovery proof.
+Assessment effects, including confirmation invalidation, are bound to their exact reservation; identical content from another operation is not recovery proof.
 Human-facing references do not replace internal reconciliation identities.
 
 ## Agent plan reads

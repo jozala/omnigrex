@@ -2,9 +2,6 @@
 
 [Operator guide](README.md) · [Health and diagnostics](health-and-diagnostics.md)
 
-> **Legacy Workflow.** The section [Publication and terminal verification](#publication-and-terminal-verification) describes the legacy code-defined Workflow; the configurable Workflows have no terminal verification.
-> See the [current status](../README.md#current-status).
-
 Read the Human Handoff's cause in the orchestrator log `a Work Item moved to Human Handoff` ([application observability](../observability/application.md)) and identify the failed prerequisite or uncertain mutation first.
 Omnigrex has no supported administrative command for editing Workflow records, requeueing internal jobs, or taking direct Session control.
 Do not manually edit PostgreSQL or retained Session files.
@@ -106,6 +103,8 @@ Identical-operation replay returns the same rejection; changed arguments do not 
 A committed operation-specific rejection receipt also permits recovery after a lost acknowledgment; absent receipts or frozen history do not prove non-application.
 Unknown outcomes still require exact-operation reconciliation, not a new-ID retry.
 
+Publication rejects uncommitted work and excludes ignored build artifacts.
+
 A definite pre-reservation handoff rejection, including pending human input, has no mutation row or backend effect and does not itself require recovery.
 The agent yields by declaring its Stage's `needs_human_input` outcome with `complete_stage`, so that the coordinator delivers that input in a new Turn of the same Agent Session at once.
 Unclassified reservation/database failures still require controlled recovery; a later successful tool does not clear earlier ambiguity.
@@ -119,8 +118,8 @@ This behavior does not continue any business work or authorize production ledger
 
 For `resolve_clarification`, recovery matches the reservation's mutation ID to each interpretation's orchestrator-owned `origin_operation_id`, not just its text or response IDs.
 Cancellation before the interpretation commits must leave that operation unresolved even if an identical older interpretation exists.
-Historical entries without an origin remain preserved but cannot prove an uncertain operation's effect; normal reconciliation retries or explicit Human Handoff handle missing proof.
-Do not assign origins or mark mutations successful by matching historical content.
+An entry without an origin cannot prove an uncertain operation's effect; normal reconciliation retries or explicit Human Handoff handle missing proof.
+Do not assign origins or mark mutations successful by matching content.
 
 For reads, look for `MCP read failed` with `agent_turn_id` and `tool_name`.
 `failure_stage`, `failure_reason`, and optional `validation_field` narrow the failure beyond `failure_code`.
@@ -154,31 +153,17 @@ After another publication advances the target, restart pagination rather than re
 An external push does not become authorized: PR metadata and collaboration reads reject a mismatched head, while CI reads remain at the published SHA.
 If a publication is still unknown or being reconciled, it grants no new read access until successful durable evidence exists.
 Do not substitute starting-commit checks for current-head verification or bypass MCP with direct GitHub credentials.
-For persistent scope rejection, retain Turn/epoch and mutation identifiers and inspect the publication ledger/recovery outcome before retrying; a compatible orchestrator upgrade is required for deployments that still freeze all reads at the starting head.
-
-## Publication and terminal verification
-
-A later Developer Turn can reuse prior published work only after matching durable mutations and fresh GitHub state for the same Participant.
-It starts at the verified head and must explicitly request review; publication alone does not schedule the Reviewer.
-An unproven branch, changed head, foreign Participant, or unmatchable commit/legacy marker causes a publication-conflict Human Handoff.
-Unreachable Git/GitHub follows bounded infrastructure retry instead of claiming a conflict.
-Publication rejects uncommitted work and excludes ignored build artifacts.
-An interrupted push that cannot be corroborated is not reconstructed from a later workspace.
-
-If a unique terminal intent succeeded before a lost response or eligible deadline, Omnigrex may accept the Turn after corroboration, retaining the prompt failure in diagnostics.
-Explicit cancellation and ineligible terminal endings do not qualify.
-Fresh-read failure can defer verification under the durable window without repeating the prompt or mutation.
-Recovery proves runtime stop and reconciles mutations before pending verification.
+For persistent scope rejection, retain Turn/epoch and mutation identifiers and inspect the publication ledger/recovery outcome before retrying.
 
 ## Pending Agent Turn results
 
 A finished or recovered Agent Turn publishes a technical result on its registered result route, and the coordinator of that route consumes it; until then the Turn keeps its Agent Session excluded from other work.
 If delivery of that result keeps failing, the result stays pending and delivery keeps retrying with backoff of at most 15 minutes.
 The same holds for the stop of an interrupted Turn's Runtime Process and the reconciliation of its mutations.
-When such a Job first exhausts its attempts, the orchestrator logs an error `an irreversible Job of a Turn exhausted its attempts and keeps retrying; a safety report is published` with `job`, `kind` (`result_delivery`, `runtime_stop`, or `mutation_reconciliation`), `turn_request`, `diagnostic`, `work_item`, `attempt`, `activation`, and `stage`, and comments once on the Issue ([decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md)).
+When such a Job first exhausts its attempts, the orchestrator logs an error `an irreversible Job of a Turn exhausted its attempts and keeps retrying; a safety report is published` with `job`, `kind` (`result_delivery`, `runtime_stop`, or `mutation_reconciliation`), `turn_request`, `diagnostic`, `work_item`, `attempt`, `activation`, and `stage`, and says so once in the conversation of the Work Item, and on its Linked Issue if it has one ([decision 0074](../decisions/0074-publish-live-turn-results-for-a-registered-consumer.md)).
 The safety report changes neither the Work Item's state nor its labels; the Workflow goes on by itself once a retry of the Job succeeds.
 `diagnostic` is the Job's latest failure: correct that cause, such as PostgreSQL, GitHub, Docker, or credential availability, and a later attempt completes the Job without another prompt.
-A Job whose Issue was closed meanwhile is reported only in the log, as a warning `an exhausted Job of a Turn that the closure of its subject owns keeps retrying; nothing is reported`.
+A Job whose Work Item was closed meanwhile is reported only in the log, as a warning `an exhausted Job of a Turn that the closure of its subject owns keeps retrying; nothing is reported`.
 A safety report that cannot be published is tried again up to eight times with doubling delays, without holding up the reports of other Jobs, and is then dropped with an error `the safety report of an exhausted Job failed for good; the Job keeps retrying without a report`; a missing Issue or permission drops it at once.
 Startup refuses a database holding admitted Turns or pending results on a result route that no registered coordinator consumes.
 Do not edit Jobs, Turns, or result records to force progress.
@@ -224,7 +209,7 @@ Use the existing execution/storage recovery procedures on this page for infrastr
 
 ## Runtime resource qualification failures
 
-`qualify configured Runtime Profile` now includes the inspected/bound image, platform, and SHA-256 of the expected **canonical resource inventory**, not a hash of guest output or an image digest comparison.
+`qualify configured Runtime Profile` includes the inspected/bound image, platform, and SHA-256 of the expected **canonical resource inventory**, not a hash of guest output or an image digest comparison.
 Fresh/default admission also identifies the selected production Pi bundle image and source.
 Setting `OMNIGREX_PI_IMAGE` chooses an image to inspect; it does not adopt a published candidate or change `agent/pi/selected-bundle.json`.
 A derived image with a different digest is compatible if its actual approved resources match exactly.
@@ -237,10 +222,10 @@ Native/cleanup failures, image availability errors, cancellation, deadlines, and
 Qualification does not forward arbitrary stdout/stderr; excessive, malformed, conflicting, or truncated diagnostic capture loses check detail rather than exposing raw output.
 For native SDK failures use the existing restricted [SDK diagnostics](observability.md#microsandbox-sdk-failures); review sensitive logs privately before sharing.
 
-For fresh Participants, build and qualify a self-contained image against the selected bundle, then provision the exact qualified digest in the configured backend and coordinate repository image pins using [Runtime Profile upgrades](upgrades.md#runtime-profile-image-change).
+For fresh Participants, build and qualify a self-contained image against the selected bundle, then provision the exact qualified digest in the configured backend and coordinate repository image pins using [Runtime Profile image change](upgrades.md#runtime-profile-image-change).
 No network installation or automatic Pi defaults repair an incompatible image.
 For a retained Participant, the error's bound image and inventory are its original expectation, even if production selection has changed.
-Restore availability of that exact historical image and canonical ledger contract using the [restore procedure](restore.md); do not delete state, reconstruct a missing inventory from current defaults, or rebind/replace a protected Participant to silence qualification.
+Restore availability of that exact image and canonical ledger contract using the [restore procedure](restore.md); do not delete state, reconstruct a missing inventory from current defaults, or rebind/replace a protected Participant to silence qualification.
 
 ## Clarification request rejected without publication
 
@@ -257,4 +242,4 @@ Identical-operation replay returns the same rejection, not a corrected publicati
 An absent comment on the Issue or omitted history does not settle it, and a fresh request cannot bypass the fence.
 Use the existing [Human Handoff recovery procedure](../users/human-handoffs.md) when normal recovery cannot establish the earlier outcome.
 Unexpected tool errors and ambiguous commits are not rejection receipts and retain conservative recovery behavior.
-These contracts do not authorize production state edits or automatic reactivation of historical Work Items.
+These contracts do not authorize production state edits.

@@ -5,7 +5,7 @@
 **Status: implemented on main through delivery slices S1 to S11, and qualified on main on 2026-12-07 (CI run 47725125901 on 85f0311).**
 Phase one is qualified, and phase two may start, only when every gate in section 11.6 passes on main, including the Microsandbox gates on the authorized Linux/KVM qualification host.
 The delivery record and lifecycle acknowledgment audit are in the phase-one inventory; the remaining Option B debt is listed in section 13.
-Deployment requires the manual [execution platform cutover](../operators/upgrades.md#execution-platform-cutover-precondition).
+Deployment requires the manual execution platform cutover.
 
 This document remains the authoritative plan for the extraction, not a description of current behavior; use the [architecture overview](../contributors/architecture.md) and the decision log for that.
 The product direction and scope decisions identified as agreed below were confirmed by Mariusz in the planning conversation.

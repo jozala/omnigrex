@@ -2,14 +2,14 @@
 
 [Operator guide](README.md) · [Troubleshooting](troubleshooting.md)
 
-Logs are JSON on stdout and use your existing Docker collection route.
+Logs are JSON on stdout, so the Docker log collection of your host picks them up.
 Preserve JSON fields and keep domain IDs, trace/span IDs, diagnostic call IDs, and GitHub request IDs out of log stream labels.
 There is no direct OpenTelemetry log export or public metrics endpoint.
 
 ## Provider and subscription request failures
 
 `Agent Session observation` records with `kind=provider_request_failed` describe an observed failed model request, including native compaction and branch-summary requests; `kind=prompt_settled` records why the Agent Turn ended.
-These WARN records use the existing orchestrator stdout logging pipeline and survive Runtime Process cleanup.
+These WARN records go to the orchestrator's stdout and survive Runtime Process cleanup.
 Join them by `workflow_id`, `agent_participant_id`, `agent_session_id`, `agent_turn_id`, `execution_epoch`, and trace/span fields when available.
 `retry_of_turn_id` links a retried Turn to the earlier failed or interrupted Turn.
 The `runtime` field is a JSON object, with `selected_model` (the configured provider/model) and `provider_failure`:
@@ -46,14 +46,14 @@ For JSON orchestrator logs collected into a file:
 jq 'select(.agent_turn_id == "TURN-ID" and (.kind == "provider_request_failed" or .kind == "prompt_settled")) | {agent_turn_id, execution_epoch, failure_class, runtime, trace_id}' orchestrator.jsonl
 ```
 
-In Grafana/Loki, select your existing orchestrator stream and filter parsed fields, for example `{service_name="omnigrex"} | json | agent_turn_id="TURN-ID"` (adapt the stream label to your collector).
+In Grafana/Loki, select the orchestrator stream and filter parsed fields, for example `{service_name="omnigrex"} | json | agent_turn_id="TURN-ID"` (adapt the stream label to your collector).
 Do not make Turn IDs, attempt UUIDs, fingerprints, or other correlation values stream/metric labels.
 Recovery-owned interruptions may have no provider request observation, so follow their Turn and recovery logs instead of expecting a provider ID.
 A Turn that fails for an infrastructure cause is retried in the same Stage activation up to `OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT` times, 1 by default and at most 10, before its Work Item moves to Human Handoff with cause `TURN_FAILED`; a retry uses no Stage activation budget.
 Each retry logs the [coordinator warning](../observability/application.md) that names the retried Turn request, and its new Turn request records the one it retries, so the retried Turn's admitted mutations stay one operation lineage.
 A retry receives again all the human input that the Turns it retries received, such as the answers that continued a wait or a steering message.
 Set the limit to 0 to hand off at the first infrastructure failure; prompt failures, subscription quota, authentication, and configuration failures, prerequisite conflicts, and exhausted step budgets are never retried.
-Use the existing [authentication recovery procedure](provider-authentication.md#recover-access) for credential problems.
+Use the [authentication recovery procedure](provider-authentication.md#recover-access) for credential problems.
 
 Raw response bodies, arbitrary exception text/stacks, prompts, completions, tool payloads, credentials, cookie/authorization headers, and URLs/query strings are never part of this schema.
 Do not enable unrestricted SDK/HTTP debug logging or reproduce a paid request merely to obtain basic failure evidence.
@@ -71,8 +71,7 @@ Failed-exec and stdin-error events are logged even when the SDK receive call ret
 
 SDK error text is intentionally **not redacted** and can contain sensitive data, guest output, or configuration.
 Restrict access to these operator logs and inspect them before sharing.
-A TODO at the logging boundary tracks future sensitive-data prevention; returned errors remain sanitized for their existing callers.
-These JSON records reach Loki/Grafana through the existing Docker log collector, not a new exporter.
+These JSON records reach Loki/Grafana through the Docker log collector, not an exporter.
 Complete [native runtime log files](troubleshooting.md#retained-microsandbox-native-logs) remain host-local and are not forwarded to Grafana.
 
 ## Tracing
@@ -165,7 +164,7 @@ Exporter failures report safe categories without stopping Workflow processing.
 
 ### Telemetry SDK diagnostics
 
-`telemetry SDK failure` WARN records use the orchestrator's existing local JSON stdout route, not telemetry export.
+`telemetry SDK failure` WARN records use the orchestrator's local JSON stdout, not telemetry export.
 They remain available when the collector is unreachable; no debug payload logging is required.
 
 | Field | Meaning |
@@ -180,7 +179,7 @@ It does not establish an idle-timeout race or change exporter retries.
 `error_kind=partial_success, stage=response` describes an HTTP success response with partial rejection or a server warning, not a failed request; `rejected_items` can be zero when only a warning was returned.
 The exporters return such a response to the SDK as an export error, but the collector accepted the items it did not reject.
 The arbitrary server message is discarded.
-Durable-state observation failures still omit gauges and increment the existing failure counter; the local collection diagnostic adds no telemetry instruments.
+A failed observation of the durable state omits its gauges and increments the failure counter.
 
 The pinned Go HTTP exporters do not expose typed HTTP rejection status to this boundary.
 Such failures retain their known signal and `stage=export`, but `error_kind=unknown`; no `http_status` is emitted or inferred from the SDK's secret-bearing formatted error.
@@ -197,18 +196,17 @@ The records are not a reliable loss counter; do not correlate unknown reports to
 No URLs, headers, raw errors/stacks, response bodies, or telemetry content are included.
 Keep these fields out of metric/stream labels and use parsed JSON log queries instead.
 
-To investigate, select the existing orchestrator log stream and filter `msg="telemetry SDK failure"`, then examine `signal`, `stage`, and `error_kind`.
+To investigate, select the orchestrator log stream and filter `msg="telemetry SDK failure"`, then examine `signal`, `stage`, and `error_kind`.
 Check collector reachability and independently available collector diagnostics for unknown exports; do not enable unrestricted HTTP/SDK logging to recover status or remote text.
-After correcting the underlying configuration or collector problem, verify subsequent samples/spans arrive using the existing backend, since absence of warnings alone does not prove delivery.
+After correcting the underlying configuration or collector problem, verify subsequent samples/spans arrive in the backend, since absence of warnings alone does not prove delivery.
 These records do not stop Workflows, change Agent Turn outcomes, or automatically recover missing samples.
 
 ## Dashboards and alerts
 
-Use the [application observability contract](../observability/application.md) for instrument names, queue eligibility, semantics, series budget, dashboard/alert requirements, and pending live verification.
-The configurable coordinator exports `omnigrex.coordinator.attempts`, the latest Attempt of each Work Item by state, and `omnigrex.coordinator.handoffs`, its Human Handoffs by cause and Role.
+Use the [application observability contract](../observability/application.md) for instrument names, queue eligibility, semantics, series budget, and dashboard and alert requirements.
+Omnigrex exports `omnigrex.coordinator.attempts`, the latest Attempt of each Work Item by state, and `omnigrex.coordinator.handoffs`, its Human Handoffs by cause and Role.
 Watch the `HUMAN_HANDOFF` Attempts and the Human Handoff rate for work that waits for a human; the warning `a Work Item moved to Human Handoff; no Stage runs until a human resumes it` names the Work Item, which no metric attribute does.
 The `coordinator_results` and `coordinator_effects` pending categories show the coordinator's backlog of Turn results and effects.
-A dashboard or alert built on the legacy coordinator's series needs the replacements of the [legacy series mapping](../observability/application.md#legacy-coordinator-series).
 Its application series target is bounded; inspect actual backend translation and metadata before accepting a deployment.
 Configure log/trace navigation, no-data behavior, thresholds, and notifications in the deployment's own records.
 Application instrumentation tests do not establish successful live collector delivery or alert behavior.
@@ -219,29 +217,28 @@ Use the correlated per-Turn observations and settlement outcome described in the
 Summary-only entry is pressure, not a failure verdict.
 Use the [step-budget instruments](../observability/application.md#agent-turn-step-budget-metrics) to compare effective ceilings, complete usage distributions, and summary pressure.
 Keep partial/unknown usage separate and distinguish infrastructure endings from ordinary early completion.
-Delivery is best-effort live telemetry, not a historical usage ledger.
+Delivery is best-effort live telemetry, not a ledger of usage.
 
 ## Prompt, tool, and mounted-storage observations
 
-Use the [extended application contract](../observability/application.md#prompt-tool-and-storage-observations) for prompt-call boundaries, safe provenance, fixed tool layers, units, storage distributions, and the revised 2150-series target.
+Use the [extended application contract](../observability/application.md#prompt-tool-and-storage-observations) for prompt-call boundaries, safe provenance, fixed tool layers, units, storage distributions, and the 2150-series target.
 `caller_return` prompt samples do not confirm that guest execution stopped; `agent_turn.execute` still includes launch and finalization.
 Search correlated execution/launch completion logs for original Profile source identity, exact Runtime Profile/image, and configured versus effective model fields; do not promote these to stream/metric labels.
 
-Mounted-tree samples run in the existing background cache monitor cadence, including idle retained Participants, using configured orchestrator-visible workspace, runtime-state and mise roots on both supported backends.
+Mounted-tree samples run at the cadence of the background cache monitor, including idle retained Participants, using configured orchestrator-visible workspace, runtime-state and mise roots on both supported backends.
 No environment is created and no permission repair or cleanup is performed for collection.
 An inaccessible/unsafe root is unavailable; correct deployment mounts/ownership through the normal operator procedure rather than making the monitor chmod paths.
 Discovery continues across other healthy backing roots, and incomplete discovery does not prune undiscovered Participants' retained scan or warning state.
 Observe `storage.observations` by bounded status and treat absent exports as unknown, not zero usage/free space.
 Allocation and backing-filesystem histograms describe samples, not current totals, quotas, or exact snapshots; never sum shared capacity across Participants or repeated polls.
 There is no per-owner freshness/completeness ledger, and filesystem calls cannot be preempted despite scan deadlines.
-Existing tool-cache warnings retain their narrower threshold and suppression meaning; broader samples do not replace them or trigger eviction.
+Tool-cache warnings have a threshold of their own, and these samples trigger no eviction.
 Temporary `/tmp` and `/run/pi-agent` observations require the runtime companion; VM-root `/var/tmp`, host captures/native archives, and whole-host monitoring are excluded.
 
 After deployment configuration changes, use authorized backend inspection to confirm expected sample arrival and no-data handling; absence of telemetry warnings does not prove delivery.
 Client/native and server MCP counts have different boundaries and should not be merged as one population.
-Dashboard/live-acceptance and runtime-producer Work Items remain separate; this contract does not activate dashboards, alerts, or notifications.
 
-The [live runtime producer contract](../observability/application.md#live-runtime-producers) supplies best-effort terminal native/client tool samples and periodic temporary-filesystem statistics for newly qualified owned resources.
+The [live runtime producer contract](../observability/application.md#live-runtime-producers) supplies best-effort terminal native/client tool samples and periodic temporary-filesystem statistics .
 Retained Participants keep their exact images: absent native duration or temporary samples mean unavailable coverage, not zero usage.
 Tool failure flags do not identify cancellation or validation causes, and client/native duration excludes preflight, post-hooks and delivery.
 Keep these populations separate from admitted MCP server work, which may outlive client waiting.
@@ -250,4 +247,4 @@ Observe no-data with allowance for the approximately 60-second sampling and expo
 
 Optional filesystem delivery is also best-effort at the downstream sink boundary: rejection cannot fail the Turn, and a stalled callback does not delay settlement, cancellation or cleanup.
 At most one filesystem delivery is outstanding per connection; further samples are dropped until it returns, including across later Turns if a sink ignores its cancelled context.
-Critical and budget sink delivery keeps its existing failure semantics.
+This holds only for filesystem samples, and not for critical or budget events.

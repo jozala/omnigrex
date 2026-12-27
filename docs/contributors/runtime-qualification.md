@@ -21,7 +21,7 @@ Workflow/deployment qualification uses the selected golden image with the curren
 The controlled Workflow fixture adds only its test provider module to the selected image; its owned runtime files remain unchanged.
 The Workflow/recovery suites cover fresh Developer/Reviewer preparation and subsequent Turns with unchanged pins under the current orchestrator.
 The explicit candidate image/resource tests continue qualifying future runner edits separately.
-To advance production, qualify the new exact bundle, review the complete record change, and follow the [coordinated cutover](../operators/upgrades.md#runtime-profile-image-change).
+To advance production, qualify the new exact bundle, review the complete record change, and follow the [coordinated image change](../operators/upgrades.md#runtime-profile-image-change).
 Never synthesize a qualified digest or publish an image just to populate a compatibility matrix.
 
 ## Pi protocol diagnostic
@@ -62,7 +62,6 @@ Use the corresponding native backend arguments on Microsandbox.
 Configuration and auth travel over process transport rather than environment metadata; only selected fixture provider auth enters private tmpfs.
 `--sessions` verifies exact file-backed identity, fenced sequencing, and replay-before-human-prompt with temporary state and no durable Workflow records.
 Shared gates additionally test continuation across recreated environments and independent retained-state attachments; PostgreSQL tests verify reservation/admission separately.
-See [protocol evidence](../plans/2026-10-09-pi-protocol-adapter.md), [configuration evidence](../plans/2026-10-09-pi-configuration-and-mcp.md), and [Session evidence](../plans/2026-10-09-durable-pi-sessions.md).
 
 Automated protocol gates build/transfer their fixtures without client host mounts:
 
@@ -99,7 +98,7 @@ Only the RPC subscriber receives projected events; the real Session, extensions,
 
 `usage` is what the UI shows as usage and estimated cost ([decision 0112](../decisions/0112-store-model-usage-per-turn.md)).
 Only the event that finishes a call carries it, although Pi repeats the message in `turn_end` and `agent_end`.
-The projection is part of the Pi bundle, so a deployment reports no usage until a bundle that was built with it is [qualified](#qualify-an-unselected-bundle-before-adoption) and selected; a Turn on an earlier Agent Image runs as before and reports none.
+The projection is part of the Pi bundle, so a deployment reports no usage until a bundle that was built with it is [qualified](#qualify-an-unselected-bundle-before-adoption) and selected; a Turn on another Agent Image reports none.
 
 The orchestrator still bounds every JSONL record to 1 MiB and fails closed on malformed/oversized required records.
 Command responses are not filtered or re-correlated; production History Replay uses the separate bounded metadata operation, not native transcript-returning RPC queries.
@@ -107,10 +106,10 @@ Native transcript queries and unknown future events remain subject to the same o
 Diagnostics use closed-vocabulary runtime observations, never transcript bodies or new raw-event logging.
 An infrastructure protocol failure is not repaired by accepting a terminal intent without valid outcome evidence.
 
-New Runtime Profiles include the selected bundle's projection module in their owned-resource hash inventory.
-Historical inventories remain valid and retain their original behavior; release images still require both-backend qualification before deployment selection.
-That release gate is distinct from optional qualification of an installation's historical source image against a candidate.
-If long Turns fail on an old retained profile, inspect its selected runner/resources and qualify the replacement rather than increasing frame limits or changing settlement policy.
+Runtime Profiles include the selected bundle's projection module in their owned-resource hash inventory.
+A Participant keeps the inventory that it started with; release images require qualification on both backends before they are selected.
+That release gate is distinct from optional qualification of an installation's current image against a candidate.
+If long Turns fail on a retained profile, inspect its selected runner/resources and qualify the replacement rather than increasing frame limits or changing settlement policy.
 Run `node --test agent/pi/diagnostic/control-events.test.mjs agent/pi/diagnostic/temporary-filesystems.test.mjs` for the synthetic multi-megabyte projection boundary and the ordinary Go Pi tests for the real bounded-reader regression.
 The configuration gate also runs `control-rpc.test.mjs` against the pinned SDK for long normal/retry/error/cancel completion, correlated commands during streaming, stdout backpressure, EOF cleanup, and fresh-process continuation.
 The both-backend Session gate performs a multi-megabyte normal completion followed by fresh-environment continuation and bounded metadata replay.
@@ -126,11 +125,10 @@ Deterministic HTTP/SSE fixtures exercise native threshold summaries with queued 
 Successful cases reopen the same identity, retain prior append-order history, and verify current-deployment instruction authority.
 The same gate runs `compaction-compat.test.mjs` with controlled clocks to check strict timestamp separation, early timer wakeups, repeated summaries, and bounded continuation under frozen or rolled-back clocks.
 Native qualification also cancels a queued continuation during the compatibility wait; the Go adapter tests distinguish requested, confirmed cancellation from unsolicited flags and completion winning an abort race.
-The owned compatibility hook is a temporary Pi 1.4.0 workaround, not another compaction implementation; see [decision 0041](../decisions/0041-separate-pi-compaction-and-retry-timestamps.md).
+The owned compatibility hook is a temporary workaround, not another compaction implementation; see [decision 0041](../decisions/0041-separate-pi-compaction-and-retry-timestamps.md).
 The Go Pi tests cover actual event names, safe diagnostics, settlement only at `agent_settled`, cancellation across Pi's synthetic preflight error, and Turn-deadline-bounded prompt admission beyond the ordinary RPC timeout.
 Failure-boundary fixtures check that explicit overflow survives sanitization but ambiguous quota/authentication/transport errors do not become overflow.
 No live credentials or paid requests are used.
-Dedicated combined compaction/step-budget qualification belongs to [#130](https://github.com/jozala/omnigrex/issues/130); these standalone fixtures do not claim it passed.
 See [operator behavior and limitations](../operators/context-compaction.md).
 
 ## Live-provider smoke
@@ -198,25 +196,21 @@ They do not recreate the stable development stack or mutate external GitHub repo
 Docker orchestrator wrappers use the daemon socket, while Pi environments never receive it.
 Native wrappers use KVM and transferred image archives without a host Docker socket.
 Fixture images remain cached.
-See [Agent Turn evidence](../plans/2026-10-09-complete-pi-agent-turns.md) and [recovery evidence](../plans/2026-10-10-pi-failure-recovery.md).
 
 ## Source upgrade and production selection
 
 The checkout builds the Pi 1.10.0 candidate (`omnigrex/pi:1.10.0`) with Node 24.14.1.
 Production selects the exact qualified Pi 1.10.0 digest and captured inventory in `agent/pi/selected-bundle.json`.
-[Issue #301](https://github.com/jozala/omnigrex/issues/301) delivered source and regressions through #306; [Issue #319](https://github.com/jozala/omnigrex/issues/319) owns the separate production-selection change under [decision 0064](../decisions/0064-select-production-pi-bundle-explicitly.md).
-See the [selection evidence and remaining release gates](pi-1.10.0-selection.md) for the actual build, both backend receipts, and the distinction between pre-merge qualification and post-merge publication.
-Neither source merge nor candidate qualification alone completes production adoption.
+Under [decision 0064](../decisions/0064-select-production-pi-bundle-explicitly.md), a change of the source and a change of the selection are separate, so a merged or qualified candidate is not in production until it is selected.
 Ordinary deployment/Workflow gates use the selected exact image and inventory; candidate gates explicitly build checkout resources.
-Operators must provision the new Pi and matching repository images through the coordinated [upgrade procedure](../operators/upgrades.md#runtime-profile-image-change) before using this selection.
-Retain protected historical images and exact ledger contracts; this does not authorize Session migration or Participant rebinding.
+Operators provision a newly selected Pi image and matching repository images through the [image change procedure](../operators/upgrades.md#runtime-profile-image-change).
+Neither step migrates a Session or rebinds a Participant.
 
 ## Pi upgrade and state recovery qualification
 
 This optional gate qualifies source-to-candidate Session Continuation and History Replay on isolated copies, including separately restored archives.
-A [normal supported Pi image rollout](../operators/upgrades.md#normal-rollout-without-session-migration) creates independent Sessions for new Participants and requires neither this historical source-to-candidate evidence nor artifact import.
-Retained Participants keep their exact original image and contract; mandatory image/resource validation, historical-image availability, backup, backend provisioning, and repository doctor checks still apply.
-Read [upgrade evidence](../plans/2026-10-10-pi-upgrades-and-state-recovery.md) and [backend-scoped qualification policy](../decisions/0017-bind-pi-qualification-to-backend-contracts.md).
+An ordinary [image change](../operators/upgrades.md#runtime-profile-image-change) creates independent Sessions for new Participants and needs neither this evidence nor its import.
+See the [backend-scoped qualification policy](../decisions/0017-bind-pi-qualification-to-backend-contracts.md).
 
 ```sh
 mise run test-pi-upgrade
@@ -226,7 +220,7 @@ OMNIGREX_MICROSANDBOX_KVM_GID=<host-kvm-group> mise run test-pi-microsandbox-upg
 Fixture gates use controlled provider/MCP servers, private volumes, and independently built source/candidate inventories.
 The default upgrade gate uses the actual selected immutable baseline inventory against the explicit current-source candidate, with separate retained-R1 continuation and fresh-R2 Session probes.
 These candidate probes are isolated evidence, not authorization to admit R2 in production before a reviewed selection change.
-Set `OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE=candidate` explicitly to exercise the preserved exact Pi 1.4.0 package fixture (including arm64 local builds); this does not represent a supported historical production release.
+Set `OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE=candidate` explicitly to exercise the preserved exact Pi 1.4.0 package fixture (including arm64 local builds); it stands for no supported release.
 The explicit package fixture continues to test 1.4.0 -> 1.10.0 even after production selection advances.
 The selected-source version is read from the selected image, not assumed from the checkout.
 Synthetic aliases are test evidence and cannot emit deployment artifacts.
@@ -245,7 +239,7 @@ mise run test-pi-upgrade
 
 Use actual versions and the native task/KVM requirements for Microsandbox.
 The candidate must satisfy the owned golden-resource contract; a changed Node/resource contract needs explicit implementation and qualification.
-Supply the trusted canonical source contract whenever immutable fields differ from fixture defaults, including a historical 128-PID budget even when image/resources match.
+Supply the trusted canonical source contract whenever immutable fields differ from fixture defaults, also when image and resources match.
 It must bind the actual source image/platform and approved inventory.
 Source, candidate, and restored-source launches validate their own immutable inventories before prompting.
 
@@ -253,7 +247,7 @@ Only the controlled provider fixture is injected into execution; results identif
 The gate does not automatically pull them or use real credentials.
 Publication requires a complete pass, refuses overwrite, validates staged JSON or checksummed Session archives, and atomically writes mode-0600 output.
 Failed transfer/validation leaves no partial final artifact.
-Use version-2 backend-scoped results in the [operator upgrade procedure](../operators/upgrades.md#runtime-profile-image-change).
+Use version-2 backend-scoped results in the [import of compatibility results](../operators/upgrades.md#imported-compatibility-results).
 Evidence is direction-sensitive and scoped to exact image/platform and Runtime Profile contracts, state format, and backend family/contract version; a forward pass does not establish reverse rollback compatibility.
 Importing it records compatibility, not permission or machinery to migrate live Sessions, rebind Participants, convert state in place, or restore source state into a candidate-bound Participant.
 No supported command performs those operations.

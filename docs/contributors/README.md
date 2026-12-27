@@ -8,10 +8,9 @@ These guides concern Omnigrex's implementation rather than configuring another r
 - [Runtime qualification](runtime-qualification.md): protocol diagnostics, controlled Workflows, release images, and state recovery.
 - [Development image](development-image.md): build and promote Omnigrex's own agent environment.
 - [Architecture](architecture.md): components, boundaries, and design records.
+- [Publish a product release](releases.md): select qualified candidates, publish alphas, and promote without rebuilding.
 
 For deployment maintenance, use the authoritative [operator procedures](../operators/README.md).
 For accepted intent and delivery evidence, use the [plans index](../plans/README.md) and [decision log](../decisions/README.md).
 
 [Documentation hub](../README.md)
-
-- [Publish a product release](releases.md): select qualified candidates, publish alphas, and promote without rebuilding.

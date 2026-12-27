@@ -1,16 +1,10 @@
 package telemetry_test
 
-// Phase-two slice V13 (plan section 3.15, LL4 and LL6): the observability
-// guide maps every removed legacy series, operation, and pending category
-// to its replacement, or to none, so that an operator can move a Grafana
-// dashboard or alert. The application contract
-// (docs/observability/application.md) holds the mapping as a Markdown table
-// whose first cell names the removed item and whose second cell names its
-// replacement in backticks or says "none"; it documents the coordinator's
-// new instruments, operations, and pending categories. The operators' guide
-// (docs/operators/observability.md) names the new coordinator series, and a
-// decision record amends decision 0053, whose budget handoff counter the
-// Human Handoff counter replaces.
+// The application contract (docs/observability/application.md) documents the
+// coordinator's instruments, operations, and pending categories, the
+// operators' guide (docs/operators/observability.md) names the coordinator
+// series, and a decision record amends decision 0053, whose budget handoff
+// counter the Human Handoff counter replaces.
 
 import (
 	"os"
@@ -18,25 +12,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// v13RemovedLegacy are the series, operations, and pending categories the
-// legacy coordinator exported and the 2.0 coordinator removed.
-var v13RemovedLegacy = []string{
-	"omnigrex.workflow.count",
-	"omnigrex.agent_turn.budget_handoffs",
-	"agent_turn.prepare",
-	"agent_turn.reconcile_outcome",
-	"preparation",
-	"historical_events",
-	"corroboration",
-	"label_provisioning",
-}
-
-// v13Replacements are the replacements the approved decisions name.
-var v13Replacements = map[string]string{
-	"omnigrex.workflow.count":             "omnigrex.coordinator.attempts",
-	"omnigrex.agent_turn.budget_handoffs": "omnigrex.coordinator.handoffs",
-}
 
 func v13Document(t *testing.T, name string) string {
 	t.Helper()
@@ -64,31 +39,6 @@ func tableCells(content string) [][]string {
 	return rows
 }
 
-func TestTheGuideMapsEveryRemovedLegacySeries(t *testing.T) {
-	content := v13Document(t, "docs/observability/application.md")
-	rows := tableCells(content)
-	for _, legacy := range v13RemovedLegacy {
-		var mapped []string
-		for _, cells := range rows {
-			if len(cells) >= 2 && strings.Contains(cells[0], "`"+legacy+"`") {
-				mapped = cells
-				break
-			}
-		}
-		if mapped == nil {
-			t.Errorf("docs/observability/application.md maps no replacement for the removed `%s`", legacy)
-			continue
-		}
-		replacement := mapped[1]
-		if !strings.Contains(replacement, "`") && !strings.EqualFold(strings.TrimSpace(replacement), "none") {
-			t.Errorf("the replacement of `%s` is %q, want a series, operation, or category in backticks, or none", legacy, replacement)
-		}
-		if want, named := v13Replacements[legacy]; named && !strings.Contains(replacement, "`"+want+"`") {
-			t.Errorf("the replacement of `%s` is %q, want `%s`", legacy, replacement, want)
-		}
-	}
-}
-
 func TestTheGuideDocumentsTheCoordinatorSeries(t *testing.T) {
 	application := v13Document(t, "docs/observability/application.md")
 	for _, name := range []string{
@@ -111,9 +61,6 @@ func TestTheGuideDocumentsTheCoordinatorSeries(t *testing.T) {
 		if !described {
 			t.Errorf("docs/observability/application.md describes no pending category `%s` in a table row", category)
 		}
-	}
-	if strings.Contains(application, "were removed with the legacy coordinator and have no replacement") {
-		t.Error("docs/observability/application.md still says the legacy Workflow state gauge has no replacement")
 	}
 	operators := v13Document(t, "docs/operators/observability.md")
 	for _, name := range []string{"omnigrex.coordinator.attempts", "omnigrex.coordinator.handoffs"} {

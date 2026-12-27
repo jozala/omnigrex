@@ -13,7 +13,6 @@ Host-local [Microsandbox native log archives](troubleshooting.md#retained-micros
 The complete-volume backup below includes them automatically; supplemental Session exports exclude them.
 They can contain sensitive unredacted output and must receive the same access protection as other private retained data.
 They are protected Participant data, not disposable workspace cache.
-See the [workspace evidence contract](../plans/2026-10-08-location-independent-workspaces.md).
 
 Use the exact deployment `COMPOSE_FILE` and matching storage names throughout this procedure.
 Do not copy state while an Agent Turn is active.

@@ -27,11 +27,11 @@ Do not assume an unset binary default equals the value supplied by Compose.
 | `OMNIGREX_GITHUB_DEVELOPER_APP_ID`, `OMNIGREX_GITHUB_REVIEWER_APP_ID` | Distinct numeric App identities |
 | `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE` | Optional private absolute host path mounted for exact backend-scoped qualification results |
 
-A normal supported Pi image rollout without Session migration does not require `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE`.
+A change of the Pi image does not need `OMNIGREX_RUNTIME_PROFILE_COMPATIBILITY_RESULTS_FILE`.
 When configured, the artifact must match the exact target image/platform, Runtime Profile contract, and backend family/contract version; startup and doctor reject stale evidence.
-Clear an obsolete optional import setting or replace it with separately qualified matching results while preserving historical private artifacts and ledger evidence.
+Clear the setting when the image changes, or replace it with separately qualified matching results.
 Import records compatibility only, not Session migration or Participant rebinding authority.
-See [normal rollout and optional qualification](../operators/upgrades.md#runtime-profile-image-change).
+See [imported compatibility results](../operators/upgrades.md#imported-compatibility-results).
 
 See [release/image selection](../operators/installation.md), [App permissions](../operators/github-apps.md), and [secret placement](../operators/secrets.md).
 `OMNIGREX_DATABASE_PASSWORD_FILE`, App private-key files, webhook-secret file, and provider-credentials file identify Compose host secret sources.
@@ -109,12 +109,11 @@ It is missing, too, when Omnigrex recorded no open pull request for it: when the
 The page of a Work Item, at `/work-items/W-12` for W-12, holds its state, its Change Proposal, the last CI outcome, its description, its plan revisions, each to read in full, and a timeline of what people and agents said and of the starts and ends of the Attempts and Stages.
 Every text there, in the inbox, in the overview, and on the page "Usage" has `[REDACTED]` in place of a credential of the deployment, as the comments on a Linked Issue do.
 The database keeps what people wrote, and the questions, the summary, and the output of an agent, with such a credential in them, but the messages and Reviews of agents without it.
-The timeline has no entry for the start of a Stage and the end of an Attempt that happened before Omnigrex recorded these times, nor for the end of such a Stage.
 The overview tells the estimated cost of each Work Item, the page of a Work Item its tokens and cost by Stage, and the page "Usage" those of every repository and Work Item.
 The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription; a model without a price has tokens and no cost.
 Calls can be missing from these figures, and the log then says so: Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
 Omnigrex keeps these numbers forever, also after the retention removed the Agent Session.
-An Agent Image from before this version reports no usage, and neither does a Turn that ended before the upgrade.
+The figures stay empty with an Agent Image that does not [report usage](../operators/omnigrex-ui.md#usage-and-cost).
 An open page [updates by itself](#live-updates).
 The UI shows HTML in a Markdown text as text and an image as a link, and loads nothing from other sites.
 Omnigrex has no accounts: an authentication proxy, such as Authelia behind a reverse proxy, signs people in and passes who they are in the headers above.

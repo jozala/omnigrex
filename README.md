@@ -34,12 +34,12 @@ The platform underneath:
 - A generic MCP gateway with explicit grants, reusable GitHub and clarification capabilities, and `complete_stage`.
 - Repository-owned Agent Profiles, model selection, skills, and development environments.
 - Separate GitHub Apps for development and independent reviews.
-- Docker or Linux/KVM Microsandbox execution, with a Docker Compose control plane and a PostgreSQL ledger built from one clean schema baseline.
+- Docker or Linux/KVM Microsandbox execution, with a Docker Compose control plane and a PostgreSQL ledger.
 
-Omnigrex is in active early development toward its first dogfooding iteration.
-The current runtime is Pi, and only trusted repositories are supported.
+Omnigrex is in active early development, before its first stable release.
+The agents run on Pi, and only trusted repositories are supported.
 Docker provides container isolation; Microsandbox adds hardware isolation and supports guest Docker, Compose, and Testcontainers.
-The [operator requirements](docs/operators/requirements.md) explain credentials, host authority, supported platforms, and the fresh-installation baseline.
+The [operator requirements](docs/operators/requirements.md) explain credentials, host authority, and supported platforms.
 
 The broader [project vision](project-concept.md) includes capabilities beyond this implementation, such as additional agent Roles and adaptive Workflows.
 It is not a list of shipped features.
@@ -62,7 +62,7 @@ The [documentation hub](docs/README.md) provides audience-specific reading paths
 
 - [Users](docs/users/README.md): create work, follow it, answer agents, and handle human handoffs.
 - [Repository owners](docs/repository-owners/README.md): connect repositories and configure Agent Profiles, skills, and environments.
-- [Operators](docs/operators/README.md): install, monitor, back up, restore, and upgrade.
+- [Operators](docs/operators/README.md): install, monitor, back up, restore, and update.
 - [Contributors](docs/contributors/README.md): development, architecture, testing, and runtime qualification.
 - [Reference](docs/reference/README.md): repository configuration, deployment settings, and commands.
 

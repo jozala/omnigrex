@@ -4,7 +4,7 @@
 
 ## Create the team files
 
-Publish one Profile for each invoked Workflow Role as a direct lowercase `*.md` child of `.omnigrex/team/` on the default branch.
+Publish every Profile that a Stage of your Workflows names, each as a direct lowercase `*.md` child of `.omnigrex/team/` on the default branch.
 Development uses `DEVELOPER` and `REVIEWER`.
 Planning uses `PLANNER`, for the planning Stage of the [planned-development Workflow](planning-workflow.md), of the [new-Issue planning](new-issue-planning.md) template, or of your own Workflow Definition; see [planning](../users/planning.md).
 Starting Work Items from a Source Work Item uses `DISPATCHER`, for the `dispatch` Stage of the [milestone template](deliver-a-milestone.md) or a Stage of your own Workflow Definition whose outcomes are of kind `done`, `needs_human_input`, or `blocked` and whose agent calls `create_work_item` and reads the Work Items it started with `list_work_items`; see [Started Work Items](../reference/repository-configuration.md#started-work-items).
@@ -65,12 +65,12 @@ MCP authority is enforced separately from local permissions.
 
 ## Understand updates
 
-Profiles are loaded from the latest default-branch commit before each Agent Turn, with directory listing and every file pinned to that same commit.
+Every Turn reads its Profile at the default-branch commit that the Attempt started with, so a change counts from the next Attempt.
 A feature branch cannot replace the Reviewer Profile that reviews it.
 A file can move without changing identity if its front matter `name` remains unchanged.
 Every direct Markdown file is configuration, so do not put a README in `.omnigrex/team/`.
 
-An existing Agent Participant keeps its durable Profile identity and immutable Runtime Profile binding.
+An Agent Participant keeps its durable Profile identity and immutable Runtime Profile binding.
 A configuration change that conflicts with that binding never migrates its Session.
 Never put credentials or private endpoint secrets in a Profile.
 

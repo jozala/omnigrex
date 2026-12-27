@@ -1,7 +1,6 @@
 # Website
 
 The Astro homepage and Starlight documentation are one static website.
-The homepage is based on the original, untracked `site/index.html`; that file is not modified or published automatically.
 GitHub Actions validates Pull Requests and publishes relevant `main` changes through SSH after the production environment is configured.
 The homepage tells of the way through the shipped `planned-development` Workflow: a Work Item, a plan that a person approves, the implementation, a review, and the merge on GitHub.
 Keep it true to the [user guides](../docs/users/README.md), which describe what people do in detail.
@@ -38,7 +37,7 @@ The explicit additional pages are the documentation hub, `CONTEXT.md`, `CONTRIBU
 The allowlist lives in `scripts/publication.mjs`.
 New tracked pages in an approved section appear automatically; other directories require an explicit publication change.
 
-Plans, decisions, experiments, historical evidence, blog drafts, and local notes are not generated or search-indexed.
+Plans, decisions, experiments, blog drafts, and local notes are not generated or search-indexed.
 Website-maintenance guides such as `DEPLOYMENT.md` stay in `website/`, outside the published documentation allowlist.
 Links to repository files outside the publication allowlist point to GitHub and are labeled accordingly.
 The root README links to the homepage rather than becoming another generated page.
@@ -63,7 +62,7 @@ mise run check
 ```
 
 Website checks cover publication boundaries, title and anchor handling, Markdown and reference-style links, image paths, actual generated routes and assets, preserved homepage anchors, search output, and the analytics boundary.
-The normal application gate remains unchanged; the website check is separate.
+The website check is separate from the application gate.
 The workflow contract tests also cover required-check outcomes, build/export ordering, direct synchronization, and temporary SSH credential handling without contacting a server.
 Website CI also runs `TestWebsitePublicationWithRestrictedSSH` in a disposable Docker fixture with real SSH, rsync, and `rrsync`, without accessing production credentials or servers.
 It verifies publication, obsolete-file deletion, ignored legacy destination settings, symlink munging, and rejection of arbitrary commands, directory traversal, and downloads.
@@ -77,7 +76,7 @@ Deployment downloads the artifact by the ID returned by its successful build, in
 
 The change detector reuses the publication allowlist, includes website and workflow tooling, and conservatively includes image changes anywhere because published guides may reference them.
 Deleted or renamed public pages also trigger a build.
-Unrelated application changes and excluded historical Markdown skip the expensive build.
+Unrelated application changes and excluded Markdown skip the expensive build.
 Pull Request jobs do not access the production environment or its SSH credentials.
 
 Publication is one direct `rsync --delete` upload into the existing Apache document root.
