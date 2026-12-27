@@ -19,7 +19,7 @@ You may perform both responsibilities yourself.
 - [CI gate](../reference/ci-gate.md): a `github_checks` Stage that waits for the Change Proposal's checks before review.
 - [Started Work Items](../reference/started-work-items.md): a `DISPATCHER` Stage that creates Work Items and starts a Workflow on each, admitted by the started Workflow's `started_by`.
 - [Events to the Source Work Item](../reference/started-work-items.md#events-to-the-source-work-item): `to: source` events and `work_item.closed`, which wake a Dispatcher Stage that subscribes with `from: started`.
-- [Merge Stage](../reference/merge-stage.md): a `github_merge` Stage that merges the approved Change Proposal, and the approvals bypass it needs on a branch that requires approving reviews, which [Deliver a milestone](deliver-a-milestone.md#merge-into-a-branch-that-requires-approving-reviews) sets up step by step.
+- [Merge Stage](../reference/merge-stage.md): a `github_merge` Stage that merges the approved Change Proposal, and the approvals bypass it needs on a branch that requires approving reviews, which [Merge past required approvals](merge-past-required-approvals.md) sets up step by step.
 - [Publish Stage](../reference/publish-stage.md): a `repository_publish` Stage that writes an Omnigrex-held plan into the repository through a Side Pull Request.
 - [Repository configuration reference](../reference/repository-configuration.md): supported files, Agent Profiles, and provenance.
 - [Workflow reference](../reference/README.md#workflows): triggers, inputs, outcomes, and every kind of Stage.

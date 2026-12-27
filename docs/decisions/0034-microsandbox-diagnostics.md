@@ -40,5 +40,5 @@ This is not a guarantee of lossless live logging or deployment qualification.
 ## Links
 
 - [Failure that motivated the investigation](https://github.com/jozala/omnigrex/pull/105#issuecomment-6287892704)
-- [Operator diagnostics](../operators/troubleshooting.md#retained-microsandbox-native-logs)
+- [Operator diagnostics](../operators/microsandbox-logs.md)
 - [Retained-state authorization](0011-bind-retained-state-and-validate-offline-session-archives.md)

@@ -4,6 +4,20 @@
 
 A Dispatcher Stage starts Work Items with `create_work_item`: one call creates a Work Item in the same repository and starts a Workflow on it.
 The new Work Item is a Started Work Item, and the Work Item whose Dispatcher started it is its Source Work Item.
+
+```mermaid
+sequenceDiagram
+  participant D as Dispatcher Stage
+  participant O as Omnigrex
+  participant S as Started Work Item
+  D->>O: create_work_item
+  O->>S: create it, pin the plans, start its Workflow
+  S->>O: omnigrex_event with to: source
+  O->>D: activate the Stage that subscribes with from: started
+  S->>O: closed, by a person or after its merge
+  O->>D: work_item.closed
+```
+
 A Definition's optional top-level `started_by` lists what may start its Workflow:
 
 ```yaml

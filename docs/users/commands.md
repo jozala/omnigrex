@@ -47,7 +47,7 @@ An action runs the Stage that [declares it](../reference/workflow-triggers.md#de
 | `implement` | `planned-development` | The `development` Stage, which implements the plan in the description | [Implement the plan](planning.md#implement-the-plan) |
 | `replan` | `planned-development` | The `planning` Stage again, which reads your feedback and writes a new plan | [Give feedback and replan](planning.md#give-feedback-and-replan) |
 | `dispatch` | `milestone` | The `publish_plan` Stage, which publishes the milestone plan through a Side Pull Request and merges it, and then the Dispatcher, which starts the slices; the text after the command is guidance for the Dispatcher; it also wakes a completed milestone | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
-| `redesign` | `milestone` | The `design` Stage again, which reads your feedback and writes a new milestone plan; the next `dispatch` publishes it, unless [an acceptance comes in between](../repository-owners/deliver-a-milestone.md#a-redesign-around-the-acceptance) | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
+| `redesign` | `milestone` | The `design` Stage again, which reads your feedback and writes a new milestone plan; the next `dispatch` publishes it, unless [an acceptance comes in between](../repository-owners/milestone-templates.md#a-redesign-around-the-acceptance) | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
 
 The `development`, `planning`, and `slice` Workflows declare no actions.
 

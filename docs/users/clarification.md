@@ -92,6 +92,6 @@ It says nothing at all to people without write permission, to bots, and while no
 - The commands work on the Issue, and not on the Pull Request.
 
 When the label stays without a comment that asks something, GitHub did not take the comment, such as on a locked Issue.
-The questions are on the page of the Work Item; without the UI, ask your operator to look for the [mirroring failure](../observability/application.md).
+The questions are on the page of the Work Item; without the UI, ask your operator to look for the [mirroring failure](../reference/log-events.md#mirroring-to-github).
 
 The [command reference](../reference/commands.md#work-item-collaboration-commands) has the exact rules.

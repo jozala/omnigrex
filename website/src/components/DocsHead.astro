@@ -1,0 +1,32 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro';
+---
+
+<Default />
+<script>
+  // The bundled Mermaid loads only on a page with a diagram. A diagram that
+  // cannot be drawn keeps its source text.
+  const diagrams = [...document.querySelectorAll<HTMLElement>('pre.mermaid')]
+    .map(element => ({ element, source: element.textContent ?? '' }));
+
+  if (diagrams.length) {
+    const { default: mermaid } = await import('mermaid');
+    let drawing = 0;
+    const draw = async () => {
+      const theme = document.documentElement.dataset.theme === 'light' ? 'default' : 'dark';
+      mermaid.initialize({ startOnLoad: false, theme });
+      for (const { element, source } of diagrams) {
+        try {
+          const { svg } = await mermaid.render(`diagram-${drawing++}`, source);
+          element.innerHTML = svg;
+          element.dataset.drawn = '';
+        } catch (error) {
+          console.error('A diagram could not be drawn', error);
+        }
+      }
+    };
+    let drawn = draw();
+    new MutationObserver(() => { drawn = drawn.then(draw); })
+      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+</script>
