@@ -1,5 +1,5 @@
 version: 1
-image: ghcr.io/jozala/omnigrex/development@sha256:5bed3b008f2ac6cedc4749a356c5aa0d1e6c21db11e51bf4915753a3b7a5b1b4
+image: ghcr.io/jozala/omnigrex/development@sha256:d321b2a35e5ded6847e253e1862fb836f67c91684c311c6659da4f156ded6f3c
 platform: linux/amd64
 requirements:
   - hardware-isolation
