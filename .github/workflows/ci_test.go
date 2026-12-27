@@ -312,6 +312,54 @@ func TestCIRunsEveryPostgresScenario(t *testing.T) {
 	}
 }
 
+// TestPostgresScenariosSkipInMemorySubtests applies the skip pattern of
+// scripts/test-postgres-scenarios.sh with go test itself, because the order of
+// its alternatives decides whether a subtest is skipped.
+func TestPostgresScenariosSkipInMemorySubtests(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join(repositoryRoot(t), "scripts/test-postgres-scenarios.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	definitions := regexp.MustCompile(`(?m)^(memory|skip)=.*$`).FindAllString(string(script), -1)
+	if len(definitions) != 2 {
+		t.Fatalf("found the pattern definitions %q, want memory and skip", definitions)
+	}
+	pattern, err := exec.Command("sh", "-c", strings.Join(definitions, "\n")+"\nprintf %s \"$skip\"").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	source := `package sample
+
+import "testing"
+
+func nest(t *testing.T, depth int) {
+	t.Run("memory", func(t *testing.T) {})
+	t.Run("memory", func(t *testing.T) {})
+	t.Run("postgres", func(t *testing.T) {})
+	if depth < 5 {
+		t.Run("case", func(t *testing.T) { nest(t, depth+1) })
+	}
+}
+
+func TestSample(t *testing.T) { nest(t, 1) }
+`
+	for name, content := range map[string]string{"go.mod": "module sample\n", "sample_test.go": source} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "test", "-v", "-count=1", "-skip", string(pattern), ".")
+	cmd.Dir = dir
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	if strings.Contains(string(output), "/memory") || strings.Count(string(output), "=== RUN") != 1+5+4 {
+		t.Errorf("want every postgres subtest and no memory subtest, got\n%s", output)
+	}
+}
+
 func TestCIDocumentationContextChecksLinksInTheQualificationContext(t *testing.T) {
 	root := repositoryRoot(t)
 	dockerfile, err := os.ReadFile(filepath.Join(root, "agent/environments/omnigrex/Dockerfile"))

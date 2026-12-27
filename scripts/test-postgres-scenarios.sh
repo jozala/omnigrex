@@ -7,7 +7,9 @@ set -eu
 half="${1:-all}"
 [ "$#" -eq 0 ] || shift
 memory='^memory(#[0-9]+)?$'
-skip="//$memory|///$memory|////$memory|/////$memory|/$memory"
+# Shallowest first: Go takes the first alternative that matches a name so far,
+# and does not skip a name that only begins to match it.
+skip="/$memory|//$memory|///$memory|////$memory|/////$memory"
 first='^Test[A-C]'
 case "$half" in
   all) set -- -skip "$skip" "$@" ;;
