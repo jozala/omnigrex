@@ -208,6 +208,7 @@ test('a text stays when its action is not offered any more', async ({ page }) =>
   const unavailable = 'the Code Host cannot be read, so the actions of the Workflow are missing here.';
   await answer(page, { pages: [page1('closed')], actions: { 'W-1': { actions: [reopen], unavailable } } });
   await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
   await expect(page.getByText(unavailable)).toBeVisible();
   await expect(page.getByRole('button', { name: 'polish' })).toBeDisabled();
   await expect(page.getByRole('textbox', { name: /polish/ })).toHaveValue('Mention the licence.');
@@ -245,12 +246,17 @@ test('an outcome takes the focus when the button goes, and nobody is disturbed w
     page.waitForResponse('**/api/work-items/W-1/actions'),
   ]);
   await page.getByRole('button', { name: 'Close' }).evaluate((button: HTMLElement) => button.click());
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Close Work Item', exact: true })
+    .evaluate((button: HTMLElement) => button.click());
   const done = page.getByRole('status').filter({ hasText: 'Done, by Ann Nowak.' });
   await expect(done).toBeVisible();
   await readAgain;
   await expect(text).toBeFocused();
   await answer(page, { pages: [page1('closed')], actions: { 'W-1': { actions: [reopen] } } });
   await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Close' })).toHaveCount(0);
   await expect(done).toBeFocused();
 });
@@ -294,6 +300,7 @@ test('a page that cannot be read again keeps what it shows and what the person w
     route.fulfill({ status: 500, json: { error: 'Omnigrex could not read this.' } satisfies Schemas['Error'] }),
   );
   await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'The page may be out of date' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'What you can do now is not known' })).toBeVisible();
   await expect(page.getByText('Which file?')).toBeVisible();
@@ -384,6 +391,7 @@ test('a Review that a person began is of the commit that they saw, also while no
   const unknown = { actions: [reopen], review_unavailable: 'the Code Host cannot be reached now. Try again later.' };
   await answer(page, { pages: [page1('closed')], actions: { 'W-1': unknown } });
   await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
   await expect(page.getByText(unknown.review_unavailable)).toBeVisible();
   await page.getByRole('button', { name: 'Submit the Review' }).click();
   await expect.poll(() => writes[1]?.body).toMatchObject({ verdict: 'approved', commit: began });
@@ -568,7 +576,10 @@ test('after the merge nothing that waits is said to start behind a question, or 
 test('an action that goes after the merge says that it is not offered, and not the merge', async ({ page }) => {
   const shows = (...actions: Schemas['Action'][]) =>
     answer(page, { pages: [page1('idle')], actions: { 'W-1': { actions: [...actions, close] } } });
-  const readAgain = () => page.getByRole('button', { name: 'Close' }).click();
+  const readAgain = async () => {
+    await page.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
+  };
   const optional = { ...polish, input: 'optional' as const };
   await shows(optional);
   await answerWrites(page, accepted, accepted);
@@ -594,6 +605,7 @@ test('a closed Work Item offers no Review, and one that a person began says that
   await expect(form).not.toContainText('closed');
   await answer(page, { pages: [page1('closed')], actions: { 'W-1': { ...list, actions: [reopen] } } });
   await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
   await expect(form).toContainText('The Work Item is closed, so no agent works on this Review until it is reopened.');
   await expect(text).toHaveValue('Greet them by name.');
 
