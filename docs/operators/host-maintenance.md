@@ -8,7 +8,8 @@ Run the commands in the `deploy` directory of the installation.
 ## Before you stop anything
 
 A stop interrupts the agents that work at this moment.
-Omnigrex runs an interrupted Turn again once, or as often as [`OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT`](../reference/deployment-configuration.md#runtime-and-maintenance-budgets) says; otherwise its Work Item moves to [Human Handoff](../users/human-handoffs.md), and a person resumes it.
+Omnigrex then runs the interrupted Turn again, or moves its Work Item to [Human Handoff](../users/human-handoffs.md), from which a person resumes it.
+Either way, an agent may repeat part of its work, which costs tokens.
 So choose a time when the overview of the UI shows no Work Item as **Running**.
 Work that waits for an answer, is idle, or is in Human Handoff is not affected.
 
