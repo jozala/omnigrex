@@ -76,6 +76,8 @@ func (store *Store) SealCapture(ctx context.Context, ref execution.CaptureRef) e
 	// locks retain that identity through commit without changing Workflow state.
 	// A lease, mutation-admission state, or execution reservation is not evidence
 	// of the durable Participant/Session/Turn/Runtime Profile binding.
+	// PostgreSQL locks in the order that FOR SHARE names, which is that of
+	// lockHierarchy and lockAgentTurn: any other deadlocks with a Turn's heartbeat.
 	key := ref.Request.Workspace.Key
 	var turnID string
 	err = tx.QueryRow(ctx, `
@@ -91,7 +93,7 @@ WHERE turn.id = $1 AND turn.execution_epoch = $2
    AND session.runtime_profile_content_sha256 = participant.runtime_profile_content_sha256
    AND session.runtime_image_digest = participant.runtime_image_digest
    AND session.runtime_state_path = participant.runtime_state_path
-FOR SHARE OF turn, session, participant`, key.AgentTurnID, key.ExecutionEpoch, key.AgentSessionID, key.AssignmentID,
+FOR SHARE OF participant, session, turn`, key.AgentTurnID, key.ExecutionEpoch, key.AgentSessionID, key.AssignmentID,
 		key.RuntimeProfileName, key.RuntimeProfileVersion).Scan(&turnID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return execution.ErrConflict

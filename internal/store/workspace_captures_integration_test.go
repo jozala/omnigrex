@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -372,4 +373,40 @@ func workspaceLedgerArchive(t *testing.T, content string) []byte {
 		t.Fatal(err)
 	}
 	return archive.Bytes()
+}
+
+// A Turn's heartbeat runs while its publication seals the workspace capture, so
+// both must lock the Participant, the Session, and the Turn in the same order.
+func TestWorkspaceCaptureSealsWhileTheTurnsHeartbeatRuns(t *testing.T) {
+	databases, pool := openPhaseFiveStores(t, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ref, lease := workspaceLedgerFixture(t, databases[0], pool, 1706)
+	ref.SHA256 = strings.Repeat("ab", 32)
+	sealed, heartbeat := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			if _, err := databases[1].RefreshAgentTurnLease(ctx, lease, time.Minute); err != nil {
+				heartbeat <- err
+				return
+			}
+			select {
+			case <-sealed:
+				heartbeat <- nil
+				return
+			default:
+			}
+		}
+	}()
+	for operation := range 500 {
+		ref.Request.OperationID = fmt.Sprintf("publication-%d", operation)
+		if err := databases[0].SealCapture(ctx, ref); err != nil {
+			t.Errorf("seal %d while heartbeats run: %v", operation, err)
+			break
+		}
+	}
+	close(sealed)
+	if err := <-heartbeat; err != nil {
+		t.Errorf("heartbeat while captures are sealed: %v", err)
+	}
 }
