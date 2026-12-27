@@ -17,6 +17,9 @@ Read the minimum repository context needed for the change.
 
 - `cmd/omnigrex/` - process entry point.
 - `internal/` - Go implementation: `config`, `store`, `coordinator`, `provider/github`, `github`, `turnexecution`, `runtime/`, `mcp`, `collaboration`, `workspace`, `doctor`, `deployment`, plus supporting packages.
+- `internal/ui/` - the UI's listener: serves the web application and its REST API.
+- `ui/` - the web application (React and TypeScript).
+- `api/openapi.yaml` - the contract of the REST API, from which the web application's client is generated.
 - `internal/store/migrations/` - forward-only embedded PostgreSQL migrations, starting from one clean baseline.
 - `agent/pi/` - common non-root Pi Runtime Process image, owned runner, MCP extension, and qualification fixtures.
 - `.omnigrex/team/` - repository Agent Profiles (one per Workflow Role).
