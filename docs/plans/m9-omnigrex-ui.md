@@ -2,7 +2,18 @@
 
 ## Document status
 
-**Status: in delivery; implementation was authorized on 2026-12-24.**
+**Status: delivered on the integration branch `native-work-items` and qualified there at cba86646 on 2026-12-27; not yet on `main`, which it reaches together with M8 (UI-Q54).**
+Implementation was authorized on 2026-12-24.
+The slices were merged as U1 (#347), U2 (#348), U3 (#350), U4 (#349), U5 (#351), U6 (#353), U7 (#352), and U8 (#354).
+The qualification brought four corrections: a request for changes starts the Developer in the shipped Workflows (#355), a write finishes after the person leaves the page (#356), agents read why Omnigrex refused a call (#357), and an earlier publication counts until an outcome reported it (#358).
+CI passed on every pull request, and the last one had the same tree as cba86646.
+On a Linux/amd64 host with KVM, `mise run check`, `mise run test-integration`, `mise run test-microsandbox`, the Pi integration, workflow, recovery, and bundle requalification gates, `mise run test-pi-upgrade` in bundle mode, and `mise run test-compose` passed at cba86646.
+The Pi workflow gate failed there once and passed on its second run: one `publish_changes` call failed, Omnigrex logged no reason, and 127 further publications in repeated runs, some under load, did not reproduce it, so the cause is unknown.
+On macOS, the lint, documentation, website, and UI gates, the browser suite, and the Go tests that need no Docker passed at cba86646, except those of `internal/workspace`, which fail there without M9 too.
+A trial installation with an empty database, a private repository, two GitHub Apps, and a live provider took five Work Items from GitHub and from the UI to an approved Change Proposal, and one of them to its merge.
+Its last version had the code of cba86646, and it used an agent image built from the branch, because the selected production bundle reports no usage and shows agents no refusal texts yet.
+The installation has been removed, and nobody has run the [upgrade](../operators/upgrades.md#upgrade-to-the-release-that-brings-the-ui) on an existing one yet.
+The amendments of decisions 0111 and 0112 and of the earlier decisions that they change, and decision 0114, record the choices made during the slices and the trial.
 Mariusz settled the design from 2026-12-21 to 2026-12-23 in the [design record](native-work-items-and-ui-design-record.md), which M9 shares with [M8, native Work Items](m8-native-work-items.md); this document cites it as "(UI-Q12)".
 The record states every approved clause, and this plan never narrows one.
 M9 starts after M8 is qualified, and it is the first version that people use after the current one (UI-Q49).
