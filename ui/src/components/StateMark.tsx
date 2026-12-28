@@ -14,12 +14,12 @@ import { needsNoAnswer } from '../facts';
 import { states } from '../states';
 import { cn } from './cn';
 
-type Look = { icon: LucideIcon; colour: string };
+type Look = { icon: LucideIcon; colour: string; name: string };
 
 const quiet = 'text-muted-foreground';
 
 /** Only what needs a person, went well, or works has a colour (RD-6). */
-const looks: Partial<Record<WorkItemState, Look>> = {
+const looks: Partial<Record<WorkItemState, Omit<Look, 'name'>>> = {
   running: { icon: LoaderCircle, colour: 'text-primary' },
   waiting_for_input: { icon: CircleQuestionMark, colour: 'text-attention' },
   idle: { icon: Signpost, colour: 'text-attention' },
@@ -27,31 +27,36 @@ const looks: Partial<Record<WorkItemState, Look>> = {
   completed: { icon: CircleCheck, colour: 'text-success' },
 };
 
-function lookOf({ state, merged, stage_waits }: WorkItem): Look {
-  if (merged) {
-    return { icon: GitMerge, colour: quiet };
+/**
+ * How the state of a Work Item looks, and what it is called. `answered` says that somebody answered what it waits for, so
+ * that it needs nobody.
+ */
+export function lookOf(of: WorkItem, answered = false): Look {
+  const name = states[of.state].label;
+  if (of.merged) {
+    return { icon: GitMerge, colour: quiet, name: needsNoAnswer(of) ? 'No answer needed' : name };
   }
-  if (stage_waits?.for === 'free_agent') {
-    return { icon: Clock, colour: quiet };
+  if (answered) {
+    return { icon: Clock, colour: quiet, name: 'Question answered' };
   }
-  return looks[state] ?? { icon: Circle, colour: quiet };
+  if (of.stage_waits?.for === 'free_agent') {
+    return { icon: Clock, colour: quiet, name };
+  }
+  return { icon: Circle, colour: quiet, ...looks[of.state], name };
 }
 
-/** The words for the state of a Work Item. */
-export const stateName = (of: WorkItem) => (needsNoAnswer(of) ? 'No answer needed' : states[of.state].label);
-
-/** The icon of the state of a Work Item, for where words beside it tell the state. */
-export function StateIcon({ of, className }: { of: WorkItem; className?: string }) {
-  const { icon: Icon, colour } = lookOf(of);
+/** The icon of a look, for where words beside it tell the state. */
+export function StateIcon({ look: { icon: Icon, colour }, className }: { look: Look; className?: string }) {
   return <Icon className={cn('size-4.5 shrink-0', colour, className)} />;
 }
 
 /** The state of a Work Item, as an icon with words. */
 export function StateMark({ of, className }: { of: WorkItem; className?: string }) {
+  const look = lookOf(of);
   return (
-    <span className={cn('inline-flex items-center gap-2 font-semibold', lookOf(of).colour, className)}>
-      <StateIcon of={of} />
-      {stateName(of)}
+    <span className={cn('inline-flex items-center gap-2 font-semibold', look.colour, className)}>
+      <StateIcon look={look} />
+      {look.name}
     </span>
   );
 }

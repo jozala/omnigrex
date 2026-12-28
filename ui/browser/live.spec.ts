@@ -312,7 +312,7 @@ test('an update keeps the filters of Home', async ({ page, events }) => {
 for (const { place, path, api, most } of [
   // It adds up every model call, so it is read at most every few seconds.
   { place: 'what runs', path: '/', api: '/api/work-items', most: 5 },
-  { place: 'what needs a person', path: '/', api: '/api/inbox', most: 9 },
+  { place: 'what needs a person', path: '/', api: '/api/inbox', most: 5 },
   { place: 'the page of a Work Item', path: '/work-items/W-3', api: pagePath, most: 9 },
 ]) {
   test(`many events are few reads of ${place}`, async ({ page, events }) => {

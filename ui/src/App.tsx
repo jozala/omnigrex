@@ -28,7 +28,8 @@ export function App() {
   }
   // The navigation counts them on every page. Home shows the same ones, unless it shows only those of the person.
   const waiting = useCurrent('waiting', (signal) => api.GET('/api/inbox', { signal }), {
-    pause: 2000,
+    // As long as that of the active Work Items, so that a change reaches both lists of Home together.
+    pause: 3000,
     version: asked.version,
     aside: page !== undefined || mine,
   });

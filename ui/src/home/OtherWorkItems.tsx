@@ -4,7 +4,7 @@ import { NativeSelect } from '../components/ui/native-select';
 import { states } from '../states';
 import type { Loaded } from '../useLoaded';
 import { type Filters, narrow, type Order, type OtherState, orders, otherStates, sorted } from './filters';
-import { box, Listed, whyEmpty } from './Part';
+import { box, Listed, Title, whyEmpty } from './Part';
 
 type Props = {
   others: Loaded<unknown>;
@@ -76,12 +76,7 @@ export function OtherWorkItems({ others, workItems, filters, change }: Props) {
                   key={item.reference}
                   className="flex flex-col gap-x-6 gap-y-1 border-b border-border px-4 py-3 last:border-b-0 md:flex-row md:justify-between md:px-5"
                 >
-                  <a
-                    href={`/work-items/${item.reference}`}
-                    className="font-semibold text-foreground hover:underline max-md:-my-3 max-md:py-3"
-                  >
-                    {item.title}
-                  </a>{' '}
+                  <Title of={item} />{' '}
                   <span className="text-muted-foreground">
                     {item.reference} in {item.repository}
                   </span>

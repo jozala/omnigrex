@@ -1,17 +1,17 @@
 import { type ReactNode, useSyncExternalStore } from 'react';
 import type { RunningTurn, WorkItem } from '../api/client';
 import { ExternalLink } from '../components/ExternalLink';
-import { StateIcon, stateName } from '../components/StateMark';
+import { lookOf, StateIcon } from '../components/StateMark';
 import { elapsed } from '../elapsed';
 import { Started } from '../facts';
 import { Activity } from '../live/Activity';
 import { useRunningTurns } from '../live/useCurrent';
 import type { Loaded } from '../useLoaded';
-import { box, Listed, PartHeading, whyEmpty } from './Part';
+import { box, finger, Listed, PartHeading, Title, whyEmpty } from './Part';
 
 type Props = {
   active: Loaded<unknown>;
-  /** Whether Omnigrex told what needs a person. Otherwise the active Work Items that do are here, too. */
+  /** Whether it is known what needs a person now. Otherwise the active Work Items that do can be here, too. */
   inboxKnown: boolean;
   workItems: WorkItem[];
   /** Those that the filters leave. */
@@ -35,9 +35,15 @@ const useRoomy = () =>
 export function Running({ active, inboxKnown, workItems, shown, now }: Props) {
   const turnsOf = useRunningTurns();
   const table = useRoomy();
-  const doing = (item: WorkItem) => (
-    <Doing item={item} turns={turnsOf(item.reference)} inboxKnown={inboxKnown} now={now} />
-  );
+  const rows = shown.map((item) => {
+    // One that still waits for an answer would be under "Needs you".
+    const look = lookOf(item, inboxKnown && item.state === 'waiting_for_input');
+    return {
+      item,
+      icon: <StateIcon look={look} className="mt-0.5" />,
+      doing: <Doing item={item} name={look.name} turns={turnsOf(item.reference)} now={now} />,
+    };
+  });
   return (
     <section aria-labelledby="running" className="flex flex-col gap-3">
       <PartHeading id="running" count={active.status === 'loading' ? 0 : shown.length}>
@@ -48,26 +54,21 @@ export function Running({ active, inboxKnown, workItems, shown, now }: Props) {
         what="The active Work Items"
         empty={whyEmpty(shown, workItems.length, 'No Work Item is running.')}
       >
-        {table ? (
-          <Table workItems={shown} doing={doing} now={now} />
-        ) : (
-          <List workItems={shown} doing={doing} now={now} />
-        )}
+        {table ? <Table rows={rows} now={now} /> : <List rows={rows} now={now} />}
       </Listed>
     </section>
   );
 }
 
-type DoingProps = { item: WorkItem; turns: RunningTurn[]; inboxKnown: boolean; now: number };
+type DoingProps = { item: WorkItem; name: string; turns: RunningTurn[]; now: number };
 
 /** What the agent does, or else why none works (RD-12). */
-function Doing({ item, turns, inboxKnown, now }: DoingProps) {
+function Doing({ item, name, turns, now }: DoingProps) {
   if (turns.length > 0) {
     return <Activity turns={turns} stage={item.active_stage} />;
   }
   if (item.state !== 'running') {
-    // One that still waits for an answer would be under "Needs you".
-    return item.state === 'waiting_for_input' && !item.merged && inboxKnown ? 'Question answered' : stateName(item);
+    return name;
   }
   if (!item.stage_waits) {
     return null;
@@ -76,9 +77,9 @@ function Doing({ item, turns, inboxKnown, now }: DoingProps) {
   return `Waiting for ${what === 'checks' ? 'CI' : 'a free agent'}${since ? `, ${elapsed(Date.parse(since), now)}` : ''}`;
 }
 
-type ShownProps = { workItems: WorkItem[]; doing: (item: WorkItem) => ReactNode; now: number };
+type ShownProps = { rows: { item: WorkItem; icon: ReactNode; doing: ReactNode }[]; now: number };
 
-function Table({ workItems, doing, now }: ShownProps) {
+function Table({ rows, now }: ShownProps) {
   const heading = 'px-5 py-2.5 font-medium text-muted-foreground';
   const cell = 'border-t border-border px-5 py-3.5 align-top font-normal';
   return (
@@ -101,11 +102,11 @@ function Table({ workItems, doing, now }: ShownProps) {
           </tr>
         </thead>
         <tbody>
-          {workItems.map((item) => (
+          {rows.map(({ item, icon, doing }) => (
             <tr key={item.reference}>
               <th scope="row" className={`${cell} text-start`}>
                 <div className="flex gap-3">
-                  <StateIcon of={item} className="mt-0.5" />
+                  {icon}
                   <div className="min-w-0">
                     <Title of={item} />
                     <p className="text-muted-foreground">
@@ -115,11 +116,11 @@ function Table({ workItems, doing, now }: ShownProps) {
                 </div>
               </th>
               <td className={cell}>
-                {item.active_stage} <div className="text-muted-foreground">{doing(item)}</div>
+                {item.active_stage} <div className="text-muted-foreground">{doing}</div>
               </td>
               <td className={cell}>
                 {item.change_proposal ? (
-                  <ExternalLink href={item.change_proposal.url} className="text-primary hover:underline">
+                  <ExternalLink href={item.change_proposal.url} className={`${finger} text-primary hover:underline`}>
                     {item.change_proposal.name}
                   </ExternalLink>
                 ) : (
@@ -137,12 +138,12 @@ function Table({ workItems, doing, now }: ShownProps) {
   );
 }
 
-function List({ workItems, doing, now }: ShownProps) {
+function List({ rows, now }: ShownProps) {
   return (
     <ul className={box}>
-      {workItems.map((item) => (
+      {rows.map(({ item, icon, doing }) => (
         <li key={item.reference} className="flex gap-3 border-b border-border px-4 py-3.5 last:border-b-0">
-          <StateIcon of={item} className="mt-0.5" />
+          {icon}
           <div className="flex min-w-0 flex-col gap-1">
             <Title of={item} />
             <p className="text-muted-foreground">
@@ -154,13 +155,13 @@ function List({ workItems, doing, now }: ShownProps) {
               )}
             </p>
             <div className="flex flex-wrap gap-x-2">
-              <span className="font-semibold">{item.active_stage}</span>{' '}
-              <div className="text-muted-foreground">{doing(item)}</div>
+              {item.active_stage && <span className="font-semibold">{item.active_stage}</span>}{' '}
+              <div className="text-muted-foreground">{doing}</div>
             </div>
             <p className="flex flex-wrap gap-x-3 text-muted-foreground">
               <span>{item.repository}</span>{' '}
               {item.change_proposal && (
-                <ExternalLink href={item.change_proposal.url} className="-my-3 py-3 text-primary hover:underline">
+                <ExternalLink href={item.change_proposal.url} className={`${finger} text-primary hover:underline`}>
                   {item.change_proposal.name}
                 </ExternalLink>
               )}
@@ -169,16 +170,5 @@ function List({ workItems, doing, now }: ShownProps) {
         </li>
       ))}
     </ul>
-  );
-}
-
-function Title({ of: { reference, title } }: { of: WorkItem }) {
-  return (
-    <a
-      href={`/work-items/${reference}`}
-      className="font-semibold text-foreground hover:underline max-lg:-my-3 max-lg:py-3"
-    >
-      {title}
-    </a>
   );
 }

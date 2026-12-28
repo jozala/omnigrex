@@ -1,4 +1,4 @@
-import { createContext, type JSX, useContext, useId } from 'react';
+import { createContext, type JSX, memo, useContext, useId } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -108,11 +108,14 @@ export function Markdown({ text, under = 2, file = false }: Props) {
 
 const words: Components = { img: ({ alt }) => alt };
 
-/** The words of a Markdown text, with those of its images, and without its signs and its form. */
-export function Words({ text }: { text: string }) {
+/**
+ * The words of a Markdown text, with those of its images, and without its signs and its form. It parses the text again
+ * only when that changes, and not whenever the time beside it goes on.
+ */
+export const Words = memo(function Words({ text }: { text: string }) {
   return (
     <ReactMarkdown remarkPlugins={[remarkGfm]} components={words} allowedElements={['img']} unwrapDisallowed>
       {text}
     </ReactMarkdown>
   );
-}
+});

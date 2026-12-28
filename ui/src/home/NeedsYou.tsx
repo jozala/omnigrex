@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import type { InboxEntry, TimelineEntry, WorkItem } from '../api/client';
+import type { InboxEntry, TimelineEntry, WorkItem, WorkItemState } from '../api/client';
 import { ExternalLink } from '../components/ExternalLink';
 import { StateMark } from '../components/StateMark';
 import { buttonVariants } from '../components/ui/button';
@@ -7,7 +7,7 @@ import { elapsed } from '../elapsed';
 import { Words } from '../Markdown';
 import type { Loaded } from '../useLoaded';
 import { type Filters, narrow } from './filters';
-import { box, Listed, PartHeading, whyEmpty } from './Part';
+import { box, Listed, PartHeading, Title, whyEmpty } from './Part';
 
 type Props = {
   needs: Loaded<unknown>;
@@ -49,7 +49,8 @@ export function NeedsYou({ needs, entries, filters, change, now }: Props) {
 }
 
 function Waiting({ entry: { work_item: item, needed }, now }: { entry: InboxEntry; now: number }) {
-  const since = needed[0]?.at;
+  // As the order of the inbox has it (`InboxItem.since`).
+  const since = needed[0]?.at ?? item.started_at;
   const { page, button } = leadsTo(item, needed);
   const toMerge = item.state === 'completed' && !item.merged && item.change_proposal;
   return (
@@ -68,9 +69,7 @@ function Waiting({ entry: { work_item: item, needed }, now }: { entry: InboxEntr
           )}
         </p>
         <h3 className="text-base font-semibold">
-          <a href={page} className="text-foreground hover:underline max-md:py-2.5">
-            {item.title}
-          </a>
+          <Title of={item} page={page} />
         </h3>
         <p className="line-clamp-2 text-muted-foreground">
           <Asked of={item} needed={needed} />
@@ -105,6 +104,13 @@ function leadsTo({ reference, state, merged }: WorkItem, needed: TimelineEntry[]
   }
 }
 
+/** What a person does about a Work Item of which no entry of the timeline tells more. */
+const untold: Partial<Record<WorkItemState, string>> = {
+  waiting_for_input: 'An agent asked a question. Answer it, so that the work goes on.',
+  idle: 'Nothing runs now. Choose how the work goes on.',
+  human_handoff: 'The work stopped. Look at the reason, and resume it.',
+};
+
 /** What a person has to do comes first, since only two lines are shown. */
 function Asked({ of: item, needed }: { of: WorkItem; needed: TimelineEntry[] }) {
   if (item.merged) {
@@ -114,15 +120,16 @@ function Asked({ of: item, needed }: { of: WorkItem; needed: TimelineEntry[] }) 
     <>
       {/* A completed one needs a person only while its Change Proposal is open. */}
       {item.state === 'completed' && `A person now merges ${item.change_proposal?.name ?? 'the Change Proposal'}. `}
+      {needed.length === 0 && untold[item.state]}
       {needed.map(({ cause, text, questions = [] }, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: an entry has no ID, and none moves.
         <Fragment key={index}>
-          {cause} {text && <Words text={text} />}{' '}
           {questions.map((question) => (
             <Fragment key={question.id}>
               <Words text={question.text} />{' '}
             </Fragment>
           ))}
+          {cause} {text && <Words text={text} />}{' '}
         </Fragment>
       ))}
     </>

@@ -27,7 +27,7 @@ When Omnigrex cannot count them, the last number stays, if there was one, and th
 | Other Work Items | The Work Items in one state: closed, completed, cancelled, dormant, or not started | By the number of the reference, the newest or the oldest first, or by title |
 
 "Running" waits for the inbox, because only this tells which active Work Items need nobody.
-When Omnigrex cannot read the inbox, "Running" shows every active Work Item with its state.
+While the last read of the inbox failed, "Running" shows every active Work Item with its state, except those that "Needs you" still shows.
 
 The address of Home keeps what a person chose:
 
@@ -82,8 +82,8 @@ What an agent ran with the tool, what the tool returned, and what the agent says
 
 | What | When an open page reads it again |
 | --- | --- |
-| The page of a Work Item, "Needs you" on Home, the count in the navigation | After a change, at most every 2 seconds |
-| "Running" and "Other Work Items" on Home | After a change, at most every 3 seconds |
+| The page of a Work Item | After a change, at most every 2 seconds |
+| Home, the count in the navigation | After a change, at most every 3 seconds |
 | Usage, which adds up every call that there ever was | At most every 30 seconds, and when its tab is shown again |
 | What a person can do, which asks GitHub | When a Stage or an Attempt started or ended, the state changed, somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again |
 

@@ -1,9 +1,22 @@
 import type { ReactNode } from 'react';
+import type { WorkItem } from '../api/client';
 import { LoadingFailed } from '../Notice';
 import type { Loaded } from '../useLoaded';
 
 /** The look of a list, and of the box around a table. */
 export const box = 'rounded-lg border border-border bg-card';
+
+/** Makes a link in a line high enough for a finger, without moving what stands around it. */
+export const finger = '-my-3 inline-block py-3 md:pointer-fine:my-0 md:pointer-fine:py-0';
+
+/** The title of a Work Item, which leads to its page. */
+export function Title({ of, page = `/work-items/${of.reference}` }: { of: WorkItem; page?: string }) {
+  return (
+    <a href={page} className={`${finger} font-semibold text-foreground hover:underline`}>
+      {of.title}
+    </a>
+  );
+}
 
 /** The heading of a part of Home, with how many Work Items it shows. */
 export function PartHeading({ children, id, count }: { children: string; id: string; count: number }) {

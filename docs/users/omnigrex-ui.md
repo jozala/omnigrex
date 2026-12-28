@@ -30,6 +30,7 @@ A Work Item that needs a person is not under **Running**.
 
 Choose a **Repository** or a **Workflow** to see only theirs, in all three parts; on a phone, **Filter** opens these choices.
 **Reset filters** shows all of them again.
+Whoever uses a screen reader hears after each choice how many Work Items the parts show.
 The number in the navigation counts everything that waits, also while a filter hides some of it.
 The address of the page keeps what you choose on Home, so you can bookmark it, send it to somebody, or go back with the browser.
 
@@ -43,7 +44,7 @@ This part lists every Work Item that needs a person, the one that waits longest 
 - the work is completed and its Pull Request is still open.
 
 A Work Item that a Workflow keeps open [after the merge](workflow-and-labels.md#after-a-merge) can stay there until you close it.
-Each entry says for how long it waits and what it needs, in two lines at most, and its button leads to the place where you do it: **Answer**, **Choose**, **Resume**, or the Pull Request to merge.
+Each entry says for how long it waits and what it needs, in two lines at most, and its button leads to the place where you do it: **Answer**, **Choose**, **Resume**, **Open** after the merge, or the Pull Request to merge.
 The button itself changes nothing.
 **Only involving me** leaves those that you created or acted on in the UI; it does not know what you did on GitHub.
 Omnigrex sends no messages, so look at Home now and then.
@@ -60,11 +61,11 @@ Look at the slices instead: one that needs you has an entry of its own.
 
 This part lists the Work Items that go on without you, each with its Stage, its Change Proposal, and when its Attempt started.
 While an agent works, you also see the tool that it used last and how many steps it used of its budget.
-When none works, the entry says why: the Stage waits for the checks of the Pull Request or for a free agent, or somebody just answered the question.
+The entry also says when the Stage waits for the checks of the Pull Request or for a free agent, and when somebody just answered the question of its agent.
 
 ### Other Work Items
 
-Open this part to see the Work Items that neither run nor stopped, and choose their **State** and their order.
+Open this part to see the Work Items that are neither active nor in Human Handoff, and choose their **State** and their order.
 It starts with the closed ones, the newest first.
 A completed Work Item whose Pull Request is still open stands here and under **Needs you**.
 
@@ -73,7 +74,7 @@ A completed Work Item whose Pull Request is still open stands here and under **N
 | State | What it means | Where Home shows it |
 | --- | --- | --- |
 | Running | A Stage runs or is about to run | Running |
-| Waiting for input | An agent asked a question and waits for the answer | Needs you |
+| Waiting for input | An agent asked a question and waits for the answer | Needs you, and Running once somebody answered it |
 | Idle | Nothing runs: the Workflow waits for somebody to choose its next step, such as after a plan, or a [milestone](#a-milestone-under-needs-you) waits for its slices | Needs you |
 | Human Handoff | The work stopped, and a person has to take over | Needs you |
 | Completed | The Workflow ended with its result | Other Work Items, and Needs you until the Pull Request is merged or closed |
