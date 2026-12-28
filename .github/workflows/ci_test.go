@@ -15,10 +15,11 @@ import (
 )
 
 type ciJob struct {
-	If    string            `yaml:"if"`
-	Needs yaml.Node         `yaml:"needs"`
-	Env   map[string]string `yaml:"env"`
-	Steps []ciStep          `yaml:"steps"`
+	If        string            `yaml:"if"`
+	Needs     yaml.Node         `yaml:"needs"`
+	Env       map[string]string `yaml:"env"`
+	CacheMode string            `yaml:"cache-mode"`
+	Steps     []ciStep          `yaml:"steps"`
 }
 
 type ciStep struct {
@@ -136,6 +137,20 @@ func TestCICancelsOnlyOutdatedPullRequestRuns(t *testing.T) {
 
 // Only a run on main may write a cache, and only a Pull Request may read one, so nothing that a Pull Request built reaches main, and main builds and qualifies every release from scratch.
 func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
+	data, err := os.ReadFile("ci.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		CacheMode string `yaml:"cache-mode"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if workflow.CacheMode != "none" {
+		t.Errorf("cache-mode of the workflow = %q, want none", workflow.CacheMode)
+	}
+	modes := map[string]string{"docker-check": "write", "postgres-scenarios": "read", "microsandbox": "write"}
 	conditions := map[string]string{
 		"actions/cache/restore": "github.event_name == 'pull_request'",
 		"actions/cache/save":    "github.event_name == 'push' && github.ref == 'refs/heads/main'",
@@ -143,9 +158,13 @@ func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
 	type entry struct{ path, key string }
 	saved, restored := map[entry]bool{}, map[entry]bool{}
 	for name, job := range readCIJobs(t) {
+		if job.CacheMode != modes[name] {
+			t.Errorf("%s: cache-mode = %q, want %q", name, job.CacheMode, modes[name])
+		}
 		for _, step := range job.Steps {
 			action, _, _ := strings.Cut(step.Uses, "@")
-			if strings.HasPrefix(action, "actions/setup-") && step.With["cache"] != "" && step.With["cache"] != "false" {
+			// actions/setup-go keeps a cache unless it is told not to.
+			if action == "actions/setup-go" && step.With["cache"] != "false" || strings.HasPrefix(action, "actions/setup-") && step.With["cache"] != "" && step.With["cache"] != "false" {
 				t.Errorf("%s: %s keeps a cache of its own", name, action)
 			}
 			if !strings.HasPrefix(action, "actions/cache") {
@@ -154,7 +173,7 @@ func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
 			if condition, ok := conditions[action]; !ok || step.If != condition {
 				t.Errorf("%s: step %q uses %s under the condition %q, want %q", name, step.Name, action, step.If, condition)
 			}
-			if !slices.Contains([]string{"docker-check", "postgres-scenarios", "microsandbox"}, name) {
+			if modes[name] == "" {
 				t.Errorf("%s must not use a cache", name)
 			}
 			cached := entry{step.With["path"], step.With["key"]}
@@ -167,6 +186,53 @@ func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
 	}
 	if len(saved) == 0 || !reflect.DeepEqual(saved, restored) {
 		t.Errorf("Pull Requests restore %v, but main saves %v", restored, saved)
+	}
+}
+
+func TestCIRefusesCachesOfThePullRequestItself(t *testing.T) {
+	var refuse ciStep
+	for _, step := range readCIJobs(t)["changes"].Steps {
+		if strings.Contains(step.Run, "scripts/ci-refuse-own-caches.sh") {
+			refuse = step
+		}
+	}
+	if refuse.If != "github.event_name == 'pull_request'" {
+		t.Fatalf("the changes job refuses foreign caches under the condition %q", refuse.If)
+	}
+	for name, tc := range map[string]struct {
+		base, cached string
+		refused      bool
+	}{
+		"no cache":                 {base: "main"},
+		"cache of main":            {base: "main", cached: "refs/heads/main"},
+		"cache of another branch":  {base: "main", cached: "refs/heads/other"},
+		"cache of the merge ref":   {base: "main", cached: "refs/pull/7/merge", refused: true},
+		"cache of the head branch": {base: "main", cached: "refs/heads/feature", refused: true},
+		"cache of the base branch": {base: "stacked", cached: "refs/heads/stacked", refused: true},
+		"GitHub does not answer":   {base: "main", cached: "failure", refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := `#!/bin/sh
+[ "$CACHED" != failure ] || exit 1
+case " $* " in
+  *" repos/owner/name/actions/caches --raw-field ref=$CACHED "*) echo 2 ;;
+  *) echo 0 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.Command("sh", "-c", refuse.Run)
+			command.Dir = repositoryRoot(t)
+			command.Env = []string{
+				"PATH=" + dir + ":" + os.Getenv("PATH"), "CACHED=" + tc.cached, "GITHUB_REPOSITORY=owner/name",
+				"GITHUB_REF=refs/pull/7/merge", "GITHUB_HEAD_REF=feature", "GITHUB_BASE_REF=" + tc.base,
+			}
+			if output, err := command.CombinedOutput(); (err != nil) != tc.refused {
+				t.Errorf("result %v, want refused %t: %s", err, tc.refused, output)
+			}
+		})
 	}
 }
 

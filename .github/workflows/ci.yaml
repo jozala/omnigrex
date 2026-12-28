@@ -24,6 +24,9 @@ on:
 permissions:
   contents: read
 
+# GitHub refuses every cache access that a job does not declare, also the default cache of actions/setup-go.
+cache-mode: none
+
 # A newer push to a Pull Request replaces its running checks. Every other run has a group of its own, so it always finishes.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -33,6 +36,9 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       code_qualification: ${{ steps.paths.outputs.code_qualification }}
     steps:
@@ -41,6 +47,11 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Refuse caches that did not come from main
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci-refuse-own-caches.sh "$GITHUB_REF" "refs/heads/$GITHUB_HEAD_REF" "refs/heads/$GITHUB_BASE_REF"
       - name: Classify changed paths
         id: paths
         run: sh scripts/ci-changes.sh
@@ -49,6 +60,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
+    cache-mode: write
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,6 +190,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
+    cache-mode: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -243,6 +256,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-24.04
+    cache-mode: write
     timeout-minutes: 90
     steps:
       - name: Check out repository
