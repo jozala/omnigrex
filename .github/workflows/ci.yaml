@@ -197,7 +197,7 @@ jobs:
       - name: Build the development environment and qualify its module source
         run: |
           golden="$(jq -er .image agent/pi/selected-bundle.json)"
-          docker pull "$golden"
+          sh scripts/docker-pull.sh "$golden"
           docker build --platform linux/amd64 --file agent/environments/omnigrex/Dockerfile --target development \
             --build-arg "OMNIGREX_GOLDEN_IMAGE=$golden" --tag omnigrex/development:dev .
           sh scripts/test-development-image-cache.sh
@@ -449,7 +449,7 @@ jobs:
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
       - name: Qualify the exact published module source
         run: |
-          docker pull "$OMNIGREX_DEVELOPMENT_IMAGE"
+          sh scripts/docker-pull.sh "$OMNIGREX_DEVELOPMENT_IMAGE"
           sh scripts/test-development-image-cache.sh
       - name: Qualify the exact published environment on Microsandbox
         run: sh scripts/test-development-image-microsandbox.sh

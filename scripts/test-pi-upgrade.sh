@@ -42,7 +42,7 @@ if [ -z "$source" ] && [ -z "$target" ]; then
   if [ "${OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE:-selected}" = selected ]; then
     selected_source=1
     source="$(go run ./scripts/pi-bundle image)"
-    docker pull --platform linux/amd64 "$source"
+    sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$source"
   else
     test "$OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE" = candidate
     if [ "${OMNIGREX_PI_UPGRADE_USE_CACHED_FIXTURES:-0}" != 1 ]; then
