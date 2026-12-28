@@ -53,7 +53,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0044: Retain bounded provider-failure observations](0044-retain-bounded-provider-failure-observations.md) | Accepted | 2026-10-25 |
 | [0045: Enforce hidden per-Turn model-iteration ceilings](0045-enforce-hidden-per-turn-step-budgets.md) | Accepted; later changes noted in the record | 2026-10-24 |
 | [0046: Classify telemetry failures without error prose](0046-classify-telemetry-failures-without-error-prose.md) | Accepted; amended by [0104](0104-log-each-failed-telemetry-export-once.md) | 2026-10-28 |
-| [0047: Verify CI read provenance independently of review authority](0047-verify-ci-read-provenance.md) | Accepted | 2026-10-27 |
+| [0047: Verify CI read provenance independently of review authority](0047-verify-ci-read-provenance.md) | Superseded in part by [0122](0122-verify-ancestor-base-ci-evidence.md); other requirements retained | 2026-10-27 |
 | [0048: Retain Participant-local Human Handoff provenance](0048-retain-participant-handoff-provenance.md) | Superseded by [0082](0082-keep-one-participant-per-workflow-and-agent-profile.md) | 2026-10-27 |
 | [0049: Gate Reviewer admission on CI completion](0049-gate-reviewer-admission-on-ci-completion.md) | Superseded by [0068](0068-qualify-review-admission-and-bound-ci-repair.md) | 2026-10-27 |
 | [0050: Deliver default-branch snapshots as additive Git data](0050-deliver-default-branch-snapshots-as-additive-git-data.md) | Accepted | 2026-10-27 |
@@ -68,7 +68,6 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0059: Return durable checkpoint non-publication as an expected result](0059-return-durable-checkpoint-nonpublication.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) and [0076](0076-continue-waiting-activations-in-the-same-session.md) | 2026-11-04 |
 | [0060: Publish one Astro website with Starlight documentation](0060-publish-one-astro-website-with-starlight-documentation.md) | Accepted | 2026-11-05 |
 | [0061: Confine website publication to a server-owned root](0061-confine-website-publication-to-a-server-owned-root.md) | Accepted | 2026-11-05 |
-| [0062: Use permanent short references and explicit agent assessments](0062-use-short-conversation-references-and-explicit-assessments.md) | Accepted; later changes noted in the record | 2026-11-06 |
 | [0062: Sample mounted storage without fleet accounting](0062-sample-mounted-storage-without-fleet-accounting.md) | Accepted; series target amended by [0103](0103-count-the-dispatcher-role-in-a-2150-series-target.md) | 2026-11-06 |
 | [0063: Observe live tools and temporary filesystems without accounting state](0063-observe-live-runtime-tools-and-temporary-filesystems.md) | Accepted; later changes noted in the record | 2026-11-09 |
 | [0064: Select the production Pi bundle explicitly](0064-select-production-pi-bundle-explicitly.md) | Accepted | 2026-11-10 |
@@ -129,6 +128,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0119: Show what needs a person on Home](0119-show-what-needs-a-person-on-home.md) | Accepted | 2026-12-27 |
 | [0120: Check only the environment in the development smoke](0120-check-only-the-environment-in-the-development-smoke.md) | Accepted | 2026-12-28 |
 | [0121: Let store tests copy a migrated database](0121-let-store-tests-copy-a-migrated-database.md) | Accepted; amends [0037](0037-reuse-postgres-processes-with-isolated-test-databases.md) | 2026-12-28 |
+| [0122: Verify ancestor-base CI evidence through the shared verifier](0122-verify-ancestor-base-ci-evidence.md) | Accepted; supersedes the exact-tip clause of [0047](0047-verify-ci-read-provenance.md) | 2026-12-28 |
 | [0123: Let only pull requests reuse what main compiled](0123-let-only-pull-requests-reuse-what-main-compiled.md) | Accepted | 2026-12-28 |
 | [0124: Run the unit tests once, in the development image](0124-run-the-unit-tests-once-in-the-development-image.md) | Accepted; amends [0036](0036-aggregate-parallel-ci-qualification.md) | 2026-12-28 |
 

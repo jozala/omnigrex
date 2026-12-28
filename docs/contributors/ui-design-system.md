@@ -1,0 +1,76 @@
+# The design system of the UI
+
+[Contributor guide](README.md) · [Work on the UI](development.md#work-on-the-ui)
+
+The design system keeps the pages of the UI alike and calm: colour marks what needs attention, and always together with words or an icon.
+Its only source is the code in `ui/src/`, and [decision 0118](../decisions/0118-build-the-ui-from-a-design-system-on-shadcn.md) says why it is built on shadcn/ui.
+
+It has three layers, and a page uses the highest one that fits.
+
+## The theme
+
+`ui/src/theme.css` holds the theme as variables of Tailwind: every colour with a value for light and one for dark, and the font.
+The setting of the system chooses between light and dark.
+Sizes, spacing, and corner radii are those of Tailwind.
+
+A colour has the name of its meaning, and a component uses that name, such as `text-muted-foreground`.
+The palette of Tailwind is switched off, so a class such as `text-blue-600` does nothing.
+
+| Colour | Use it for |
+| --- | --- |
+| `background`, `foreground` | The page and its text |
+| `muted-foreground` | Text of less weight |
+| `card`, `sidebar` | The surface of a box or a button, and that of the navigation |
+| `accent` | The surface of what a person points at or is on |
+| `border`, `input` | Lines, and the border of a control |
+| `primary`, `primary-foreground` | What does something, and the text on it |
+| `ring` | The outline of what has the focus |
+| `attention`, `success`, `destructive` | What needs a person, went well, or failed |
+| `overlay` | What covers the page behind a dialog |
+
+Text needs a contrast of at least 4.5 to 1 in both modes.
+
+The font is Inter, which Omnigrex serves itself because the Content Security Policy allows no other origin.
+The build contains its Latin characters in all weights, and other characters have the font of the system.
+
+## Basic components
+
+`ui/src/components/ui/` holds components of shadcn/ui on Base UI, copied and changed for the theme.
+
+| Component | Use it for |
+| --- | --- |
+| `Button` | A click that does something: `outline` with a border, or `ghost` for an icon alone. `buttonVariants` gives a link the same look |
+| `Sheet` | What slides in over the page, such as the menu on a phone |
+
+`cn` in `ui/src/components/cn.ts` joins classes, and a later one takes the place of an earlier one for the same property.
+
+## Components of Omnigrex
+
+| Component | Use it for |
+| --- | --- |
+| `AppShell` | What every page has around its contents: the navigation with the count of the Work Items that wait, and the person |
+| `ExternalLink` | Every link that leaves Omnigrex, with its icon and a description for who hears the page |
+
+## Add a component
+
+Add one with its first use, and not before.
+
+1. Look for it in [shadcn/ui](https://ui.shadcn.com/docs/components), in the variant on Base UI.
+2. Copy its source into `ui/src/components/ui/`, keep only the parts and variants that a page uses, and take its colours from the theme.
+   A component that knows terms of Omnigrex goes into `ui/src/components/` instead.
+3. Make every control at least 44 pixels high for a finger, such as with `min-h-11 md:pointer-fine:min-h-9`.
+   The width alone does not tell a phone, because one that is held sideways is as wide as `md`.
+4. Name the file and the revision under "Components of shadcn/ui" in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and there also each new npm package.
+5. Add a row to this page.
+6. Run the [browser suites](testing.md#browser-suites-of-the-ui), which fail when a page breaks the Content Security Policy.
+
+The policy blocks inline `<style>` elements.
+`CSPProvider` in `ui/src/App.tsx` keeps Base UI from adding them, so a component that needs one has to have those styles as classes.
+
+## The old stylesheet
+
+`ui/src/style.css` and `ui/src/starting/starting.css` style the contents of the pages that do not use the design system yet.
+They lie in the cascade layer `old`, between the reset and the utilities of Tailwind, so a class of a component always wins over them.
+Only `theme.css` imports them: a stylesheet that a component imports itself has no layer, so its rules win over everything.
+Inside of `main` they take back the reset, which means that a component there finds the defaults of the browser, such as the margin of a paragraph.
+A page that moves to the design system takes its rules out of these files.

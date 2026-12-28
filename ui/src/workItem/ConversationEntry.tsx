@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Author, Question, TimelineEntry } from '../api/client';
+import { ExternalLink } from '../components/ExternalLink';
 import { Markdown } from '../Markdown';
 import { Answers } from './Answers';
 import { At } from './At';
@@ -35,11 +36,7 @@ export function ConversationEntry({ entry, author, asked, writing }: Props) {
         </p>
         <p className="origin">
           {entry.edited && <span>Edited</span>}
-          {entry.url && (
-            <a href={entry.url} target="_blank" rel="noopener noreferrer">
-              Original
-            </a>
-          )}
+          {entry.url && <ExternalLink href={entry.url}>Original</ExternalLink>}
           <At time={entry.at} />
         </p>
       </header>

@@ -7,9 +7,26 @@ This page says what you find where.
 
 Everybody who can sign in may do everything here, whatever their role on GitHub is, and the timeline names who did it.
 
+## Find your way
+
+The navigation stands at the left of every page:
+
+- **New Work Item** opens the form for [new work](first-work-item.md#1-create-the-work-item).
+- **Home** is [the overview](#the-overview).
+  The number beside it says how many Work Items wait for a person, whatever the page shows.
+  There is no number when none waits, or when Omnigrex could not count them yet; when a later count fails, the last number stays.
+- **Inbox** lists [what waits](#the-inbox).
+- **Usage** shows [tokens and cost](#usage-and-cost).
+
+Your name at its end says as whom you are signed in.
+On a phone, the button **Menu** at the top opens the navigation, and the plus beside it opens the form for new work.
+
+A link with the icon of an arrow that leaves a box leads out of Omnigrex, such as to GitHub, and opens in a new tab.
+A link to Omnigrex in a text that a person or an agent wrote opens in a new tab, too, so you keep what you are writing.
+
 ## The overview
 
-The first page lists the Work Items of all repositories.
+Home lists the Work Items of all repositories.
 It starts with the active ones; choose another **State**, a **Repository**, or a **Workflow** to see others.
 The address of the page keeps your choice, so you can bookmark it or send it to somebody.
 
@@ -99,11 +116,11 @@ If it stays empty although agents worked, ask your operator to select [an Agent 
 
 The same pages work on a phone.
 The inbox, answering, and resuming are made for it: open the inbox, tap an entry, answer or write a note, and send it.
-In the overview, each Work Item is a card instead of a row.
+In the overview, each Work Item is a card instead of a row, as in any window that is too narrow for the table.
 
 ## Pages that update by themselves
 
-The overview, the inbox, and the page of a Work Item show a change a few seconds later, whoever made it.
+The overview, the inbox, the page of a Work Item, and the number in the navigation show a change a few seconds later, whoever made it.
 The page **Usage** follows at most every 30 seconds.
 What you are writing, an option that you chose, and your place on the page stay.
 A plan that you read in full and the form for a new Work Item do not change while they are open.

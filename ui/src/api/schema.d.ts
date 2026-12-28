@@ -493,6 +493,7 @@ export interface components {
             state: components["schemas"]["WorkItemState"];
             /** @description The Stage that runs, waits for input, or is queued first, absent when there is none. */
             active_stage?: string;
+            stage_waits?: components["schemas"]["StageWaits"];
             change_proposal?: components["schemas"]["ChangeProposal"];
             ci_outcome?: components["schemas"]["CIOutcome"];
             /** @description Whether the Change Proposal was merged, as far as Omnigrex knows, absent when it was not. No agent starts work on the Work Item any more then or reads what people write, whatever its state is, so one that is waiting_for_input does not go on with an answer. A Stage that runs no agent, such as one that publishes a plan, may still start while the Attempt is active. */
@@ -510,6 +511,19 @@ export interface components {
          * @enum {string}
          */
         WorkItemState: "running" | "waiting_for_input" | "idle" | "human_handoff" | "completed" | "cancelled" | "closed" | "dormant" | "not_started";
+        /** @description What the active Stage waits for without needing a person, absent when it waits for nothing of that kind: while an agent works, while Omnigrex holds a Turn back until its next try after a failure, and in every state but running. */
+        StageWaits: {
+            /**
+             * @description checks is a Stage that waits for checks of the Code Host: one whose outcome they decide, or one that publishes a plan and merges it itself once the required checks passed. It is told for the whole Stage, also while the plan is written or the Code Host computes whether it can be merged. free_agent waits until an agent takes the queued Agent Turn.
+             * @enum {string}
+             */
+            for: "checks" | "free_agent";
+            /**
+             * Format: date-time
+             * @description When the active Stage started, also when it went on with a person's answer since, absent when the Stage started before Omnigrex recorded the time.
+             */
+            since?: string;
+        };
         ChangeProposal: {
             /** @description The name that the provider gives it, with its number. */
             name: string;
@@ -901,7 +915,7 @@ export interface components {
             commit?: string;
             comments?: components["schemas"]["InlineComment"][];
         };
-        /** @description Something of a Work Item changed that this API shows, such as its state, its texts, its conversation, or what its agents used. What the API answers has the change already. */
+        /** @description Something of a Work Item changed that this API shows, such as its state, its texts, its conversation, what its agents used, or that an agent took its queued Agent Turn. What the API answers has the change already. */
         WorkItemChanged: {
             /** @description The reference of the Work Item, such as W-12. */
             work_item: string;

@@ -1,5 +1,12 @@
+/*
+ * The old stylesheet, for the contents of the pages alone (docs/contributors/ui-design-system.md). It was written for
+ * elements as the browser shows them, so it takes back the reset of Tailwind there, except for icons.
+ */
+:where(main, main *):where(:not(svg, svg *)) {
+  all: revert;
+}
+
 :root {
-  color-scheme: light dark;
   --background: light-dark(#fcfdff, #0b1018);
   --surface: light-dark(#ffffff, #111925);
   --text: light-dark(#152238, #eef3fa);
@@ -16,82 +23,40 @@
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-  background: var(--background);
-  color: var(--text);
-  font:
-    1rem / 1.5 system-ui,
-    sans-serif;
-}
-
-a {
+:where(main) a {
   color: var(--accent);
 }
 
-:focus-visible {
+:where(main) :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-h1,
-h2,
-p,
-dl,
-dd {
+:where(main) :is(h1, h2, p, dl, dd) {
   margin: 0;
 }
 
-h1 {
+:where(main) h1 {
   font-size: 1.5rem;
   overflow-wrap: anywhere;
 }
 
-h2 {
+:where(main) h2 {
   font-size: 1.125rem;
 }
 
-.site-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.25rem var(--space);
-  padding: 0.75rem var(--space);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.site-header nav {
-  display: flex;
-  gap: var(--space);
-  margin-inline-end: auto;
-}
-
-.site-header nav [aria-current] {
-  color: inherit;
-  font-weight: 600;
-}
-
-.brand {
-  color: inherit;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.person,
 .meaning {
   color: var(--muted);
 }
 
 /* They may have the long name of a Stage. */
-.person,
 .meaning,
 .reason {
   overflow-wrap: anywhere;
 }
 
 main {
+  container-type: inline-size;
   display: grid;
   gap: var(--space);
   max-width: 90rem;
@@ -113,8 +78,7 @@ main {
   font-size: 0.875rem;
 }
 
-select,
-button {
+:where(main) :is(select, button) {
   min-height: 2.5rem;
   padding: 0 0.75rem;
   border: 1px solid var(--line);
@@ -124,16 +88,16 @@ button {
   font: inherit;
 }
 
-select {
+:where(main) select {
   width: 100%;
   font-size: 1rem;
 }
 
-button {
+:where(main) button {
   cursor: pointer;
 }
 
-button:disabled {
+:where(main) button:disabled {
   color: var(--muted);
   cursor: not-allowed;
 }
@@ -218,7 +182,8 @@ time {
   font-variant-numeric: tabular-nums;
 }
 
-@media (width >= 72rem) {
+/* It is the width of the contents that counts, since the navigation takes a part of the window. */
+@container (width >= 70rem) {
   .work-items .figure {
     text-align: end;
   }
@@ -728,7 +693,7 @@ main > section.wide {
   text-transform: uppercase;
 }
 
-@media (width < 72rem) {
+@container (width < 70rem) {
   .filters label {
     flex: 1 1 12rem;
   }

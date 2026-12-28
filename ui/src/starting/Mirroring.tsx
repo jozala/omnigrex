@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { type ActionResult, api, type Mirror, type MirrorFailure } from '../api/client';
+import { ExternalLink } from '../components/ExternalLink';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { Notice } from '../Notice';
 import type { Answer } from '../useLoaded';
 import { At } from '../workItem/At';
 import { useWrites } from '../writes';
-import './starting.css';
 
 /** What mirrors the Work Item on the code host, or how it gets that (UI-Q15). The API has the word for it. */
 export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain: () => void }) {
@@ -47,9 +47,7 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
       <h2 id="mirror">{mirror.kind}</h2>
       {mirror.url && (
         <p>
-          <a href={mirror.url} target="_blank" rel="noopener noreferrer">
-            {mirror.name}
-          </a>
+          <ExternalLink href={mirror.url}>{mirror.name}</ExternalLink>
         </p>
       )}
       {mirror.pending && <p>The {mirror.kind} is being created.</p>}

@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { RunningTurn } from '../api/client';
 import { type Answer, type Loaded, useLoaded } from '../useLoaded';
 import { Pacer } from './pacer';
@@ -10,16 +10,21 @@ type Options = {
   /** How many milliseconds go by at least between two reads that nobody asked for. */
   pause: number;
   version?: number;
+  /**
+   * Whether it stands beside what the page is about. Then nobody is told when a read fails: it tries again by itself, and
+   * the event stream goes on for the rest of the page.
+   */
+  aside?: boolean;
 };
 
 /**
  * useLoaded for what follows the event stream (UI-Q36): it loads the data again soon after something changed. When that
- * fails, what there is stays, and it tries again with the stream.
+ * fails, what there is stays, and it tries again with the stream. Without `load` it reads nothing.
  */
 export function useCurrent<Data>(
   key: string,
-  load: (signal: AbortSignal) => Promise<Answer<Data>>,
-  { of, pause, version }: Options,
+  load: ((signal: AbortSignal) => Promise<Answer<Data>>) | undefined,
+  { of, pause, version, aside = false }: Options,
 ): Loaded<Data> {
   const [update, readAgain] = useReducer((before: number) => before + 1, 0);
   // A tab that nobody sees reads when it is shown again.
@@ -39,21 +44,35 @@ export function useCurrent<Data>(
     };
   }, [pacer, of]);
 
-  async function loadPaced(signal: AbortSignal): Promise<Answer<Data>> {
-    // What is not there is an answer, too.
-    let answered = false;
-    pacer.started();
-    try {
-      const answer = await load(signal);
-      answered = answer.data !== undefined || answer.response?.status === 404;
-      return answer;
-    } finally {
-      if (!signal.aborted) {
-        pacer.settled();
-        stream.read(answered);
+  // It can change while a read is on its way, and what counts is what the page is about when that ends.
+  const asideNow = useRef(aside);
+  useEffect(() => {
+    asideNow.current = aside;
+  }, [aside]);
+
+  const loadPaced =
+    load &&
+    (async (signal: AbortSignal) => {
+      // What is not there is an answer, too.
+      let answered = false;
+      pacer.started();
+      try {
+        const answer = await load(signal);
+        answered = answer.data !== undefined || answer.response?.status === 404;
+        return answer;
+      } finally {
+        if (!signal.aborted) {
+          if (asideNow.current && !answered) {
+            pacer.failed();
+          } else {
+            pacer.settled();
+          }
+          if (!asideNow.current) {
+            stream.read(answered);
+          }
+        }
       }
-    }
-  }
+    });
   return useLoaded(key, loadPaced, version, update);
 }
 

@@ -73,6 +73,30 @@ test('several changes are one read, and the next one waits for its answer and th
   assert.deepEqual(reads, [300, 7300]);
 });
 
+test('a failed read is repeated without a change, after pauses that grow until one succeeds', (t) => {
+  t.mock.method(Math, 'random', () => 1);
+  const { pacer, reads, after } = paced(t);
+  pacer.changed();
+  after(300);
+  pacer.failed();
+  // A change does not bring the next try forward.
+  pacer.changed();
+  after(2000);
+  pacer.failed();
+  after(2000);
+  pacer.failed();
+  after(3999);
+  assert.deepEqual(reads, [300, 2300, 4300]);
+  after(1);
+  assert.deepEqual(reads, [300, 2300, 4300, 8300]);
+  pacer.settled();
+  after(60_000);
+  assert.equal(reads.length, 4);
+  pacer.changed();
+  after(300);
+  assert.equal(reads.length, 5);
+});
+
 test('what may have been missed is read without a pause, and once', (t) => {
   const { pacer, reads, after, allow } = paced(t);
   pacer.started();

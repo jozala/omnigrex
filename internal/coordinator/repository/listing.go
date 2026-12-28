@@ -37,6 +37,11 @@ type ListFilter struct {
 // Stage of its active activation, or else of its first queued one, WaitsForInput
 // tells that the active one waits for a human answer, and Completing that an
 // outcome that ends the Attempt still has actions to run.
+//
+// What the active activation runs for is told only of that one, and not of a queued
+// one: when it became active in StageStarted, or zero when that was not recorded, and
+// either its Turn request in TurnRequest or, when its provider evaluates the Stage
+// instead (Activation.Checks), the hash of the Attempt's Definition in EvaluatedIn.
 type ListedWorkItem struct {
 	ID                        string
 	Number                    int64
@@ -48,6 +53,8 @@ type ListedWorkItem struct {
 	Started                   time.Time
 	ActiveStage               string
 	WaitsForInput, Completing bool
+	StageStarted              time.Time
+	TurnRequest, EvaluatedIn  string
 }
 
 // ChecksOutcomes are what an evaluation of checks can come to. They tell it from
@@ -88,8 +95,15 @@ func Listed(item WorkItem) ListedWorkItem {
 	for _, state := range []ActivationState{ActivationActive, ActivationPending} {
 		index := slices.IndexFunc(attempt.Activations, func(activation Activation) bool { return activation.State == state })
 		if index >= 0 {
-			row.ActiveStage = attempt.Activations[index].Stage
-			_, row.WaitsForInput = item.Waiting(attempt.Activations[index].ID)
+			activation := attempt.Activations[index]
+			row.ActiveStage = activation.Stage
+			_, row.WaitsForInput = item.Waiting(activation.ID)
+			if state == ActivationActive {
+				row.StageStarted, row.TurnRequest = activation.Started, activation.TurnRequestID
+				if activation.Checks != nil {
+					row.EvaluatedIn = attempt.Definition
+				}
+			}
 			break
 		}
 	}

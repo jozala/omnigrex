@@ -112,12 +112,12 @@ func runListing(t *testing.T, binding Binding) {
 			start func(repository.Repositories, *testing.T, repository.WorkItem) repository.WorkItem
 			want  repository.ListedWorkItem
 		}{
-			"an active Stage": {activeAttempt, repository.ListedWorkItem{ActiveStage: "development"}},
-			"an open wait":    {waiting, repository.ListedWorkItem{ActiveStage: "development", WaitsForInput: true}},
+			"an active Stage": {activeAttempt, repository.ListedWorkItem{ActiveStage: "development", TurnRequest: "turn-request-1"}},
+			"an open wait":    {waiting, repository.ListedWorkItem{ActiveStage: "development", WaitsForInput: true, TurnRequest: "turn-request-1"}},
 			"an answered wait": {func(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 				return saved(t, repositories, continuation(waiting(repositories, t, item)))
-			}, repository.ListedWorkItem{ActiveStage: "development"}},
-			"an active Stage and a queued one": {withEventsAndEffects, repository.ListedWorkItem{ActiveStage: "development"}},
+			}, repository.ListedWorkItem{ActiveStage: "development", TurnRequest: "turn-request-1.1"}},
+			"an active Stage and a queued one": {withEventsAndEffects, repository.ListedWorkItem{ActiveStage: "development", TurnRequest: "turn-request-1"}},
 			"a queued Stage": {func(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
 				item = withEventsAndEffects(repositories, t, item)
 				item.Attempts[0].Activations[0].State = repository.ActivationEnded
@@ -139,8 +139,14 @@ func runListing(t *testing.T, binding Binding) {
 				item.Effects = append(item.Effects, effect("effect-1", repository.EffectKindCompleteAttempt, "", repository.EffectPending))
 				return saved(t, repositories, item)
 			}, repository.ListedWorkItem{Completing: true}},
-			"running checks": {checksActivation, repository.ListedWorkItem{ActiveStage: "ci"}},
-			"ended checks":   {endedUnrecordedActivation, repository.ListedWorkItem{}},
+			"running checks": {checksActivation, repository.ListedWorkItem{ActiveStage: "ci", EvaluatedIn: testDefinition.Hash}},
+			"queued checks": {func(repositories repository.Repositories, t *testing.T, item repository.WorkItem) repository.WorkItem {
+				item = withChecksActivation(withAttempt(repositories, t, item, repository.AttemptActive))
+				queued := &item.Attempts[0].Activations[1]
+				queued.State, queued.Checks.ClaimedUntil = repository.ActivationPending, time.Time{}
+				return saved(t, repositories, item)
+			}, repository.ListedWorkItem{ActiveStage: "ci"}},
+			"ended checks": {endedUnrecordedActivation, repository.ListedWorkItem{}},
 		} {
 			t.Run(name, func(t *testing.T) {
 				repositories := binding.Open(t)
@@ -150,6 +156,22 @@ func runListing(t *testing.T, binding Binding) {
 					t.Errorf("List() = %+v, want %+v", got, tc.want)
 				}
 			})
+		}
+	})
+
+	t.Run("ListTellsWhenTheActiveStageStarted", func(t *testing.T) {
+		repositories := binding.Open(t)
+		item := withAttempt(repositories, t, create(t, repositories, "work-item-1"), repository.AttemptActive)
+		item.Attempts[0].Started, item.Attempts[0].Activations[0].Started = started, started.Add(time.Minute)
+		item = saved(t, repositories, item)
+		if got := one(t, repositories, active); !got.StageStarted.Equal(started.Add(time.Minute)) {
+			t.Errorf("List() tells the start %s of the Stage, want %s", got.StageStarted, started.Add(time.Minute))
+		}
+		item.Attempts[0].Activations[0].State = repository.ActivationEnded
+		declare(&item.Attempts[0].Activations[0])
+		saved(t, repositories, item)
+		if got := one(t, repositories, active); !got.StageStarted.IsZero() {
+			t.Errorf("List() tells the start %s of a Stage, want none once it ended", got.StageStarted)
 		}
 	})
 

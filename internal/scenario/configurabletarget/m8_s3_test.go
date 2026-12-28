@@ -71,6 +71,13 @@ type mirrorRun struct {
 // Run of files whose deployment has the address of the UI, "" for none.
 func mirrorScenario(t *testing.T, name string, files map[string]string, address string, play func(t *testing.T, run *mirrorRun)) {
 	t.Helper()
+	deployedScenario(t, name, files, scenario.Deployment{UIAddress: address}, play)
+}
+
+// deployedScenario is mirrorScenario with the whole configuration of the
+// deployment.
+func deployedScenario(t *testing.T, name string, files map[string]string, deployment scenario.Deployment, play func(t *testing.T, run *mirrorRun)) {
+	t.Helper()
 	t.Run(name, func(t *testing.T) {
 		names := slices.Sorted(maps.Keys(conversationTargets))
 		if !slices.Equal(names, slices.Sorted(maps.Keys(targets))) {
@@ -78,7 +85,7 @@ func mirrorScenario(t *testing.T, name string, files map[string]string, address 
 		}
 		for _, target := range names {
 			t.Run(target, func(t *testing.T) {
-				play(t, newMirrorRun(t, conversationTargets[target], files, address))
+				play(t, newDeployedRun(t, conversationTargets[target], files, deployment))
 			})
 		}
 	})
@@ -86,6 +93,12 @@ func mirrorScenario(t *testing.T, name string, files map[string]string, address 
 
 // newMirrorRun is newConversationRun with the address of the UI.
 func newMirrorRun(t *testing.T, target conversationTarget, files map[string]string, address string) *mirrorRun {
+	t.Helper()
+	return newDeployedRun(t, target, files, scenario.Deployment{UIAddress: address})
+}
+
+// newDeployedRun is newMirrorRun with the whole configuration of the deployment.
+func newDeployedRun(t *testing.T, target conversationTarget, files map[string]string, deployment scenario.Deployment) *mirrorRun {
 	t.Helper()
 	intake := &configurabletarget.Intake{}
 	t.Cleanup(func() {
@@ -98,7 +111,7 @@ func newMirrorRun(t *testing.T, target conversationTarget, files map[string]stri
 		".omnigrex/team/developer.md": developerProfile, ".omnigrex/team/reviewer.md": reviewerProfile, ".omnigrex/team/planner.md": plannerProfile,
 	}
 	maps.Copy(all, files)
-	run := scenario.New(t, scenario.Config{Target: factory, Files: all, Deployment: scenario.Deployment{UIAddress: address}})
+	run := scenario.New(t, scenario.Config{Target: factory, Files: all, Deployment: deployment})
 	return &mirrorRun{core: intake.Operations(), observed: intake, conversationRun: &conversationRun{repositories: repositories, nativeRun: &nativeRun{
 		Run: run, t: t, files: all,
 		alice: run.User(baseline.Maintainer, fakegithub.Write), bob: run.User("bob", fakegithub.Write),

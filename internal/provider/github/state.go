@@ -13,11 +13,14 @@ import (
 // changes once frozen. Branch is the default branch whose head an evaluation
 // on the default branch read with that head (M7-Q66), "" for any other.
 type ChecksState struct {
-	BaseSHA        string          `json:"base_sha,omitempty"`
-	TestMerge      string          `json:"test_merge,omitempty"`
-	RequiredFrozen bool            `json:"required_frozen,omitempty"`
-	Required       []RequiredCheck `json:"required,omitempty"`
-	Branch         string          `json:"branch,omitempty"`
+	// WaitingDiagnostic is the last safe mapping blocker, empty after recovery,
+	// retained only to avoid logging an unchanged blocker on every poll.
+	WaitingDiagnostic string          `json:"waiting_diagnostic,omitempty"`
+	BaseSHA           string          `json:"base_sha,omitempty"`
+	TestMerge         string          `json:"test_merge,omitempty"`
+	RequiredFrozen    bool            `json:"required_frozen,omitempty"`
+	Required          []RequiredCheck `json:"required,omitempty"`
+	Branch            string          `json:"branch,omitempty"`
 }
 
 // RequiredCheck is one check that the Change Proposal's base branch required

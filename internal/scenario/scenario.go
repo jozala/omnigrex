@@ -255,6 +255,12 @@ type Deployment struct {
 	// infrastructure cause is retried before the Human Handoff
 	// (OMNIGREX_INFRASTRUCTURE_RETRY_LIMIT); 0 retries nothing.
 	InfrastructureRetryLimit int
+	// AgentTurnConcurrencyLimit is how many Agent Turns run at once
+	// (OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT). Unlike that setting it is one
+	// by default, so a play runs its Turns one after another. A Turn runs
+	// beside another one only when a hook of that one steps the others
+	// (StepOthers).
+	AgentTurnConcurrencyLimit int
 	// UIAddress is the address of the Omnigrex UI, which the mirrored
 	// entries and the Issue of a Work Item link to (OMNIGREX_UI_URL,
 	// UI-Q43); without it they carry no link.
@@ -263,6 +269,12 @@ type Deployment struct {
 	// for every repository of the deployment (OMNIGREX_GITHUB_COLLABORATION=off,
 	// UI-Q13); it is on by default (UI-Q49).
 	GitHubCollaborationOff bool
+}
+
+// TurnConcurrencyLimit is the AgentTurnConcurrencyLimit, or its default. A
+// target has as many workers that run Turns, as cmd/omnigrex has.
+func (deployment Deployment) TurnConcurrencyLimit() int {
+	return max(deployment.AgentTurnConcurrencyLimit, 1)
 }
 
 // TargetFactory builds a target in an environment.
@@ -635,6 +647,10 @@ func (run *Run) AgentRefreshes() []string { return run.agent.Refreshes() }
 // stops, such as the platform's stale-runtime stop Jobs', fail while
 // failing is true (scriptedagent.Agent.FailRuntimeStops).
 func (run *Run) FailRuntimeStops(failing bool) { run.agent.FailRuntimeStops(failing) }
+
+// OnNextLaunch runs action once, when the next Runtime Process launch begins
+// (scriptedagent.Agent.OnNextLaunch).
+func (run *Run) OnNextLaunch(action func()) { run.agent.OnNextLaunch(action) }
 
 // RuntimeStopFailures returns how many exact-key stops FailRuntimeStops
 // failed so far.

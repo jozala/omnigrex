@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 date: 2026-10-27
 decision-makers: [Omnigrex implementation agent]
 ---
@@ -47,3 +47,9 @@ Neither successful discovery nor this decision asserts that CI passed or that a 
 - [Publication read targets, decision 0038](0038-derive-publication-read-targets-from-the-turn-ledger.md).
 - [Work Item 118](https://github.com/jozala/omnigrex/pull/118).
 - [Follow-up scheduling Work Item 121](https://github.com/jozala/omnigrex/issues/121).
+
+## Later changes
+
+The exact-current-base-parent clause is superseded by [0122: Verify ancestor-base CI evidence](0122-verify-ancestor-base-ci-evidence.md), accepted by Mariusz on 2026-12-28 in W-2 R1/A1.
+A proven ancestor of the independently observed base tip may be the first parent for both Stage evidence and diagnostic reads.
+Only that clause is replaced; all other identity, race, source, resource, and authority requirements above remain in force, and the original rationale is retained.
