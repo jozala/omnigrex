@@ -728,32 +728,29 @@ for (const { what, answer, says } of [
   { what: 'cannot be read', answer: { status: 500, json: { error: failing } }, says: failing },
   { what: 'are invalid', answer: { json: { workflows: [], unreadable: 'no stages.' } }, says: 'no stages.' },
 ] as const) {
-  test(`Workflows that ${what} are told only where one can start`, async ({ page }) => {
-    for (const { shown, can } of [
-      { shown: running({ actions: [close] }), can: false },
-      { shown: idle({ actions: [close] }), can: false },
-      { shown: { ...completed(), item: { ...completed().item, merged: true } }, can: false },
-      { shown: completed(), can: true },
-      { shown: { ...completed(), item: { state: 'dormant' } } satisfies Shown, can: true },
-    ]) {
-      await shows(page, shown);
-      const { promise, resolve } = Promise.withResolvers<void>();
-      await page.route('**/api/work-items/W-3/workflows', async (route) => {
-        await route.fulfill(answer);
-        resolve();
-      });
-      await page.goto('/work-items/W-3');
-      await expect(buttonOf(main(page), 'Close')).toBeEnabled();
-      await promise;
-      const section = column(page).getByRole('region', { name: 'Start a Workflow' });
-      if (can) {
-        await expect(section).toContainText(says);
-      } else {
-        await page.waitForTimeout(200);
-        await expect(section).toHaveCount(0);
-        await expect(page.getByText(says)).toHaveCount(0);
-      }
-    }
+  test(`Workflows that ${what} are told only where one can start`, async ({ page, events }) => {
+    const section = column(page).getByRole('region', { name: 'Start a Workflow' });
+    const change = async (shown: Shown, title: string) => {
+      await shows(page, { ...shown, item: { ...shown.item, title } });
+      await page.route('**/api/work-items/W-3/workflows', (route) => route.fulfill(answer));
+      events.changed('W-3');
+      await expect(heading(page)).toContainText(title);
+    };
+    await shows(page, completed());
+    await page.route('**/api/work-items/W-3/workflows', (route) => route.fulfill(answer));
+    await page.goto('/work-items/W-3');
+    await expect.poll(events.open).toBe(1);
+    // The page knows it from here on, wherever it does not say so.
+    await expect(section).toContainText(says);
+    await change(running({ actions: [close] }), 'An agent works');
+    await expect(section).toHaveCount(0);
+    await change(idle({ actions: [close] }), 'It waits for a person');
+    await expect(section).toHaveCount(0);
+    await change({ ...completed(), item: { ...completed().item, merged: true } }, 'It was merged');
+    await expect(section).toHaveCount(0);
+    await expect(page.getByText(says)).toHaveCount(0);
+    await change({ ...completed(), item: { state: 'dormant' } }, 'It is dormant');
+    await expect(section).toContainText(says);
     if (what === 'cannot be read') {
       await shows(page, { ...completed(), starts: [{ name: 'delivery', admissible: true, key: 'start-1' }] });
       await column(page).getByRole('button', { name: 'Try again' }).click();
