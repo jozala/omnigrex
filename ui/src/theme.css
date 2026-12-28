@@ -80,4 +80,9 @@
     outline: 2px solid var(--color-ring);
     outline-offset: 2px;
   }
+
+  /* The reset gives it half of the colour of the text, which is too little contrast. */
+  ::placeholder {
+    color: var(--color-muted-foreground);
+  }
 }
