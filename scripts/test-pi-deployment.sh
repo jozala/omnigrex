@@ -33,7 +33,8 @@ ensure_fixture_registry() {
   if [ "$registry_started" = 1 ]; then return; fi
   # Bind in the daemon's network namespace, including Docker Desktop's VM.
   # Source-built Pi targets publish through this disposable registry.
-  registry_port="$((30000 + $$ % 20000))"
+  # Linux gives outgoing connections ports from 32768, so stay below them.
+  registry_port="$((20000 + $$ % 10000))"
   docker run --detach --rm --name "$registry" --network host \
     --env "REGISTRY_HTTP_ADDR=127.0.0.1:$registry_port" registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
   registry_started=1
@@ -66,7 +67,7 @@ orchestrator="${OMNIGREX_PI_DEPLOY_ORCHESTRATOR_IMAGE:-}"
 pi="${OMNIGREX_PI_DEPLOY_IMAGE:-}"
 if [ -z "$orchestrator" ] && [ -z "$pi" ]; then
   pi="$(go run ./scripts/pi-bundle image)"
-  docker pull --platform linux/amd64 "$pi"
+  sh scripts/docker-pull.sh --platform linux/amd64 "$pi"
   if [ "$backend" = docker ]; then
     docker build --quiet --tag omnigrex/orchestrator:dev .
     sh scripts/check-orchestrator-image.sh omnigrex/orchestrator:dev
@@ -87,12 +88,14 @@ elif [ -z "$orchestrator" ] || [ -z "$pi" ]; then
   exit 2
 else
   case "$orchestrator,$pi" in *@sha256:*,*@sha256:*) ;; *) exit 2 ;; esac
-  docker pull --platform linux/amd64 "$orchestrator"
-  docker pull --platform linux/amd64 "$pi"
+  sh scripts/docker-pull.sh --platform linux/amd64 "$orchestrator"
+  sh scripts/docker-pull.sh --platform linux/amd64 "$pi"
 fi
 step='fixture preparation'
 arch="$(docker image inspect "$pi" --format '{{.Architecture}}')"
 payload_deploy=${OMNIGREX_PI_DEPLOY_FILES:-deploy}
+# Compose would pull PostgreSQL itself, but only once.
+sh scripts/docker-pull.sh --quiet "$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' "$payload_deploy/compose.pi.yaml")"
 cp "$payload_deploy/compose.pi.yaml" "$payload_deploy/compose.pi-$backend.yaml" "$directory/"
 mkdir "$directory/secrets"
 openssl rand -hex 32 > "$directory/secrets/database-password"

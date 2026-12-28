@@ -16,7 +16,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 selected="$(go run ./scripts/pi-bundle image)"
-docker pull --platform linux/amd64 "$selected"
+sh scripts/docker-pull.sh --platform linux/amd64 "$selected"
 docker build --quiet --platform linux/amd64 --file agent/pi/Dockerfile --build-arg "OMNIGREX_SELECTED_PI=$selected" --target selected-workflow-fixture --tag omnigrex/pi-workflow:step12 .
 if [ "$backend" = microsandbox ]; then
   : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the approved Docker host KVM group}"
