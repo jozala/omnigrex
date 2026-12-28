@@ -183,6 +183,18 @@ export async function withoutScrollAnchoring(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Checks that page shows its tables as tables, or as cards. Which of them depends on the width of the contents, and a test
+ * that measures the one would pass on the other without looking at it.
+ */
+export async function expectTables(page: Page, as: 'tables' | 'cards'): Promise<void> {
+  const tables = page.locator('main table.work-items');
+  await expect(tables.first()).toBeVisible();
+  for (const table of await tables.all()) {
+    await expect(table, `shown as ${as}`).toHaveCSS('display', as === 'tables' ? 'table' : 'block');
+  }
+}
+
 function missing(what: string): Schemas['Error'] {
   return { error: `There is no ${what}.` };
 }

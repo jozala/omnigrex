@@ -1,10 +1,10 @@
 import type { Page } from '@playwright/test';
-import { answer, expect, type Schemas, test } from './api';
+import { answer, expect, expectTables, type Schemas, test } from './api';
 import { navigation, openMenu } from './appShell';
 
 // What the acceptance tests of M9 slice U7 in usage.spec.ts leave open.
 
-const desktop = { width: 1280, height: 900 };
+const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 
 const counted = (model: string, first: number, cost?: string): Schemas['ModelUsage'] => ({
@@ -84,15 +84,19 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
     await page.setViewportSize(viewport);
     await answer(page, everything);
 
+    const shown = inCards ? 'cards' : 'tables';
     await page.goto('/usage');
+    await expectTables(page, shown);
     expect(await told(page, 'acme/widgets', inCards)).toEqual(figures(500, without));
     expect(await told(page, 'W-1', inCards)).toEqual({ Repository: 'acme/widgets', ...figures(100, '$4.20') });
 
     await page.goto('/work-items/W-1');
+    await expectTables(page, shown);
     expect(await told(page, 'develop', inCards)).toEqual(figures(100, '$4.20'));
     expect(await told(page, 'In all', inCards)).toEqual(figures(500, without));
 
     await page.goto('/');
+    await expectTables(page, shown);
     const row = await told(page, 'W-1', inCards);
     expect(row['Estimated cost']).toBe(without);
     expect(Object.keys(row)).toEqual([
