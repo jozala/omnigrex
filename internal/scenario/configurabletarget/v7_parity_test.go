@@ -75,9 +75,9 @@ var v7InfraRetryLimit = strings.Replace(v7BlockedOutcomeHandoff,
 	"  1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]\n",
 	"  1. profile=developer role=DEVELOPER stage=development inputs=[issue #1]\n  2. profile=developer role=DEVELOPER stage=development inputs=[issue #1]\n", 1)
 
-// v7Baselines are the transcripts V7 specifies, by baseline scenario.
+// v7Baselines are the transcripts V7 specifies, by baseline scenario;
+// infra-retry-limit is in v7_deployment_test.go.
 var v7Baselines = map[string]string{
 	"closure-mid-activity":    v7ClosureMidActivity,
 	"blocked-outcome-handoff": v7BlockedOutcomeHandoff,
-	"infra-retry-limit":       v7InfraRetryLimit,
 }

@@ -23,8 +23,7 @@ import (
 
 // v5GatedOnPush is v4Workflow whose CI gate also runs on a push to the
 // Change Proposal, and starts a new Attempt for one after the Attempt ended:
-// stale-review-on-push with V4's CI gate, which reproduces the legacy CI
-// ordering, so the check runs compare in place.
+// stale-review-on-push with V4's CI gate.
 var v5GatedOnPush = strings.Replace(v4Workflow,
 	"      - omnigrex_event: fix.published\n    outcomes:\n      passed:\n",
 	"      - omnigrex_event: fix.published\n      - github_push: change_proposal\n        reactivates: true\n    outcomes:\n      passed:\n", 1)
