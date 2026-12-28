@@ -1,0 +1,99 @@
+import type { TimelineEntry, WorkItem } from '../api/client.ts';
+import { keysOf } from './keys.ts';
+
+/** One run of a Stage: its start, its end, and in `said` the outcomes and the outputs that it declared. */
+export type Run = { id: string; stage: string; started?: string; ended?: string; said: TimelineEntry[] };
+
+/** What stands in the timeline: a run of a Stage, or any other entry. */
+export type Item = { id: string; run: Run } | { id: string; entry: TimelineEntry };
+
+/** The items of a Workflow Attempt, or those from before the first one, which have no `started`. */
+export type AttemptItems = { id: string; started?: TimelineEntry; items: Item[] };
+
+/**
+ * The entries of a timeline by Attempt. The entries of one run of a Stage are one item, where the run started, and what
+ * was said during it follows.
+ */
+export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
+  const ids = keysOf(entries);
+  let attempt: AttemptItems = { id: '', items: [] };
+  const attempts = [attempt];
+  // The latest run of each Stage in the Attempt.
+  let runs = new Map<string, Run>();
+  let report: string | undefined;
+
+  function begin(id: string, stage: string, started?: string): Run {
+    const run: Run = { id, stage, started, said: [] };
+    runs.set(stage, run);
+    attempt.items.push({ id, run });
+    return run;
+  }
+
+  for (const [index, entry] of entries.entries()) {
+    const id = ids[index] ?? '';
+    const { kind, at, stage = '' } = entry;
+    const run = runs.get(stage);
+    switch (kind) {
+      case 'attempt_started': {
+        const begun = attempt.items.splice(startOfCause(attempt.items, at));
+        attempt = { id, started: entry, items: begun };
+        attempts.push(attempt);
+        runs = new Map();
+        break;
+      }
+      case 'stage_started':
+        begin(id, stage, at);
+        break;
+      case 'stage_ended':
+        (run ?? begin(id, stage)).ended = at;
+        break;
+      case 'outcome': {
+        // Omnigrex did not always record the starts, so another outcome can be that of another run.
+        const over = run && (!run.started || run.ended) && outcomeOf(run);
+        (run && !over ? run : begin(id, stage)).said.push(entry);
+        report = entry.text;
+        break;
+      }
+      case 'stage_output':
+        (run ?? begin(id, stage)).said.push(entry);
+        break;
+      case 'human_handoff':
+        attempt.items.push({ id, entry: repeats(entry.text, report) ? { ...entry, text: undefined } : entry });
+        break;
+      default:
+        attempt.items.push({ id, entry });
+    }
+  }
+  return attempts.filter(({ started, items }) => started || items.length > 0);
+}
+
+/** Where in items begins what a person did and wrote to start the Attempt, which has the time of its start. */
+function startOfCause(items: Item[], at: string): number {
+  const before = items.findLastIndex(
+    (item) => !('entry' in item && item.entry.at === at && ['human_action', 'message'].includes(item.entry.kind)),
+  );
+  return before + 1;
+}
+
+/** Whether the text of a Human Handoff only repeats report, the one of the outcome before it, of which Omnigrex may have cut the end. */
+export function repeats(text?: string, report?: string): boolean {
+  if (!text || !report) {
+    return false;
+  }
+  const begin = text.indexOf(report.slice(0, 200));
+  return text.endsWith(report) || (begin >= 0 && text.endsWith('...') && report.startsWith(text.slice(begin, -3)));
+}
+
+/** The outcome that a run declared last, since an agent that asked a person goes on after that. */
+export const outcomeOf = ({ said }: Run): string | undefined =>
+  said.findLast(({ kind }) => kind === 'outcome')?.outcome ?? said.at(-1)?.outcome;
+
+export const runsOf = (attempts: AttemptItems[]): Run[] =>
+  attempts.flatMap(({ items }) => items.flatMap((item) => ('run' in item ? [item.run] : [])));
+
+/** The run that goes on or waits, if the Work Item has one. After the merge no agent goes on with an answer. */
+export function currentOf(runs: Run[], { state, merged }: Pick<WorkItem, 'state' | 'merged'>): Run | undefined {
+  const last = runs.at(-1);
+  const active = state === 'running' || (state === 'waiting_for_input' && !merged);
+  return active && last?.started && !last.ended ? last : undefined;
+}
