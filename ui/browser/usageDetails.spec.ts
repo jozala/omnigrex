@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { answer, expect, expectTables, type Schemas, test } from './api';
 import { navigation, openMenu } from './appShell';
+import { linesSeen, placesOf, withoutRoles } from './reading';
 
 // What the acceptance tests of M9 slice U7 in usage.spec.ts leave open.
 
@@ -98,6 +99,66 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
     expect(await told(page, 'In all', true)).toEqual(figures(500, without));
   });
 }
+
+test('usage is a table for a screen reader in every browser, however it is laid out', async ({ page }) => {
+  await answer(page, everything);
+  for (const viewport of [desktop, phone]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/usage');
+    await expectTables(page, 'cards');
+    expect(await withoutRoles(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Show token counts' }).click();
+    expect(await withoutRoles(page)).toEqual([]);
+    await page.goto('/work-items/W-1');
+    await page.getByRole('region', { name: 'Usage' }).locator('summary').click();
+    await expectTables(page, 'cards');
+    expect(await withoutRoles(page)).toEqual([]);
+  }
+});
+
+test('on a phone a repository stands whole right below the title, also beside a cost of many lines', async ({
+  page,
+}) => {
+  const repository = 'acme/documentation';
+  const work_items = [{ reference: 'W-1', title: 'Add the greeting', usage: mixed }];
+  await answer(page, { usage: [{ repository, usage: mixed, work_items }] });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ ...phone, width });
+    await page.goto('/usage');
+    const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'W-1' }) });
+    await expect(row).toBeVisible();
+    const [title] = await placesOf(row.getByRole('rowheader'));
+    const [below] = await placesOf(row.getByText(repository));
+    const gap = (below?.top ?? Number.NaN) - (title?.bottom ?? Number.NaN);
+    expect(Math.abs(gap), `between title and repository at ${width}`).toBeLessThanOrEqual(2);
+    for (const name of await page.getByText(repository).all()) {
+      // A word that is broken has a part on each line.
+      const parts = await name.evaluate((element) => {
+        const range = document.createRange();
+        const last = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).lastChild();
+        const text = last?.textContent ?? '';
+        range.setStart(last ?? element, text.indexOf('documentation'));
+        range.setEnd(last ?? element, text.length);
+        return range.getClientRects().length;
+      });
+      expect(parts, `the lines of "documentation" at ${width}`).toBe(1);
+    }
+  }
+});
+
+test('when no model has a price, the total names each of them once and leaves nothing out', async ({ page }) => {
+  const usage: Schemas['Usage'] = { ...mixed, models: mixed.models.slice(1) };
+  delete usage.cost;
+  await answer(page, { usage: [{ repository: 'acme/widgets', usage, work_items: [] }] });
+  await page.goto('/usage');
+  const total = page.getByRole('region', { name: 'Total estimated cost' });
+  await expect(total).toContainText('No price');
+  const seen = (await linesSeen(total)).join(' ');
+  expect(seen).not.toContain('not include');
+  for (const model of ['local/small', 'local/tiny']) {
+    expect(seen.split(model)).toHaveLength(2);
+  }
+});
 
 test('the usage stands after the plans and before the actions, and has its place in the navigation', async ({
   page,

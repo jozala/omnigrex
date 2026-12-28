@@ -756,10 +756,13 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     if (tokens) {
       await page.getByRole('button', { name: 'Show token counts' }).click();
     }
-    await wide('120%');
-    // With the larger font, the tables begin at 1596.
-    for (const width of [320, 390, 1023, 1024, 1375, 1376, 1440, 1595, 1596, 1800]) {
+    // With the larger font, the tables begin at 1596. The last one is the font of a person who needs a very large one.
+    for (const [width, size = '120%'] of [
+      ...[320, 390, 1023, 1024, 1375, 1376, 1440, 1595, 1596, 1800].map((width): [number] => [width]),
+      [320, '24px'],
+    ] as [number, string?][]) {
       await page.setViewportSize({ width, height: 900 });
+      await wide(size);
       if (path === '/') {
         await expect(page.getByRole('table')).toHaveCount(width < 1024 ? 0 : 1);
       } else {
@@ -767,7 +770,10 @@ test('no page scrolls sideways with a wide font and long names, on either side o
         await expectTables(page, tokens && width >= 1596 ? 'tables' : 'cards');
       }
       const needed = await page.evaluate(() => document.documentElement.scrollWidth);
-      expect(needed, `${path} at ${width}`).toBeLessThanOrEqual(width);
+      expect(needed, `${path} at ${width} with a font of ${size}`).toBeLessThanOrEqual(width);
+      // What is too long for its card goes over the edge of that first.
+      const over = (tables: Element[]) => tables.filter((table) => table.scrollWidth > table.clientWidth).length;
+      expect(await page.locator('main table').evaluateAll(over), `tables that are too narrow at ${width}`).toBe(0);
       // The dialog of the Review would scroll by itself.
       const beyond = (dialog: HTMLElement) => dialog.scrollWidth - dialog.clientWidth;
       for (const dialog of await page.getByRole('dialog').all()) {

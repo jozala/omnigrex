@@ -41,7 +41,11 @@ function Used({ repositories }: { repositories: RepositoryUsage[] }) {
         </h2>
         <p className="text-4xl font-bold tabular-nums">{costs.length > 0 ? amount(sum(costs)) : 'No price'}</p>
         <CostMeaning />
-        {unpriced && <p className="text-muted-foreground">It does not include {unpriced} (no price).</p>}
+        {unpriced && (
+          <p className="text-muted-foreground">
+            {costs.length > 0 ? `It does not include ${unpriced} (no price).` : `Without a price: ${unpriced}.`}
+          </p>
+        )}
         <Button className="mt-3" aria-expanded={tokens} onClick={() => setTokens(!tokens)}>
           {tokens ? 'Hide' : 'Show'} token counts
         </Button>
@@ -50,7 +54,11 @@ function Used({ repositories }: { repositories: RepositoryUsage[] }) {
         <UsageTable
           of="Repository"
           tokens={tokens}
-          rows={repositories.map(({ repository, usage }) => ({ key: repository, name: repository, usage }))}
+          rows={repositories.map(({ repository, usage }) => ({
+            key: repository,
+            name: repository,
+            usage,
+          }))}
         />
       </Part>
       <Part id="work-items" title="Work Items">
