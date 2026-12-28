@@ -23,12 +23,13 @@ import (
 // that found the Change Proposal changed, instead hands the activation off
 // with handoff.
 type checksRead struct {
-	head        string
-	started     time.Time
-	state       ChecksState
-	evaluation  Evaluation
-	handoff     *integration.Handoff
-	unavailable []string
+	waitingDiagnostic string
+	head              string
+	started           time.Time
+	state             ChecksState
+	evaluation        Evaluation
+	handoff           *integration.Handoff
+	unavailable       []string
 	// merged reports that the read ends the Work Item, whose Change Proposal
 	// was merged (integration.Evaluation.Merged).
 	merged bool
@@ -118,6 +119,7 @@ func decide(stage definition.Stage, request integration.EvaluationRequest, read 
 	}
 	verdict := read.evaluation.Verdict
 	if verdict == Waiting {
+		evaluation.WaitingDiagnostic = read.waitingDiagnostic
 		evaluation.NextPoll = NextPoll(request.Now(), request.Deadline)
 		return evaluation
 	}
@@ -221,6 +223,11 @@ func (provider *Integration) readChecks(ctx context.Context, request integration
 			github.ObserveCI(ctx, credential, target.Owner, target.Name, evidence.Mapping.TestMergeSHA, target.ID))
 	}
 	window := Window{Started: read.started, Deadline: request.Deadline, Grace: Grace(stage)}
+	diagnostic := mappingDiagnostic(evidence.Mapping)
+	if diagnostic != state.WaitingDiagnostic {
+		read.waitingDiagnostic = diagnostic
+	}
+	state.WaitingDiagnostic = diagnostic
 	read.state, read.headRead = state, true
 	read.evaluation = Evaluate(selection, evidence, window, request.Now())
 	read.unavailable = unavailableEvidence(selection, association.BaseRef, evidence)
@@ -389,8 +396,8 @@ func unavailableEvidence(selection CheckSelection, baseRef string, evidence Evid
 		(inventory.Availability != githubapi.CIAvailable || len(inventory.Failures) > 0 || len(inventory.Unresolved) > 0) {
 		unavailable = append(unavailable, "the required checks of "+Sanitize(baseRef))
 	}
-	if len(evidence.Mapping.Failures) > 0 {
-		unavailable = append(unavailable, "the test merge of "+Sanitize(evidence.Mapping.ReviewedHead))
+	if diagnostic := mappingDiagnostic(evidence.Mapping); diagnostic != "" {
+		unavailable = append(unavailable, diagnostic)
 	}
 	for _, observed := range evidence.Observations {
 		sources := map[string]string{"checks": "the check runs of ", "statuses": "the commit statuses of ", "repository": "the checks of "}
@@ -590,4 +597,52 @@ func bounded(text string, limit int) string {
 		return string(runes[:limit-3]) + "..."
 	}
 	return text
+}
+
+// mappingDiagnostic renders only approved structured reasons and validated
+// commit identifiers, never error bodies or arbitrary provider response text.
+// The fallback also explains unusable mappings from older adapters.
+func mappingDiagnostic(mapping githubapi.CITargetMapping) string {
+	if len(mapping.Failures) == 0 && (mapping.State == "verified" || mapping.State == "head_only") {
+		return ""
+	}
+	state := "unknown"
+	switch mapping.State {
+	case "verified", "head_only", "unavailable", "stale", "conflicting":
+		state = mapping.State
+	}
+	code, description := "mapping_unverified", "test-merge provenance could not be verified"
+	reasons := map[string]string{
+		"insufficient_permissions": "test-merge verification lacks read permissions",
+		"rate_limited":             "test-merge verification is rate limited",
+		"transient":                "test-merge verification read is temporarily unavailable",
+		"inaccessible":             "test-merge verification resource is inaccessible",
+		"inconsistent_response":    "test-merge verification response is inconsistent",
+		"merge_parents_mismatch":   "test-merge commit identity or ordered parents do not match",
+		"base_ancestry_mismatch":   "test-merge base is not an ancestor of the current base tip",
+		"ancestry_unavailable":     "test-merge base ancestry proof is unavailable",
+		"ancestry_malformed":       "test-merge base ancestry evidence is malformed",
+		"mapping_changed":          "PR or base mapping changed during verification",
+		"pull_request_not_open":    "PR is no longer open and unmerged",
+		"mergeability_pending":     "PR mergeability is pending",
+		"test_merge_unavailable":   "PR test merge is not available",
+	}
+	for _, failure := range mapping.Failures {
+		if failure.Operation == "test_merge_mapping" {
+			if reason, known := reasons[failure.Code]; known {
+				code, description = failure.Code, reason
+				break
+			}
+		}
+	}
+	diagnostic := fmt.Sprintf("CI mapping %s/%s: %s", state, code, description)
+	for _, commit := range []struct{ name, sha string }{
+		{"head", mapping.ReviewedHead}, {"base", mapping.BaseSHA},
+		{"test_merge", mapping.TestMergeSHA}, {"test_merge_base", mapping.TestMergeBaseSHA},
+	} {
+		if len(commit.sha) == 40 && strings.Trim(commit.sha, "0123456789abcdefABCDEF") == "" {
+			diagnostic += " " + commit.name + "=" + commit.sha
+		}
+	}
+	return diagnostic
 }

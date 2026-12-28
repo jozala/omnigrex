@@ -424,3 +424,30 @@ func TestCheckSuitesOfACommit(t *testing.T) {
 		}
 	}
 }
+
+// Retaining a merge caches its actual parents, not a desired verification
+// result. Base history advances independently; a changed head regenerates it.
+func TestRetainedTestMergeKeepsAncestorProvenanceUntilHeadMoves(t *testing.T) {
+	fixture := newFixture(t)
+	opened, head := openPullRequest(fixture)
+	base := fixture.fake.DefaultBranchHead()
+	merge, err := fixture.fake.TestMergeSHA(opened.Number)
+	fixture.must(err)
+	fixture.must(fixture.fake.RetainTestMerge(opened.Number))
+	alice := fixture.fake.AddUser("base-maintainer", fakegithub.Write)
+	tip, err := fixture.fake.CommitDefaultBranch(alice, map[string]string{"base.txt": "advance"})
+	fixture.must(err)
+	verify := func(head string) githubapi.CITargetMapping {
+		return fixture.client.VerifyCITarget(context.Background(), fixture.token, owner, repository, repositoryID, opened.ID, opened.Number, head, "omnigrex/w-1", "main")
+	}
+	mapping := verify(head)
+	if mapping.State != "verified" || mapping.TestMergeSHA != merge || mapping.BaseSHA != tip || mapping.TestMergeBaseSHA != base {
+		t.Fatalf("ancestor mapping = %+v", mapping)
+	}
+	head, err = fixture.fake.PushBranch(alice, "omnigrex/w-1", map[string]string{"head.txt": "advance"})
+	fixture.must(err)
+	mapping = verify(head)
+	if mapping.State != "verified" || mapping.TestMergeSHA == merge || mapping.BaseSHA != tip || mapping.TestMergeBaseSHA != tip {
+		t.Fatalf("regenerated mapping = %+v", mapping)
+	}
+}
