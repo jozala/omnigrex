@@ -109,7 +109,7 @@ The work was done on 2026-12-28.
 | 7 `docker-check` | #401, #406, #411 | 21-30 minutes | 9-13 minutes on Pull Requests, 10-16 on `main`; the UI checks run after the unit tests in `development-qualification` |
 | 8 Publication | none | 400 s | 393 s in a trial, so the change was dropped |
 | 9 Test quality | #404 | 24 scenario tests that others cover | removed, with about 1,750 lines |
-| Later: browser tests that control the time | #417 | 591 tests in 4.3-5.0 minutes | 2.6-3.2 minutes |
+| Later: browser tests that control the time | #417 | 591 tests in 4.3-5.0 minutes | 2.6-3.9 minutes |
 
 Four things differ from the plan or came up on the way:
 
@@ -127,7 +127,7 @@ All times are from the push, including the wait for a free runner.
 | Run | Before | Final layout | Target |
 | --- | --- | --- | --- |
 | Pull Request, to a green `check` | about 34 minutes | 10.8-15.8 minutes, half of them in 13.4 or less (10 runs) | under 15 minutes |
-| `main`, to `release-candidate` | 88-108 minutes (the last 3 green runs) | @@MAIN@@ | under 30 minutes |
+| `main`, to `release-candidate` | 88-108 minutes (the last 3 green runs) | 30.3-33.7 minutes (5 runs) | under 30 minutes |
 
 GitHub assigns machines with different processors, and the same tests take up to 1.7 times as long on the slowest.
 The browser suite of the UI is part of `development-qualification` and grows with the UI: it had 298 tests in the morning of that day and 591 in the evening.
