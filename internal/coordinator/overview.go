@@ -92,7 +92,7 @@ type StageWaits struct {
 type StageWaitsFor string
 
 const (
-	// WaitsForChecks waits for the checks of the Code Host.
+	// WaitsForChecks waits for checks of the Code Host (definition.Stage.WaitsForChecks).
 	WaitsForChecks StageWaitsFor = "checks"
 	// WaitsForFreeAgent has its Turn queued until an agent takes it. A Turn that
 	// Omnigrex did not request yet, such as one held back until its next try, is not
@@ -150,7 +150,7 @@ func (coordinator *Coordinator) stageWaits(ctx context.Context, items []reposito
 		restored, err := coordinator.restore(ctx, item.EvaluatedIn)
 		if err != nil {
 			// The rest is worth reading without it.
-			coordinator.config.Logger.WarnContext(ctx, "Omnigrex does not tell what a Stage waits for", "definition", item.EvaluatedIn, "error", err)
+			coordinator.config.Logger.WarnContext(ctx, "the overview or the page of a Work Item does not tell what its Stage waits for", "work_item", item.ID, "definition", item.EvaluatedIn, "error", err)
 		}
 		definitions[item.EvaluatedIn] = restored
 	}

@@ -641,7 +641,10 @@ components:
       properties:
         for:
           type: string
-          description: checks waits for the checks of the Code Host, and free_agent waits until an agent takes the queued Agent Turn.
+          description: >-
+            checks is a Stage that waits for checks of the Code Host: a CI gate, or a Stage that publishes a plan and merges its Side Pull Request once the required checks passed.
+            It is told for the whole Stage, also in the short time in which the plan is written or the Code Host computes whether the Side Pull Request can merge.
+            free_agent waits until an agent takes the queued Agent Turn.
           enum: [checks, free_agent]
         since: {type: string, format: date-time, description: "When the active Stage started, also when it went on with a person's answer since, absent when the Stage started before Omnigrex recorded the time."}
     ChangeProposal:

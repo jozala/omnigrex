@@ -3,7 +3,6 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -151,14 +150,15 @@ stages:
 	}
 	snapshots := &readSnapshots{stored: repository.DefinitionSnapshot{Hash: snapshot.Hash, Canonical: snapshot.Canonical}}
 	turns := &queuedTurns{queued: []string{"queued-1", "queued-2", "asked"}}
+	var log strings.Builder
 	coordinator := &Coordinator{config: Config{
-		Repositories: repository.Repositories{Snapshots: snapshots}, Turns: turns, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Repositories: repository.Repositories{Snapshots: snapshots}, Turns: turns, Logger: slog.New(slog.NewTextHandler(&log, nil)),
 	}}
 	started := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
 	waits, err := coordinator.stageWaits(t.Context(), []repository.ListedWorkItem{
 		{Number: 1, ActiveStage: "ci", EvaluatedIn: snapshot.Hash, StageStarted: started},
 		{Number: 2, ActiveStage: "ci", EvaluatedIn: snapshot.Hash},
-		{Number: 3, ActiveStage: "ci", EvaluatedIn: "unreadable"},
+		{ID: "work-item-3", Number: 3, ActiveStage: "ci", EvaluatedIn: "unreadable"},
 		{Number: 4, ActiveStage: "develop", TurnRequest: "queued-1", StageStarted: started},
 		{Number: 5, ActiveStage: "develop", TurnRequest: "queued-2"},
 		{Number: 6, ActiveStage: "develop", TurnRequest: "running"},
@@ -180,6 +180,9 @@ stages:
 	}
 	if !slices.Equal(snapshots.read, []string{snapshot.Hash, "unreadable"}) {
 		t.Errorf("the Definitions %q were read, want each once", snapshots.read)
+	}
+	if warned := log.String(); strings.Count(warned, "level=WARN") != 1 || !strings.Contains(warned, "work_item=work-item-3") {
+		t.Errorf("the log is %q, want one warning that names the Work Item with the unreadable Definition", warned)
 	}
 	if len(turns.asked) != 1 || !slices.Equal(turns.asked[0], []string{"queued-1", "queued-2", "running"}) {
 		t.Errorf("the queue was asked for %q, want once for the Turns that may wait", turns.asked)
