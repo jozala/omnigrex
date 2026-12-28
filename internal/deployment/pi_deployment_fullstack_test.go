@@ -17,7 +17,7 @@ import (
 // deployment whose supported event is still IGNORED, as the inert
 // coordinator left it, fails the gate (mode inert-coordinator).
 func TestPiDeploymentFullStackFailureBarriers(t *testing.T) {
-	for _, mode := range []string{"success", "success-signature-collision", "duplicate-event", "inert-coordinator", "invalid-signature", "lost-storage", "reachable-postgres", "readiness-still-healthy", "ui-without-person", "ui-not-built", "reachable-ui", "unreachable-mcp"} {
+	for _, mode := range []string{"success", "success-signature-collision", "duplicate-event", "inert-coordinator", "invalid-signature", "lost-storage", "reachable-postgres", "readiness-still-healthy", "ui-without-person", "ui-not-built", "ui-without-font", "reachable-ui", "unreachable-mcp"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			docker := `#!/bin/sh
@@ -79,7 +79,8 @@ case "$url" in
     case "$url" in
       */api/me) printf '{"user":"%s","name":"%s"}\n' "$person" "$person";;
       */api/work-items) printf '{"work_items":[]}\n';;
-      */) if [ MODE = ui-not-built ]; then printf 'mise run ui-build\n'; else printf '<script src="/assets/index-1a2b.js"></script>\n'; fi;;
+      */) if [ MODE = ui-not-built ]; then printf 'mise run ui-build\n'; else printf '<script src="/assets/index-1a2b.js"></script>\n<link rel="stylesheet" href="/assets/index-1a2b.css">\n'; fi;;
+      */assets/index-1a2b.css) if [ MODE = ui-without-font ]; then printf 'body{font-family:sans-serif}\n'; else printf '@font-face{font-family:Inter;src:url(/assets/inter-1a2b.woff2)}\n'; fi;;
     esac;;
   */webhooks/github)
     case "$delivery" in
@@ -141,6 +142,7 @@ fi
 					"readiness-still-healthy": "readiness during database outage",
 					"ui-without-person":       "UI for the person whom a proxy names",
 					"ui-not-built":            "UI for the person whom a proxy names",
+					"ui-without-font":         "stylesheet and font of the UI",
 				}[mode]
 				if !strings.Contains(string(output), "FAIL Pi deployment step: "+step+" (exit ") {
 					t.Fatalf("missing failure step %q: %s", step, output)

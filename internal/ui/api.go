@@ -32,11 +32,17 @@ type workItem struct {
 	Workflow       string                    `json:"workflow,omitempty"`
 	State          coordinator.WorkItemState `json:"state"`
 	ActiveStage    string                    `json:"active_stage,omitempty"`
+	StageWaits     *stageWaits               `json:"stage_waits,omitempty"`
 	ChangeProposal *changeProposal           `json:"change_proposal,omitempty"`
 	CIOutcome      string                    `json:"ci_outcome,omitempty"`
 	Merged         bool                      `json:"merged,omitempty"`
 	StartedAt      time.Time                 `json:"started_at,omitzero"`
 	Usage          *usage                    `json:"usage,omitempty"`
+}
+
+type stageWaits struct {
+	For   coordinator.StageWaitsFor `json:"for"`
+	Since time.Time                 `json:"since,omitzero"`
 }
 
 type changeProposal struct {
@@ -80,6 +86,12 @@ func workItemOf(item coordinator.OverviewItem) workItem {
 	}
 	if !item.Started.IsZero() {
 		row.StartedAt = item.Started.UTC()
+	}
+	if waits := item.StageWaits; waits != nil {
+		row.StageWaits = &stageWaits{For: waits.For}
+		if !waits.Since.IsZero() {
+			row.StageWaits.Since = waits.Since.UTC()
+		}
 	}
 	if item.Usage != nil {
 		used := usageOf(*item.Usage)

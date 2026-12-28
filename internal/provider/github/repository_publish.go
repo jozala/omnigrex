@@ -156,7 +156,9 @@ func init() {
 			return schema
 		},
 		Evaluated: true,
-		Publishes: func(stage definition.Stage) string { return Publish(stage).Document },
+		// Without merge the Stage ends once the Side Pull Request is open.
+		WaitsForChecks: func(stage definition.Stage) bool { return Publish(stage).Merge != nil },
+		Publishes:      func(stage definition.Stage) string { return Publish(stage).Document },
 		Deadline: func(stage definition.Stage) time.Duration {
 			if merge := Publish(stage).Merge; merge != nil {
 				return merge.Deadline

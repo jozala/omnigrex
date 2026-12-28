@@ -317,11 +317,17 @@ type openApplication struct {
 // opens opens the application, on the page of W-1, beside the overview and the inbox.
 func (run *uiRun) opens() *openApplication {
 	run.t.Helper()
+	return run.opensOn("W-1")
+}
+
+// opensOn is opens on the page of the Work Item opened.
+func (run *uiRun) opensOn(opened string) *openApplication {
+	run.t.Helper()
 	application := &openApplication{run: run, address: run.serves().URL, shown: map[string]string{}, changes: map[string]int{}}
 	application.eventStream = run.hears(application.address, func(reference string) {
 		paths := []string{workItemsPath, inboxPath}
-		if reference == "W-1" {
-			paths = append(paths, workItemsPath+"/W-1")
+		if reference == opened {
+			paths = append(paths, workItemsPath+"/"+opened)
 		}
 		answers := application.answers(paths...)
 		application.mutex.Lock()
@@ -329,7 +335,7 @@ func (run *uiRun) opens() *openApplication {
 		maps.Copy(application.shown, answers)
 		application.changes[reference]++
 	})
-	application.before = application.answers(workItemsPath, inboxPath, workItemsPath+"/W-1")
+	application.before = application.answers(workItemsPath, inboxPath, workItemsPath+"/"+opened)
 	application.mutex.Lock()
 	defer application.mutex.Unlock()
 	maps.Copy(application.shown, application.before)

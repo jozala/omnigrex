@@ -22,11 +22,11 @@ export async function dataOf<Data>(answer: Promise<Answer<Data>>): Promise<{ dat
 /**
  * Loads what `load` reads from the API, again whenever `key`, which names it, changes. It also loads it again when
  * `version` changes, and leaves what there is until then. When `update` changes, it loads it, too, but nobody asked for
- * that, so when it fails, what there is stays.
+ * that, so when it fails, what there is stays. Without `load` it has nothing.
  */
 export function useLoaded<Data>(
   key: string,
-  load: (signal: AbortSignal) => Promise<Answer<Data>>,
+  load: ((signal: AbortSignal) => Promise<Answer<Data>>) | undefined,
   version = 0,
   update = 0,
 ): Loaded<Data> {
@@ -34,6 +34,10 @@ export function useLoaded<Data>(
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: key names what load reads, and load is a new function with every render.
   useEffect(() => {
+    if (load === undefined) {
+      setResult(undefined);
+      return;
+    }
     const aborter = new AbortController();
     dataOf(load(aborter.signal)).then((answer) => {
       if (aborter.signal.aborted) {

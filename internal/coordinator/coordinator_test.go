@@ -497,6 +497,15 @@ func (turns *fakeTurns) Cancel(context.Context, string) (turnexecution.TurnCance
 	return turnexecution.TurnCancellation{}, errors.New("no cancellation in these tests")
 }
 
+// Queued has every accepted Turn queued, since these tests claim none here.
+func (turns *fakeTurns) Queued(_ context.Context, requestIDs []string) (map[string]bool, error) {
+	queued := map[string]bool{}
+	for _, accepted := range turns.submitted() {
+		queued[accepted.ID] = slices.Contains(requestIDs, accepted.ID)
+	}
+	return queued, nil
+}
+
 func (turns *fakeTurns) submitted() []turnexecution.TurnRequest {
 	turns.mutex.Lock()
 	defer turns.mutex.Unlock()

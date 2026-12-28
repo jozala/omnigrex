@@ -78,9 +78,14 @@ type TurnCancellation struct {
 // worker learns of the request through Turn.Refresh, ends its prompt, drains
 // every admitted mutation, and publishes its cancelled result. A cancellation
 // after publication leaves the published result unchanged.
+//
+// Queued returns those of the given request identities whose Turns wait to be
+// claimed: they are accepted, and neither claimed nor cancelled yet. An unknown
+// identity is not queued.
 type TurnRequests interface {
 	Submit(context.Context, TurnRequest) (TurnAcceptance, error)
 	Cancel(ctx context.Context, requestID string) (TurnCancellation, error)
+	Queued(ctx context.Context, requestIDs []string) (map[string]bool, error)
 }
 
 var (

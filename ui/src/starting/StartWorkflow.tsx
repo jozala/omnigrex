@@ -6,7 +6,6 @@ import { LoadingFailed } from '../Notice';
 import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
 import { Unreadable } from './NewWorkItem';
-import './starting.css';
 
 type Props = {
   reference: string;

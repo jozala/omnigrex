@@ -27,6 +27,7 @@ package turnexecution_test
 //	type TurnRequests interface {
 //		Submit(context.Context, TurnRequest) (TurnAcceptance, error)
 //		Cancel(ctx context.Context, requestID string) (TurnCancellation, error) // section 6.5 cancellation request
+//		Queued(ctx context.Context, requestIDs []string) (map[string]bool, error)
 //	}
 //	type TurnCancellation struct { RequestID, AgentTurnID string }
 //	var ErrTurnRequestConflict, ErrTurnRequestInvalid, ErrResultRouteUnregistered, ErrResultConflict, ErrSessionBusy error
