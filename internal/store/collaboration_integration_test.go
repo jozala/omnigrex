@@ -301,6 +301,10 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 	if encoded, _ := json.Marshal(config); len(encoded) > collaboration.MaxProjectionBytes {
 		t.Fatal("unbounded configuration")
 	}
+	var projection collaboration.Projection
+	if err := json.Unmarshal(config["collaboration_projection"], &projection); err != nil || !projection.RetrievalRequired {
+		t.Fatalf("projection = %+v, %v; the batch must be too large to show", projection, err)
+	}
 	if err := pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
@@ -317,6 +321,9 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 				break
 			}
 			offset = *page.NextOffset
+		}
+		if offset == 0 {
+			t.Fatalf("record %d has a single chunk, want several", index)
 		}
 		var input collaboration.Input
 		if err := json.Unmarshal([]byte(content.String()), &input); err != nil {

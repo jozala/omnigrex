@@ -369,7 +369,7 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 		t.Fatal(err)
 	}
 	worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(fixtureRecoveries{}), unresolvedMutationReconciler{}, turnexecution.MutationRecoveryWorkerConfig{
-		ClaimOwner: "missing-verification-worker", LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
+		ClaimOwner: "missing-verification-worker", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
 	if err != nil {
@@ -574,7 +574,7 @@ func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
 	var wait sync.WaitGroup
 	for index, database := range databases {
 		worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(fixtureRecoveries{}), reconciler, turnexecution.MutationRecoveryWorkerConfig{
-			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
+			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 			IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 		})
 		if err != nil {

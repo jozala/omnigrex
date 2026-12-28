@@ -170,7 +170,7 @@ func TestNeverStartedRuntimeRecoveryCompletesWithRealDocker(t *testing.T) {
 				}
 			}}
 			worker, err := turnexecution.NewStopWorker(jobs, cleaner, fakeWorkspaceDiscarder{captureErr: execution.ErrUnknownEffect, captures: &captures}, turnexecution.StopWorkerConfig{
-				ClaimOwner: "never-started-stop", LeaseDuration: unattendedStopLease, HeartbeatInterval: unattendedStopLease / 2,
+				ClaimOwner: "never-started-stop", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 			})
 			if err != nil {
