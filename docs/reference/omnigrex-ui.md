@@ -7,12 +7,17 @@ This page has the exact rules behind the pages of the UI.
 
 | Page | Address | What it shows |
 | --- | --- | --- |
-| Overview | `/` | The Work Items of all repositories, with their state, running Stage, and estimated cost |
+| Overview, which is Home in the navigation | `/` | The Work Items of all repositories, with their state, running Stage, and estimated cost |
 | Inbox | `/inbox` | The Work Items that need a person |
 | Work Item | `/work-items/W-12` for W-12 | Its state, Change Proposal, last CI outcome, description, plan revisions, tokens and cost by Stage, and its timeline |
 | Usage | `/usage` | Tokens and estimated cost of every repository and Work Item |
+| New Work Item | `/work-items/new` | The form for a new Work Item |
 
 The timeline holds what people and agents said, and the starts and ends of the Attempts and Stages.
+
+The navigation of every page counts the Work Items that wait for a person beside "Home".
+It counts all entries of [the inbox](#the-inbox), whatever filters a page has.
+When Omnigrex cannot count them, the last number stays, if there was one, and the page tries again by itself with growing pauses.
 
 ## The inbox
 
@@ -52,13 +57,13 @@ It writes none of them to its logs or telemetry, and the traces of the UI hold n
 
 ## Live updates
 
-The overview, the inbox, and the page of a Work Item follow what changes, whoever changed it, within a few seconds.
-They also show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
+The overview, the inbox, the page of a Work Item, and the count in the navigation follow what changes, whoever changed it, within a few seconds.
+The overview and the page of a Work Item also show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
 What an agent ran with the tool, what the tool returned, and what the agent says while it works are not shown.
 
 | What | When an open page reads it again |
 | --- | --- |
-| The page of a Work Item, the inbox | After a change, at most every 2 seconds |
+| The page of a Work Item, the inbox, the count in the navigation | After a change, at most every 2 seconds |
 | The overview | After a change, at most every 3 seconds |
 | Usage, which adds up every call that there ever was | At most every 30 seconds, and when its tab is shown again |
 | What a person can do, which asks GitHub | When a Stage or an Attempt started or ended, the state changed, somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again |
