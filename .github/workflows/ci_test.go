@@ -22,13 +22,15 @@ type ciJob struct {
 }
 
 type ciStep struct {
-	ID   string            `yaml:"id"`
-	Name string            `yaml:"name"`
-	Run  string            `yaml:"run"`
-	Env  map[string]string `yaml:"env"`
-	If   string            `yaml:"if"`
-	Uses string            `yaml:"uses"`
-	With map[string]string `yaml:"with"`
+	ID         string            `yaml:"id"`
+	Name       string            `yaml:"name"`
+	Run        string            `yaml:"run"`
+	Env        map[string]string `yaml:"env"`
+	If         string            `yaml:"if"`
+	Uses       string            `yaml:"uses"`
+	With       map[string]string `yaml:"with"`
+	Background bool              `yaml:"background"`
+	Wait       []string          `yaml:"wait"`
 }
 
 func readCIJobs(t *testing.T) map[string]ciJob {
@@ -606,49 +608,105 @@ func TestCIChangesSkipsCodeQualificationOnlyForDocumentationAndWebsitePullReques
 }
 
 func TestCITimingCaptureAndPublicationStayOnTheDockerRunner(t *testing.T) {
-	jobs := readCIJobs(t)
-	wantSteps := []string{"Build test timing tool", "Run unit tests", "Run Docker-backed integration tests", "Summarize test timings", "Upload test timings"}
-	var found []string
-	for jobName, job := range jobs {
+	const run = `"$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" `
+	var captured []string
+	reported, uploaded := "", false
+	for name, job := range readCIJobs(t) {
+		if name == "postgres-scenarios" {
+			continue
+		}
 		for _, step := range job.Steps {
-			for _, name := range wantSteps {
-				if step.Name != name {
-					continue
+			if name != "docker-check" {
+				if strings.Contains(step.Run, "test-timings") {
+					t.Errorf("%s must leave the test timings to docker-check", name)
 				}
-				if jobName != "docker-check" {
-					t.Errorf("%s must run alongside its captures in docker-check, not %s", name, jobName)
-					continue
+				continue
+			}
+			for _, command := range strings.Split(step.Run, run)[1:] {
+				label, rest, _ := strings.Cut(command, " -- ")
+				if !strings.HasPrefix(rest, "go test ") || !strings.Contains(rest, " -count=1 -json ") {
+					t.Errorf("capture %s must run fresh tests as JSON", label)
 				}
-				found = append(found, name)
-				switch name {
-				case "Build test timing tool":
-					if !strings.Contains(step.Run, `go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings`) {
-						t.Error("missing timing executable build")
-					}
-				case "Run unit tests":
-					if !strings.Contains(step.Run, `run "$RUNNER_TEMP/test-timings" unit -- go test -race -count=1 -json ./...`) {
-						t.Error("unit timing capture lost")
-					}
-				case "Run Docker-backed integration tests":
-					for _, label := range []string{"integration", "pi-protocol"} {
-						if !strings.Contains(step.Run, `run "$RUNNER_TEMP/test-timings" `+label+` -- go test`) {
-							t.Errorf("%s timing capture lost", label)
-						}
-					}
-				case "Summarize test timings":
-					if step.If != "always()" || !strings.Contains(step.Run, `report "$RUNNER_TEMP/test-timings" unit integration pi-protocol >> "$GITHUB_STEP_SUMMARY"`) {
-						t.Error("timing summary must retain all captures even after failure")
-					}
-				case "Upload test timings":
-					if step.If != "always()" || !strings.HasPrefix(step.Uses, "actions/upload-artifact@") || step.With["name"] != "check-test-timings" || step.With["path"] != "${{ runner.temp }}/test-timings/" || step.With["retention-days"] != "7" {
-						t.Error("timing artifacts must retain the capture directory even after failure")
-					}
+				captured = append(captured, label)
+			}
+			if _, labels, found := strings.Cut(step.Run, `report "$RUNNER_TEMP/test-timings" `); found {
+				reported, _, _ = strings.Cut(labels, ` >> "$GITHUB_STEP_SUMMARY"`)
+				if step.If != "always()" {
+					t.Error("timing summary must run even after a failure")
 				}
+			}
+			if strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+				uploaded = step.If == "always()" && step.With["name"] == "check-test-timings" && step.With["path"] == "${{ runner.temp }}/test-timings/" && step.With["retention-days"] == "7"
 			}
 		}
 	}
-	if !reflect.DeepEqual(found, wantSteps) {
-		t.Errorf("Docker timing steps = %v, want %v in that order", found, wantSteps)
+	if len(captured) == 0 || reported != strings.Join(captured, " ") {
+		t.Errorf("timing summary reports %q, but the job captures %v", reported, captured)
+	}
+	if !uploaded {
+		t.Error("timing artifacts must retain the capture directory even after failure")
+	}
+}
+
+// A job fails when a background step fails only if a later step waits for it.
+func TestCIWaitsForEveryBackgroundStep(t *testing.T) {
+	background := 0
+	for name, job := range readCIJobs(t) {
+		running := map[string]bool{}
+		for _, step := range job.Steps {
+			if step.Background {
+				background++
+				if step.ID == "" || running[step.ID] {
+					t.Errorf("%s: background step %q needs an id of its own", name, step.Name)
+				}
+				running[step.ID] = true
+			}
+			for _, id := range step.Wait {
+				if !running[id] {
+					t.Errorf("%s: step %q waits for %q, which is not running", name, step.Name, id)
+				}
+				delete(running, id)
+			}
+			if len(running) > 0 && strings.HasPrefix(step.Uses, "actions/cache/save@") {
+				t.Errorf("%s: %q saves a cache while %v still run", name, step.Name, running)
+			}
+		}
+		if len(running) > 0 {
+			t.Errorf("%s: no step waits for %v", name, running)
+		}
+	}
+	if background == 0 {
+		t.Error("found no background step")
+	}
+}
+
+// The store tests that start Runtime Processes run with the container tests, and all others with the database tests.
+func TestCISplitsTheStoreTestsWithOnePattern(t *testing.T) {
+	job := readCIJobs(t)["docker-check"]
+	names, ok := strings.CutPrefix(job.Env["STORE_CONTAINER_TESTS"], "^(")
+	names, closed := strings.CutSuffix(names, ")$")
+	if !ok || !closed {
+		t.Fatalf("STORE_CONTAINER_TESTS = %q, want ^(Name|...)$", job.Env["STORE_CONTAINER_TESTS"])
+	}
+	requireTests(t, "internal/store", strings.Split(names, "|"))
+	selected, skipped := 0, 0
+	for _, step := range job.Steps {
+		for _, line := range strings.Split(step.Run, "\n") {
+			if !strings.Contains(line, "go test ") || !strings.HasSuffix(line, " ./internal/store") && !strings.Contains(line, " ./internal/store ") {
+				continue
+			}
+			switch {
+			case strings.Contains(line, ` -run "$STORE_CONTAINER_TESTS" `) && !step.Background:
+				selected++
+			case strings.Contains(line, ` -skip "$STORE_CONTAINER_TESTS" `):
+				skipped++
+			default:
+				t.Errorf("step %q must select or skip STORE_CONTAINER_TESTS: %s", step.Name, line)
+			}
+		}
+	}
+	if selected != 1 || skipped != 1 {
+		t.Errorf("the store tests run %d times with STORE_CONTAINER_TESTS and %d times without, want once each", selected, skipped)
 	}
 }
 
