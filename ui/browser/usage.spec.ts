@@ -47,13 +47,14 @@ const pageOf = (item: Schemas['WorkItem'], stages: Record<string, Usage> = {}): 
   stage_usage: Object.entries(stages).map(([stage, usage]) => ({ stage, usage })),
 });
 
-/** An amount that says that nothing was paid. */
-const zero = /\$\s?0(\.0+)?(?![.\d])/;
 const noPrice = /no price/i;
 
 /** The row whose header names what. */
 const rowOf = (page: Page, what: string) =>
   page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: what }) });
+
+/** The estimated cost of what, without the tokens beside it. */
+const costOf = (page: Page, what: string) => rowOf(page, what).locator('[data-label="Estimated cost"]');
 
 test('the page of a Work Item rounds no cost to nothing, and tells none when nothing was reported', async ({
   page,
@@ -62,8 +63,7 @@ test('the page of a Work Item rounds no cost to nothing, and tells none when not
     pages: [pageOf(workItem('W-3', 'Fix a typo', tiny), { develop: tiny }), pageOf(workItem('W-4', 'Add a logo'))],
   });
   await page.goto('/work-items/W-3');
-  await expect(rowOf(page, 'In all')).toContainText('$');
-  await expect(rowOf(page, 'In all')).not.toContainText(zero);
+  await expect(costOf(page, 'In all')).toHaveText('< $0.01');
 
   // Nothing was reported, which is neither a cost of zero nor a missing price.
   await page.goto('/work-items/W-4');
@@ -143,15 +143,18 @@ test('the page "Usage" lists cost and tokens by repository and Work Item', async
     ['acme/widgets', ['$4.20', /29,?500/, /5,?655/, noPrice]],
     ['W-1', ['Add the greeting', '$4.20', /22,?100/, /4,?425/, /90,?100/]],
     ['W-2', ['Look at the docs', noPrice, /7,?400/, /1,?230/]],
-    ['acme/gadgets', ['$', '310', '20']],
-    ['W-3', ['Fix a typo', '$', '310', '20']],
+    ['acme/gadgets', ['310', '20']],
+    ['W-3', ['Fix a typo', '310', '20']],
   ] as const) {
     for (const text of seen) {
       await expect(rowOf(page, what)).toContainText(text);
     }
   }
   await expect(rowOf(page, 'W-2')).not.toContainText('$');
-  await expect(page.getByRole('main')).not.toContainText(zero);
+  // It cost something, so the page does not round it to nothing.
+  for (const what of ['acme/gadgets', 'W-3']) {
+    await expect(costOf(page, what)).toHaveText('< $0.01');
+  }
 
   await page.getByRole('link', { name: 'Add the greeting' }).click();
   await expect(page).toHaveURL('/work-items/W-1');
