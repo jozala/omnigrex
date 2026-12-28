@@ -9,7 +9,7 @@ decision-makers: [Claude Code, delegated by Mariusz]
 
 Since [decision 0124](0124-run-the-unit-tests-once-in-the-development-image.md), `docker-check` ran its work in four groups side by side, and one of them was the UI's checks and browser suite.
 Alone on a machine the browser suite takes about 2.3 minutes; beside the image builds and the database tests it took 4 to 6.
-It passed there, but with little room: when a trial also started the container tests two minutes earlier, tests that open many pages ran out of Playwright's 30 seconds in both of its runs.
+It passed there, but with little room: when a trial also started the container tests earlier, tests that open many pages ran out of Playwright's 30 seconds in both of its runs.
 A Pull Request should be green in less than 15 minutes, and a CI run may use at most six large jobs, the sixth only as the last resort after the other planned changes.
 
 ## Decision
