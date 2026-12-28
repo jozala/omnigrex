@@ -383,7 +383,9 @@ func (worker *ExecutionWorker) finalizePrerequisiteConflict(ctx context.Context,
 // result consumer. The worker never interprets it: application policy belongs
 // to the consumer under the result-ready job's own authority.
 func (worker *ExecutionWorker) publish(leaseCtx context.Context, turn Turn, technical TechnicalResult, executionErr error) (bool, error) {
-	publishErr := worker.retryBoundedFinalization(leaseCtx, func(ctx context.Context) error {
+	// Publishing ends the lease as it commits, so a heartbeat beside it can end leaseCtx before the answer arrives.
+	// The store's own fence decides whether the lease still permits this result, and a repeated publication returns a saved one.
+	publishErr := worker.retryBoundedFinalization(context.WithoutCancel(leaseCtx), func(ctx context.Context) error {
 		return turn.PublishResult(ctx, technical)
 	})
 	if publishErr == nil {

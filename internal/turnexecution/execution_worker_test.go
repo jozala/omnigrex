@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/mcp"
@@ -225,6 +226,9 @@ func (turn *workerTurn) BeginRecovery(context.Context) error {
 
 func (turn *workerTurn) PublishResult(ctx context.Context, technical turnexecution.TechnicalResult) error {
 	turn.ops.add("publish")
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	turn.mutex.Lock()
 	if err := technical.Validate(); err != nil {
 		turn.invalidPublication = err
@@ -245,16 +249,15 @@ func (turn *workerTurn) PublishResult(ctx context.Context, technical turnexecuti
 		committed = true
 	}
 	heartbeatFailure := turn.heartbeatFailure
-	waitForHeartbeat := result != nil && turn.publishWaitForHeartbeat && heartbeatFailure != nil
+	waitForHeartbeat := turn.publishWaitForHeartbeat && heartbeatFailure != nil
 	turn.mutex.Unlock()
 	if committed {
 		turn.release()
 	}
 	if waitForHeartbeat {
-		select {
-		case <-heartbeatFailure:
-			<-ctx.Done()
-		case <-ctx.Done():
+		<-heartbeatFailure
+		synctest.Wait() // The heartbeat has cancelled what it can.
+		if ctx.Err() != nil {
 			return errors.Join(result, ctx.Err())
 		}
 	}
@@ -1441,24 +1444,45 @@ func TestExecutionWorkerRecognizesReleaseAfterAmbiguousPublicationCommit(t *test
 	}
 }
 
-func TestExecutionWorkerClassifiesHeartbeatFenceLossBeforePublicationRecoveryAsReleased(t *testing.T) {
-	fixture := newWorkerFixture()
-	ambiguous := errors.New("publication response lost after commit")
-	heartbeatAfterRelease := errors.New("heartbeat observed released authority")
-	fixture.turn.publishResults = []error{ambiguous}
-	fixture.turn.publishCommitOnError = true
-	fixture.turn.publishWaitForHeartbeat = true
-	fixture.turn.heartbeatFailure = make(chan struct{})
-	fixture.turn.heartbeatErrAfterOperation = "publish"
-	fixture.turn.heartbeatErr = heartbeatAfterRelease
-	fixture.config.HeartbeatInterval = 100 * time.Microsecond
-	processed, err := fixture.processNext(t, context.Background())
-	if !processed || !errors.Is(err, ambiguous) || errors.Is(err, heartbeatAfterRelease) {
-		t.Fatalf("ProcessNext() = (%t, %v), want an ambiguous publication without the post-release heartbeat failure", processed, err)
-	}
-	operations := fixture.ops.list()
-	if countOperation(operations, "publish") != 1 || containsOperation(operations, "recover") || fixture.turn.publicationCommits != 1 || !fixture.turn.heartbeatStopped() {
-		t.Fatalf("ambiguous publication race operations = %v", operations)
+// Publishing ends the lease as it commits, so a heartbeat beside it finds no
+// lease. The store alone decides whether the result is published.
+func TestExecutionWorkerLetsNoHeartbeatInterruptAPublication(t *testing.T) {
+	brokenConnection := errors.New("connection broken")
+	heartbeatErr := fmt.Errorf("heartbeat after the publication: %w", errLaunchFenceLost)
+	for name, test := range map[string]struct {
+		waitForHeartbeat bool
+		results          []error
+		commitOnError    bool
+		wantErr          error
+		wantPublications int
+		wantCommits      int
+	}{
+		"answer after the heartbeat":            {waitForHeartbeat: true, wantPublications: 1, wantCommits: 1},
+		"heartbeat before the next attempt":     {results: []error{brokenConnection}, commitOnError: true, wantPublications: 2, wantCommits: 1},
+		"refusal after the lease was lost":      {waitForHeartbeat: true, results: []error{errLaunchFenceLost}, wantErr: errLaunchFenceLost, wantPublications: 1},
+		"no answer from the store after a loss": {results: []error{brokenConnection, brokenConnection, brokenConnection}, wantErr: brokenConnection, wantPublications: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fixture := newWorkerFixture()
+				fixture.turn.publishResults = test.results
+				fixture.turn.publishCommitOnError = test.commitOnError
+				fixture.turn.publishWaitForHeartbeat = test.waitForHeartbeat
+				fixture.turn.heartbeatFailure = make(chan struct{})
+				fixture.turn.heartbeatErrAfterOperation = "publish"
+				fixture.turn.heartbeatErr = heartbeatErr
+				fixture.config.HeartbeatInterval = time.Millisecond
+				processed, err := fixture.processNext(t, context.Background())
+				if !processed || !errors.Is(err, test.wantErr) || errors.Is(err, heartbeatErr) {
+					t.Errorf("ProcessNext() = (%t, %v), want error %v without the heartbeat's", processed, err, test.wantErr)
+				}
+				operations := fixture.ops.list()
+				if countOperation(operations, "publish") != test.wantPublications || fixture.turn.publishBoundedCalls != test.wantPublications ||
+					fixture.turn.publicationCommits != test.wantCommits || containsOperation(operations, "recover") || !fixture.turn.heartbeatStopped() {
+					t.Errorf("publication operations = %v, commits %d, bounded calls %d", operations, fixture.turn.publicationCommits, fixture.turn.publishBoundedCalls)
+				}
+			})
+		})
 	}
 }
 
