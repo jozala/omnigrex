@@ -39,7 +39,7 @@ export function Standing({ page, runs }: Props) {
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-muted-foreground">
-        <StateMark of={workItem} />
+        <StateMark of={workItem} answered={roundOf(timeline).answered} />
         <p className="min-w-0 wrap-anywhere">{sentence(page, runs)}</p>
         <Activity turns={turns} stage={workItem.active_stage} />
       </div>

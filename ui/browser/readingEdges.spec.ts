@@ -221,6 +221,13 @@ test('a Work Item that waits says that its agent has the answer only when there 
   await show(page, waits, [attempt(1, 0), planning, asks(4), answered(9)]);
   await page.goto('/work-items/W-3');
   await expect(page.getByText(`The agent has its answer and goes on. ${nothing}`)).toBeVisible();
+  // Home says the same of it.
+  await expect(page.getByText('Question answered', { exact: true })).toBeVisible();
+  await expect(page.getByText('Waiting for input')).toHaveCount(0);
+
+  await show(page, { active_stage: 'planning' }, [attempt(1, 0), planning, asks(4), answered(9)]);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
 });
 
 test('the header tells how the work goes on between two Stages', async ({ page }) => {

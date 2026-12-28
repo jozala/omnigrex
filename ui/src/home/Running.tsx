@@ -37,7 +37,7 @@ export function Running({ active, inboxKnown, workItems, shown, now }: Props) {
   const table = useRoomy();
   const rows = shown.map((item) => {
     // One that still waits for an answer would be under "Needs you".
-    const look = lookOf(item, inboxKnown && item.state === 'waiting_for_input');
+    const look = lookOf(item, inboxKnown);
     return {
       item,
       icon: <StateIcon look={look} className="mt-0.5" />,

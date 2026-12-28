@@ -42,7 +42,7 @@ export function activeStep(workItem: WorkItem, timeline: TimelineEntry[], runs: 
 
 function goingOn(workItem: WorkItem, timeline: TimelineEntry[]): Partial<Progress> & { look: Look } {
   const { open, answered } = roundOf(timeline);
-  const look = lookOf(workItem);
+  const look = lookOf(workItem, answered);
   if (workItem.state === 'waiting_for_input') {
     return answered
       ? { look, words: 'goes on with the answer' }
