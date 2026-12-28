@@ -34,7 +34,7 @@ func (driver *stalledArchivePlatform) Remove(ctx context.Context, resource metad
 	return driver.fakePlatform.Remove(ctx, resource)
 }
 
-// The controlled clock keeps slow file writes out of the caller's second.
+// The controlled clock keeps a busy machine out of the caller's second.
 func TestRuntimeLogCopyDeadlineReservesRemovalBudget(t *testing.T) {
 	// Go keeps writing its log to this buffer after the test, so it must not belong to the controlled clock.
 	_ = captureDiagnostics(t)
@@ -44,8 +44,12 @@ func TestRuntimeLogCopyDeadlineReservesRemovalBudget(t *testing.T) {
 		backend.platform = &stalledArchivePlatform{fakePlatform: driver}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
+		start := time.Now()
 		if err := backend.removeResource(ctx, meta); err != nil {
 			t.Fatalf("optional archival exhausted native removal budget: %v", err)
+		}
+		if used := time.Since(start); used > 500*time.Millisecond {
+			t.Fatalf("optional archival used %v of the caller's second", used)
 		}
 		if driver.removes != 1 {
 			t.Fatal("native removal skipped")
