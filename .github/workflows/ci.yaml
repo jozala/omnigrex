@@ -24,7 +24,7 @@ on:
 permissions:
   contents: read
 
-# GitHub refuses every cache access that a job does not declare, also the default cache of actions/setup-go.
+# No job uses a GitHub Actions cache, not even the default one of actions/setup-go, because a cache does not say which run saved it.
 cache-mode: none
 
 # A newer push to a Pull Request replaces its running checks. Every other run has a group of its own, so it always finishes.
@@ -52,7 +52,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
-    cache-mode: write
+    permissions:
+      contents: read
+      actions: read
     env:
       # Store tests that start Runtime Processes on the Docker host. Name every such test here.
       STORE_CONTAINER_TESTS: '^(TestExecutionOrphanCleanupPreservesLegitimateProfileReservation|TestNeverStartedRuntimeRecoveryCompletesWithRealDocker)$'
@@ -66,16 +68,12 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # Only main writes this cache, and only Pull Requests read it: every run on main builds from scratch.
+      # Only main uploads them, and only Pull Requests reuse them: every run on main builds from scratch.
       - name: Reuse the Go packages that main compiled
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ github.sha }}
-          restore-keys: go-${{ runner.os }}-
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci-reuse-from-main.sh go-packages "$HOME"
 
       - name: Check formatting
         run: |
@@ -176,14 +174,22 @@ jobs:
       - name: Wait for the other groups
         wait: [go-checks, ui, database]
 
-      - name: Save the Go packages for Pull Requests
+      # These files only help Pull Requests, so main does not fail without them.
+      - name: Pack the Go packages for Pull Requests
+        id: go-packages
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        run: tar -C "$HOME" -cf "$RUNNER_TEMP/go-packages.tar" .cache/go-build go/pkg/mod
+
+      - name: Upload the Go packages for Pull Requests
+        if: steps.go-packages.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
         with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ github.sha }}
+          name: go-packages
+          path: ${{ runner.temp }}/go-packages.tar
+          compression-level: 1
+          retention-days: 7
 
       - name: Summarize test timings
         if: always()
@@ -202,7 +208,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
-    cache-mode: read
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -218,16 +226,12 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # Only main writes this cache, and only Pull Requests read it: every run on main builds from scratch.
+      # Only main uploads them, and only Pull Requests reuse them: every run on main builds from scratch.
       - name: Reuse the Go packages that main compiled
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ github.sha }}
-          restore-keys: go-${{ runner.os }}-
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci-reuse-from-main.sh go-packages "$HOME"
 
       - name: Run the scenarios on PostgreSQL
         run: |
@@ -268,7 +272,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-24.04
-    cache-mode: write
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 90
     steps:
       - name: Check out repository
@@ -289,27 +295,34 @@ jobs:
           echo /tmp >> "$GITHUB_PATH"
       # agentd takes minutes to compile and test. A Pull Request reuses main's only when all of its sources are the same.
       - name: Reuse the agentd that main compiled
-        id: agentd
         if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/agentd
-          key: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
-      - name: Qualify shared conformance and Pi lifecycle on microVMs
         env:
-          OMNIGREX_MICROSANDBOX_AGENTD: ${{ steps.agentd.outputs.cache-hit == 'true' && format('{0}/agentd', runner.temp) || '' }}
+          GH_TOKEN: ${{ github.token }}
+          NAME: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
+        run: |
+          mkdir "$RUNNER_TEMP/agentd"
+          sh scripts/ci-reuse-from-main.sh "$NAME" "$RUNNER_TEMP/agentd"
+          if [ -e "$RUNNER_TEMP/agentd/agentd" ]; then echo "OMNIGREX_MICROSANDBOX_AGENTD=$RUNNER_TEMP/agentd" >> "$GITHUB_ENV"; fi
+      - name: Qualify shared conformance and Pi lifecycle on microVMs
         run: |
           mise install
           mise run test-microsandbox
-      - name: Export the compiled agentd
+      # This file only helps Pull Requests, so main does not fail without it.
+      - name: Pack the compiled agentd for Pull Requests
+        id: agentd
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: docker build --file Dockerfile.microsandbox --target agentd --output "$RUNNER_TEMP/agentd" .
-      - name: Save the compiled agentd for Pull Requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        run: |
+          docker build --file Dockerfile.microsandbox --target agentd --output "$RUNNER_TEMP/agentd" .
+          tar -C "$RUNNER_TEMP/agentd" -cf "$RUNNER_TEMP/agentd.tar" agentd
+      - name: Upload the compiled agentd for Pull Requests
+        if: steps.agentd.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
         with:
-          path: ${{ runner.temp }}/agentd
-          key: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
+          name: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
+          path: ${{ runner.temp }}/agentd.tar
+          retention-days: 30
 
   # A Pull Request that changes only documentation or website sources cannot change the product's code, images, or deployment files.
   # Website deployment files such as website/scripts/deploy.sh are qualified by the Website workflow.
@@ -348,9 +361,6 @@ jobs:
     if: always()
     needs: [changes, docker-check, postgres-scenarios, development-qualification, microsandbox, non-code-qualification]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
     steps:
       - name: Require every applicable qualification to pass
         env:
@@ -383,18 +393,6 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      # This job runs after every restore, and again whenever one of them is repeated.
-      - name: Check out repository
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Refuse caches that did not come from main
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-        run: sh scripts/ci-refuse-own-caches.sh
 
   # GitHub's implicit success() skips a job when any ancestor was skipped, even if its own needs succeeded.
   # Qualifications are skipped by design, so every job downstream of a conditional job states !cancelled() and each need's result.
