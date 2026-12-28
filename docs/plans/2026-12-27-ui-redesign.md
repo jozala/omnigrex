@@ -3,7 +3,7 @@
 ## Document status
 
 **Status: plan written on 2026-12-27; Mariusz authorized the implementation on 2026-12-28.**
-Mariusz settled the design on 2026-12-27 in a conversation and in comments on a design canvas, and amended it on 2026-12-28 with RD-14 and RD-15; section 2 records what he said, and this document cites it as "(RD-3)".
+Mariusz settled the design on 2026-12-27 in a conversation and in comments on a design canvas, and amended it on 2026-12-28 with RD-14 to RD-16; section 2 records what he said, and this document cites it as "(RD-3)".
 The [design record of the UI](native-work-items-and-ui-design-record.md) stays in force, cited as "(UI-Q12)", except where section 2 changes it.
 Releases and deployments are not authorized.
 
@@ -39,8 +39,9 @@ It adds one thing to the REST API (section 3.4) and changes nothing of what peop
 | RD-11 | "I like this element here more, than on the calm option. Can you make it similar there?" | The sidebar shows the person with a round initial and the name. |
 | RD-12 | "I choose option 1." | A Work Item that waits for a free agent stays in the list "Running", with that reason and a grey icon. |
 | RD-13 | "yes" to the four points proposed for the plan | A long strip shows the latest four steps, two on a phone, and links to the earlier ones; one API addition tells what a Stage waits for; dark mode stays; New Work Item and Usage follow the design system without a drawing of their own, and Mariusz reviews them in the running application. |
-| RD-14 | On the page of a Work Item whose planner worked: "it doesn't really require anything from human, but it's "what you can do" section suggests otherwise.", and "The "what you can do" section is a problem and solution you've described is fine." | Without a "Needs you" panel a person has to do nothing. While an agent works or a Stage waits, the page says "Nothing needs you now.", shows no open form, and keeps the possible actions as small buttons in the side column. |
+| RD-14 | On the page of a Work Item whose planner worked: "it doesn't really require anything from human, but it's "what you can do" section suggests otherwise.", and "The "what you can do" section is a problem and solution you've described is fine." | Without a "Needs you" panel a person has to do nothing. While an agent works or a Stage waits, the page says "Nothing needs you now.", shows no open form of an action, and keeps the possible actions as small buttons in the side column. |
 | RD-15 | On the same page after planning: it "is waiting for me to choose between implement and replan, but it isn't clear. Will that be improved?", and "yes, add the panel to the plan" | An idle Work Item shows the "Needs you" panel with the choice how to go on: what the agent finished, a link to its plan, and each possible action of the Workflow with its description, its own button, and an optional note. No action is marked as the usual one. On Home its button says "Choose". |
+| RD-16 | On the page of W-1, completed with an open Change Proposal: "make sure we have a good plan for this case" | The "Needs you" panel says that the merge is what is left, what the last Stage reported, how the last CI ended, and what becomes of the Work Item after the merge. It leads to the Change Proposal, and offers to ask for changes instead. |
 
 The [canvas](https://claude.ai/artifact/4zgXnvVqctLRCjV9KornNx) is private to Mariusz, so section 3 describes everything that the implementation needs from it.
 Row A is the approved style; row B was not chosen.
@@ -92,24 +93,36 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
 ### 3.3 Page of a Work Item
 
 - **Header**: title, state, one sentence that says what goes on, such as "Waiting for CI on Pull Request #382, 4 min", and the Stage strip.
-  The sentence ends with "Nothing needs you now." while an agent works or a Stage waits for checks or a free agent (RD-14).
+  The sentence ends with "Nothing needs you now." while the Work Item is running, whether an agent works or a Stage waits (RD-14).
 - **Needs you**, only when a person has to act: the open question round with its form, or the Human Handoff with the whole report, the note, and Resume.
-  After a completed Attempt with an open Change Proposal it leads to the Code Host.
+  Its heading says what to do, such as "Answer the developer", "Choose how to go on", or "Merge Pull Request #382".
   While the Work Item is idle, it offers the choice how to go on (RD-15):
-  - It says which agent finished and what that agent reported, shortened like in the timeline.
-    When the outcome wrote a plan revision, "Read the plan" leads to the description.
+  - It says which Stage finished, with its agent if it has one, and what was reported, if anything, shortened like in the timeline.
+    When that outcome wrote a plan revision, "Read the plan" leads to the page of the revision, because not every Workflow puts its plan into the description.
   - Each declared action that is possible stands there with its name, its description, and its own button, in the order of the API.
     The buttons look the same, because Omnigrex does not know which action a person usually takes.
     "Add a note" opens the text field of an action whose text is optional; a required text has its field open.
+    A warning or note of the API stands beside the button before the click, such as that the Stage used up its runs and the action stops the work.
   - These actions are not repeated in the side column.
-  - When no declared action is possible, the panel says that no action can continue the work, with the reason of the API if it gives one.
-- **Description**, collapsed to its first line once a Workflow was started, and open before, and open while an idle Work Item has a plan to read.
+  - When no declared action is possible now, the panel says so with the reasons of the API, and names Close when the Workflow declares no action or the Change Proposal was merged.
+    While the actions load, or when they could not be read, it says that instead.
+  - A milestone that waits for its slices shows the panel, too, although nobody has to act (decision 0119), because the API does not tell the two apart.
+
+  After a completed Attempt with an open Change Proposal, it says that the merge is left (RD-16):
+  - It shows what the last Stage reported, shortened like in the timeline, how the last CI ended, and, from `after_merge`, whether Omnigrex then closes the Work Item or it stays open.
+    It does not say that the Change Proposal can be merged, because only the Code Host knows that.
+  - "Open Pull Request #382", with the icon of an external link, leads to the Code Host, where a person merges.
+  - "Ask for changes" opens the Review dialog with that verdict chosen, and the dialog says which Stage the Review starts, or why it starts none.
+    When no Review can be given now, the button is disabled with the reason.
+  - Resume, Close, and "Start a Workflow" are in the side column, because they are not the usual way on.
+- **Description**, collapsed to its first line once a Workflow was started, and open before.
 - **Timeline**, grouped by Attempt, oldest first, with "Jump to latest".
   Each run of a Stage is one row with its outcome and duration, in place of an entry for its start, its end, and its outcome.
   The report of a finished Stage shows its first two lines (RD-4); what people wrote is never shortened.
   A row opens by itself when the address names it.
 - **Comment box** below the timeline; "Send instruction" is there only while an agent takes one, and otherwise a sentence says why not.
 - **Side column**: repository, Workflow, Change Proposal, last CI, Issue, plan revisions, usage, and the start of the work, and below them the actions.
+  A possible action is a small button there; one that takes a text opens its field on a click, and a warning or note of the API stands beside it (RD-14).
   A declared action that is not possible now stays visible with its reason (UI-Q12).
   "Start a Workflow" is there only when one can start.
   "Give a Review" opens the form in a dialog, which keeps a draft when it is closed.
@@ -166,11 +179,14 @@ A plan revision keeps its own page, in the new layout.
 | Slice | Capability | Clauses | Depends on | Acceptance scenarios | Size |
 | --- | --- | --- | --- | --- | --- |
 | D1 Design system and navigation | Tailwind, theme, first components, sidebar and top bar, contributor page | RD-1, RD-6, RD-10, RD-11, RD-13 | #382 merged | `no-policy-violation-on-any-page`, `navigation-works-on-a-phone`, `count-shows-all-that-waits`, `images-build-the-ui` | M |
-| D2 What a Stage waits for | `stage_waits` in the API | RD-12, RD-13 | none | `waiting-for-checks-told`, `third-turn-waits-for-free-agent`, `claimed-turn-updates-open-page`, `retry-is-not-a-free-agent` | M |
+| D2 What a Stage waits for | `stage_waits` in the API | RD-12, RD-13 | none | `waiting-for-checks-told`, `third-turn-waits-for-free-agent`, `claimed-turn-updates-open-page`, `retry-is-not-a-free-agent` (while Omnigrex holds it back) | M |
 | D3 Home | One page for the overview and the inbox | RD-3, RD-7, RD-9, RD-12, RD-15 | D1, D2 | `needs-you-longest-wait-first`, `filters-count-for-both-lists`, `filter-does-not-hide-the-count`, `work-item-stands-in-one-list`, `other-states-reachable`, `choice-leads-to-its-page` | M |
 | D4 Reading a Work Item | Header, strip, timeline, description, side column | RD-4, RD-5, RD-8, RD-13, RD-14 | D1, D2 | `strip-shows-latest-steps`, `report-opens-on-click`, `address-opens-its-entry`, `handoff-report-stands-once`, `handoff-without-report-tells-why`, `working-agent-needs-nothing` | L |
-| D5 Acting on a Work Item | "Needs you" panel, answers, actions, Review dialog, comment box | RD-2, RD-7, RD-14, RD-15 | D4 | `handoff-resumed-from-panel`, `round-answered-from-panel`, `review-draft-survives-closing`, `inadmissible-action-shows-reason`, `choice-made-from-panel`, `plan-reachable-from-choice` | M |
+| D5 Acting on a Work Item | "Needs you" panel, answers, actions, Review dialog, comment box | RD-2, RD-7, RD-14, RD-15, RD-16 | D4 | `handoff-resumed-from-panel`, `round-answered-from-panel`, `review-draft-survives-closing`, `inadmissible-action-shows-reason`, `choice-made-from-panel`, `choice-warns-before-the-click`, `plan-reachable-from-choice`, `actions-stay-closed-while-an-agent-works`, `merge-is-what-is-left`, `changes-asked-from-panel` | M |
 | D6 Other pages and guides | New Work Item, Usage, plan revision, user guides, removal of the old stylesheet | RD-2, RD-13 | D3, D5 | `work-item-created-from-new-form`, `usage-shows-total-first`, `no-old-stylesheet-left` | M |
+
+`working-agent-needs-nothing` of D4 covers the header, and `actions-stay-closed-while-an-agent-works` of D5 the actions.
+"Choose", "Answer", and "Resume" on Home lead to `#actions` on the page of the Work Item, which D5 keeps as the address of the panel.
 
 D1 begins with a check of the risks before anything is built on them: the dialog, the sheet, and the select under the Content Security Policy, and the build in both images without install scripts.
 If Base UI fails there, the native `<dialog>` that the UI uses today takes its place, and the rest of the plan stands.
