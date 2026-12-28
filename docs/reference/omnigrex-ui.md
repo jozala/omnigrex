@@ -98,6 +98,7 @@ When a page opens, it reads what it shows at once, and once more when its stream
 - **Disconnects.**
   Omnigrex disconnects a reader that takes nothing for 10 seconds, and ends every stream when it stops.
   A page whose stream ends, or cannot be opened, works on, tries again after a second at first and after about a minute in the end, and reads everything again once the stream is there; after 30 seconds without one it says that it does not update by itself now.
+  A plan revision and the form for a new Work Item do not say so, because their contents never update by themselves.
 - **Sign-in.**
   Omnigrex checks who a person is when the stream opens, so an open stream stays open after their sign-in ended, until it breaks off.
   It names Work Items, Stages, and tools, and no text.

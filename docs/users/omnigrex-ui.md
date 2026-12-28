@@ -14,7 +14,7 @@ The navigation stands at the left of every page:
 - **New Work Item** opens the form for [new work](first-work-item.md#1-create-the-work-item).
 - **Home** is [the overview](#the-overview).
   The number beside it says how many Work Items wait for a person, whatever the page shows.
-  There is no number when none waits, or when Omnigrex could not count them.
+  There is no number when none waits, or when Omnigrex could not count them yet; when a later count fails, the last number stays.
 - **Inbox** lists [what waits](#the-inbox).
 - **Usage** shows [tokens and cost](#usage-and-cost).
 

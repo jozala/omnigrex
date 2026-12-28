@@ -1,4 +1,5 @@
 import { CSPProvider } from '@base-ui/react/csp-provider';
+import { type ReactNode, useReducer } from 'react';
 import { api } from './api/client';
 import { AppShell } from './components/AppShell';
 import { Inbox, useMine } from './inbox/Inbox';
@@ -18,19 +19,43 @@ import { WorkItemPage } from './workItem/WorkItemPage';
 export function App() {
   const path = window.location.pathname;
   const [mine, setMine] = useMine();
+  const [version, readAgain] = useReducer((before: number) => before + 1, 0);
   // The navigation counts them on every page. The inbox shows the same ones, unless it shows only those of the person.
   const waiting = useCurrent('waiting', (signal) => api.GET('/api/inbox', { signal }), {
     pause: 2000,
+    version,
     aside: path !== '/inbox' || mine,
   });
+  const showMine = (next: boolean) => {
+    setMine(next);
+    if (!next) {
+      // Somebody asked for all of them, which may be old when reading them failed meanwhile.
+      readAgain();
+    }
+  };
   return (
     // The policy blocks the style elements that Base UI would add.
     <CSPProvider disableStyleElements>
       <AppShell path={path} waiting={latest(waiting)?.entries.length ?? 0}>
-        <Behind />
-        {path === '/inbox' ? <Inbox all={waiting} mine={mine} setMine={setMine} /> : <View path={path} />}
+        {path === '/inbox' ? (
+          <Following>
+            <Inbox all={waiting} mine={mine} setMine={showMine} />
+          </Following>
+        ) : (
+          <View path={path} />
+        )}
       </AppShell>
     </CSPProvider>
+  );
+}
+
+/** A page whose contents follow what changes, so it says when they do not. */
+function Following({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <Behind />
+      {children}
+    </>
   );
 }
 
@@ -38,14 +63,15 @@ export function App() {
 function View({ path }: { path: string }) {
   const reference = path.match(/^\/work-items\/([^/]+)$/)?.[1];
   const revision = new URLSearchParams(window.location.search).get('plan');
-  if (path === '/usage') {
-    return <UsagePage />;
-  }
-  if (reference === undefined) {
-    return <Overview />;
-  }
   if (reference === 'new') {
     return <NewWorkItem />;
   }
-  return revision ? <Plan reference={reference} revision={revision} /> : <WorkItemPage reference={reference} />;
+  if (reference && revision) {
+    return <Plan reference={reference} revision={revision} />;
+  }
+  return (
+    <Following>
+      {path === '/usage' ? <UsagePage /> : reference ? <WorkItemPage reference={reference} /> : <Overview />}
+    </Following>
+  );
 }
