@@ -33,11 +33,12 @@ function Link({ id, href, children, ...rest }: JSX.IntrinsicElements['a']) {
       </a>
     );
   }
-  return (
-    <ExternalLink href={href}>
-      <InLink value={true}>{children}</InLink>
-    </ExternalLink>
-  );
+  const words = <InLink value={true}>{children}</InLink>;
+  // People paste the addresses of Work Items, too.
+  if (new URL(href).origin === window.location.origin) {
+    return <a href={href}>{words}</a>;
+  }
+  return <ExternalLink href={href}>{words}</ExternalLink>;
 }
 
 /** An image is a link with its alternative text, since the page loads nothing from other sites. */

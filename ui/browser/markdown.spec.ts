@@ -108,3 +108,18 @@ test('a footnote and its reference lead to each other, also when two texts name 
   const ids = await page.evaluate(() => [...document.querySelectorAll('[id]')].map(({ id }) => id));
   expect(new Set(ids).size, ids.join(' ')).toBe(ids.length);
 });
+
+test('a link to another page of Omnigrex is like any other of its links', async ({ page }) => {
+  await answer(page, {});
+  await page.goto('/');
+  const { origin, hostname } = new URL(page.url());
+  // What another port serves is not Omnigrex.
+  await open(page, `Like ${origin}/work-items/W-12, but not [there](http://${hostname}:1/work-items/W-12).`);
+
+  const link = page.getByRole('link', { name: `${origin}/work-items/W-12`, exact: true });
+  await expect(link).toHaveAttribute('href', `${origin}/work-items/W-12`);
+  await expect(link).toHaveAccessibleDescription('');
+  await expect(link).not.toHaveAttribute('target');
+  await expect(link.locator('svg')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'there' })).toHaveAccessibleDescription('Leaves Omnigrex');
+});
