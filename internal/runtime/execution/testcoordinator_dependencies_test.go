@@ -10,13 +10,10 @@ package execution_test
 // and the integration-only store reads that served it are gone with it.
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -30,47 +27,17 @@ func TestNothingImportsTheTestCoordinator(t *testing.T) {
 			t.Errorf(format, arguments...)
 		}
 	}
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}} {
-		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
-			variant := target.os + "/" + target.arch + ", tags " + `"` + tags + `"`
-			command := exec.Command("go", "list", "-e", "-json", "-tags="+tags, storeBoundaryModule+"...")
-			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-			output, err := command.Output()
-			if err != nil {
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) {
-					t.Fatalf("go list (%s): %v\n%s", variant, err, exitErr.Stderr)
-				}
-				t.Fatal(err)
+	for _, variant := range buildVariants("0") {
+		for path, pkg := range listModule(t, variant) {
+			if packageFamily(path, testCoordinatorTree) {
+				report("exists "+path, "%s still exists (%s); F2 deletes the test coordinator", path, variant)
+				continue
 			}
-			listed := 0
-			decoder := json.NewDecoder(strings.NewReader(string(output)))
-			for {
-				var pkg struct {
-					ImportPath                         string
-					Imports, TestImports, XTestImports []string
+			for _, imported := range slices.Concat(pkg.Imports, pkg.TestImports, pkg.XTestImports) {
+				if packageFamily(imported, testCoordinatorTree) {
+					report(path+" "+imported, "%s imports %s (%s); the Pi gates run on the production composition of the configurable coordinator",
+						path, imported, variant)
 				}
-				if err := decoder.Decode(&pkg); err == io.EOF {
-					break
-				} else if err != nil {
-					t.Fatal(err)
-				}
-				listed++
-				if packageFamily(pkg.ImportPath, testCoordinatorTree) {
-					report("exists "+pkg.ImportPath, "%s still exists (%s); F2 deletes the test coordinator", pkg.ImportPath, variant)
-					continue
-				}
-				for _, imports := range [][]string{pkg.Imports, pkg.TestImports, pkg.XTestImports} {
-					for _, imported := range imports {
-						if packageFamily(imported, testCoordinatorTree) {
-							report(pkg.ImportPath+" "+imported, "%s imports %s (%s); the Pi gates run on the production composition of the configurable coordinator",
-								pkg.ImportPath, imported, variant)
-						}
-					}
-				}
-			}
-			if listed == 0 {
-				t.Fatalf("go list (%s) listed no package of the module; this guard would be vacuous", variant)
 			}
 		}
 	}

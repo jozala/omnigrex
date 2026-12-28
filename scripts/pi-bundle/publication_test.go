@@ -18,6 +18,35 @@ func TestPublicationModes(t *testing.T) {
 	}
 }
 
+func TestDockerPullTriesThreeTimes(t *testing.T) {
+	for failures, succeeds := range map[string]bool{"0": true, "2": true, "3": false} {
+		t.Run(failures+" failures", func(t *testing.T) {
+			dir := t.TempDir()
+			for name, stub := range map[string]string{
+				"docker": "#!/bin/sh\necho \"$*\" >> \"$EVENTS\"\ntest \"$(grep -c ^pull \"$EVENTS\")\" -gt \"$FAILURES\" || exit 7\n",
+				"sleep":  "#!/bin/sh\necho \"wait $1\" >> \"$EVENTS\"\n",
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(stub), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			events := filepath.Join(dir, "events")
+			command := exec.Command("/bin/sh", "../docker-pull.sh", "--quiet", "an image")
+			command.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "EVENTS=" + events, "FAILURES=" + failures}
+			if output, err := command.CombinedOutput(); (err == nil) != succeeds || !succeeds && command.ProcessState.ExitCode() != 7 {
+				t.Errorf("result %v, want success %t with Docker's own exit code: %s", err, succeeds, output)
+			}
+			want := "pull --quiet an image\n"
+			if failures != "0" {
+				want += "wait 5\n" + want + "wait 20\n" + want
+			}
+			if got, err := os.ReadFile(events); err != nil || string(got) != want {
+				t.Errorf("events %q (%v), want %q", got, err, want)
+			}
+		})
+	}
+}
+
 func testPublication(t *testing.T, mode, fail string) {
 	bundle, err := piresources.SelectedBundle("linux", "amd64")
 	if err != nil {
@@ -48,6 +77,11 @@ func testPublication(t *testing.T, mode, fail string) {
 		t.Fatal(err)
 	}
 	write("scripts/validate-pi-dispatch.sh", string(validation))
+	pull, err := os.ReadFile("../docker-pull.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("docker-pull.sh", string(pull))
 	write("go", "#!/bin/sh\nset -eu\ntest \"$*\" = 'run ./scripts/pi-bundle image'\nprintf '%s\\n' \"$SELECTED\"\n")
 	const candidateDigest = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 	write("docker", `#!/bin/sh

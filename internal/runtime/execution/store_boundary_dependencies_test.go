@@ -18,16 +18,11 @@ package execution_test
 // not to drive a change.
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
 
-const storeBoundaryModule = "github.com/jozala/omnigrex/"
+const storeBoundaryModule = listedModule
 
 // storeBoundaryBindings are the package trees, relative to the module path,
 // that may reach internal/store, with the reason each one may.
@@ -71,56 +66,24 @@ func storeBoundaryBinding(path string) bool {
 
 func TestSurvivorsDoNotReachTheConcreteStore(t *testing.T) {
 	reported := map[string]bool{}
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
-		for _, cgo := range []string{"0", "1"} {
-			for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
-				variant := target.os + "/" + target.arch + ", CGO_ENABLED=" + cgo + ", tags " + `"` + tags + `"`
-				command := exec.Command("go", "list", "-json", "-tags="+tags, storeBoundaryModule+"...")
-				command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED="+cgo)
-				output, err := command.Output()
-				if err != nil {
-					var exitErr *exec.ExitError
-					if errors.As(err, &exitErr) {
-						t.Fatalf("go list (%s): %v\n%s", variant, err, exitErr.Stderr)
-					}
-					t.Fatal(err)
+	for _, variant := range buildVariants("0", "1") {
+		listing := listModule(t, variant)
+		for path, pkg := range listing {
+			relative := strings.TrimPrefix(path, storeBoundaryModule)
+			if storeBoundaryBinding(relative) {
+				continue
+			}
+			for _, dependency := range pkg.Deps {
+				if packageFamily(dependency, storeBoundaryStore) && !reported[relative+" "+dependency] {
+					reported[relative+" "+dependency] = true
+					t.Errorf("%s reaches %s (%s); survivors reach PostgreSQL only through the ports they declare", relative, dependency, variant)
 				}
-				listed := map[string]bool{}
-				decoder := json.NewDecoder(strings.NewReader(string(output)))
-				for {
-					var pkg struct {
-						ImportPath string
-						GoFiles    []string
-						Deps       []string
-					}
-					if err := decoder.Decode(&pkg); err == io.EOF {
-						break
-					} else if err != nil {
-						t.Fatal(err)
-					}
-					relative, ok := strings.CutPrefix(pkg.ImportPath, storeBoundaryModule)
-					if !ok {
-						t.Fatalf("unexpected package %s in go list output", pkg.ImportPath)
-					}
-					if len(pkg.GoFiles) != 0 {
-						listed[relative] = true
-					}
-					if storeBoundaryBinding(relative) {
-						continue
-					}
-					for _, dependency := range pkg.Deps {
-						if packageFamily(dependency, storeBoundaryStore) && !reported[relative+" "+dependency] {
-							reported[relative+" "+dependency] = true
-							t.Errorf("%s reaches %s (%s); survivors reach PostgreSQL only through the ports they declare", relative, dependency, variant)
-						}
-					}
-				}
-				for _, survivor := range storeBoundarySurvivors {
-					if !listed[survivor] && !reported["missing "+survivor] {
-						reported["missing "+survivor] = true
-						t.Errorf("survivor %s has no production source (%s); the store boundary would be vacuous for it", survivor, variant)
-					}
-				}
+			}
+		}
+		for _, survivor := range storeBoundarySurvivors {
+			if len(listing[storeBoundaryModule+survivor].GoFiles) == 0 && !reported["missing "+survivor] {
+				reported["missing "+survivor] = true
+				t.Errorf("survivor %s has no production source (%s); the store boundary would be vacuous for it", survivor, variant)
 			}
 		}
 	}
