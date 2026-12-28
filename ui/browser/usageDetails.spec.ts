@@ -85,6 +85,7 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
 
     const shown = inCards ? 'cards' : 'tables';
     await page.goto('/usage');
+    await page.getByRole('button', { name: 'Show token counts' }).click();
     await expectTables(page, shown);
     expect(await told(page, 'acme/widgets', inCards)).toEqual(figures(500, without));
     expect(await told(page, 'W-1', inCards)).toEqual({ Repository: 'acme/widgets', ...figures(100, '$4.20') });

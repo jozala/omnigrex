@@ -33,7 +33,7 @@ test('each page has its title, and a plan leads back to its Work Item', async ({
   await expect(page).toHaveTitle('Plan P1 of W-1 - Omnigrex');
   await expect(page.getByRole('heading', { name: 'Colours', level: 2 })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Back to W-1' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'W-1', exact: true }).click();
   await expect(page).toHaveURL('/work-items/W-1#plan-revisions');
   const way = page.getByRole('navigation', { name: 'Breadcrumb' });
   await expect(way).toHaveText('Home / W-1');
@@ -59,7 +59,7 @@ test('an address with an entry leads to it, and the way back from a plan to the 
   await expect(page.locator(':target')).toBeInViewport();
 
   await page.goto('/work-items/W-1?plan=P1');
-  await page.getByRole('link', { name: 'Back to W-1' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'W-1', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Plan revisions' })).toBeInViewport();
 });
 

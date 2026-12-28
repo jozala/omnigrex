@@ -60,7 +60,7 @@ export function Home({ all, filters, change }: Props) {
   ];
 
   return (
-    <div className="redesigned flex min-w-0 flex-col gap-6 text-sm leading-normal wrap-anywhere md:gap-8 md:px-6 md:py-2">
+    <div className="flex min-w-0 flex-col gap-6 text-sm leading-normal md:gap-8">
       <Behind />
       <Told
         choice={writeFilters({ ...filters, order: 'newest' })}

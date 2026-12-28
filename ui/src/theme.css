@@ -1,15 +1,9 @@
-/*
- * The theme of the design system (docs/contributors/ui-design-system.md). The old stylesheet lies between the base and the
- * utilities of Tailwind until no page needs it any more: it wins over the reset, and every class of a component over it.
- */
-@layer theme, base, old, utilities;
+/* The theme of the design system (docs/contributors/ui-design-system.md). */
+@layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
-@import "./style.css" layer(old);
-@import "./starting/starting.css" layer(old);
+@import "./markdown.css" layer(components);
 @import "tailwindcss/utilities.css" layer(utilities) source(".");
-/* The old stylesheet has a class of this name, which does something else. */
-@source not inline("table");
 
 /*
  * The policy allows no font of another origin. The ranges are those of the package. A page loads the first file only for a

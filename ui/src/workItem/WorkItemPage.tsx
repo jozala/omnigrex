@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { api, type WorkItemPage as Page, type TimelineEntryKind } from '../api/client';
-import { finger } from '../components/links';
+import { api, type TimelineEntryKind, type WorkItemPage as WorkItemPageData } from '../api/client';
+import { Page } from '../components/Page';
 import { Decided } from '../Decided';
 import { useCurrent } from '../live/useCurrent';
 import { LoadingFailed } from '../Notice';
@@ -108,21 +108,18 @@ export function WorkItemPage({ reference }: { reference: string }) {
     decision: review.open ? undefined : review.decision,
   };
   return (
-    <div
+    <Page
       data-reading={acting.reading || undefined}
-      className="redesigned @container/page grid min-w-0 gap-8 text-base md:px-6 md:py-2 md:text-sm"
+      follows
+      title={title || reference}
+      name={reference}
+      below={
+        <>
+          {page.status === 'loading' && <p role="status">Loading the Work Item…</p>}
+          {shown && <Standing page={shown} runs={runs} />}
+        </>
+      }
     >
-      <header className="grid min-w-0 gap-2">
-        <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
-          <a href="/" className={`${finger} text-muted-foreground underline`}>
-            Home
-          </a>{' '}
-          / {reference}
-        </nav>
-        <h1 className="text-xl leading-snug font-bold text-balance md:text-2xl">{title || reference}</h1>
-        {page.status === 'loading' && <p role="status">Loading the Work Item…</p>}
-        {shown && <Standing page={shown} runs={runs} />}
-      </header>
       {page.status === 'failed' && (
         <LoadingFailed
           title={shown ? 'The page may be out of date' : 'The Work Item could not be loaded'}
@@ -208,7 +205,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
           </aside>
         </div>
       )}
-    </div>
+    </Page>
   );
 }
 
@@ -223,7 +220,7 @@ async function readAt<Data extends object>(stands: string | undefined, answer: P
  * the tab was hidden, or with another standing. A message, new texts, or a tool of the agent change nothing of it.
  * In a hidden tab, and while the page cannot be read, it stays due until the page is read for somebody who sees it.
  */
-function usePossible(page: Loaded<Page>, version: number): number {
+function usePossible(page: Loaded<WorkItemPageData>, version: number): number {
   const [possible, changed] = useReducer((before: number) => before + 1, 0);
   const known = useRef<{ version: number; stands?: string }>(undefined);
   const due = useRef(false);
@@ -275,7 +272,7 @@ const saying: TimelineEntryKind[] = [
  * What the page shows of that on which the things that a person can do depend. The same Stage may run again in the same
  * state, and then have no more runs left, so every run counts, and every Review or action, which may have queued one.
  */
-function standing(page?: Page): string | undefined {
+function standing(page?: WorkItemPageData): string | undefined {
   return (
     page &&
     JSON.stringify([

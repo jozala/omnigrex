@@ -1,8 +1,7 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { api, type WorkflowStartList, type WorkItem } from '../api/client';
-import { labelLook } from '../components/TextField';
+import { SelectField } from '../components/SelectField';
 import { Button } from '../components/ui/button';
-import { NativeSelect } from '../components/ui/native-select';
 import { LoadingFailed } from '../Notice';
 import { type Loaded, latest } from '../useLoaded';
 import { Reason } from '../workItem/Reason';
@@ -97,7 +96,6 @@ function Starts({
   /** Whether it is old and could not be read again. */
   lost: boolean;
 }) {
-  const id = useId();
   if (workflows.length === 0) {
     return <p className="text-muted-foreground">The repository has no Workflow that a person may start.</p>;
   }
@@ -116,20 +114,12 @@ function Starts({
         }
       }}
     >
-      <div className={labelLook}>
-        <label htmlFor={id}>Workflow</label>
-        <NativeSelect
-          id={id}
-          className="w-full"
-          value={start?.name ?? ''}
-          onChange={(event) => starting.choose(event.target.value)}
-        >
-          <option value="">Choose a Workflow</option>
-          {workflows.map(({ name }) => (
-            <option key={name}>{name}</option>
-          ))}
-        </NativeSelect>
-      </div>
+      <SelectField label="Workflow" value={start?.name ?? ''} onChange={(event) => starting.choose(event.target.value)}>
+        <option value="">Choose a Workflow</option>
+        {workflows.map(({ name }) => (
+          <option key={name}>{name}</option>
+        ))}
+      </SelectField>
       <Button type="submit" disabled={!start?.admissible || old} focusableWhenDisabled={old}>
         Start
       </Button>

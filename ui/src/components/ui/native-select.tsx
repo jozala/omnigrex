@@ -8,7 +8,7 @@ export function NativeSelect({ className, ...props }: ComponentProps<'select'>) 
     <div className={cn('relative w-fit', className)}>
       {/* A phone zooms in on a field whose text is smaller than `text-base`. */}
       <select
-        className="min-h-11 w-full cursor-pointer appearance-none truncate rounded-md border border-input bg-card py-0 pr-8 pl-3 text-base text-foreground hover:bg-accent md:pointer-fine:min-h-9 md:pointer-fine:text-sm"
+        className="min-h-11 w-full cursor-pointer appearance-none truncate rounded-md border border-input bg-card py-0 pr-8 pl-3 text-base font-normal text-foreground hover:bg-accent md:pointer-fine:min-h-9 md:pointer-fine:text-sm"
         {...props}
       />
       <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
