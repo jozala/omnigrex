@@ -1,15 +1,11 @@
 package execution_test
 
 import (
-	"encoding/json"
-	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,29 +14,14 @@ import (
 )
 
 func TestCoreDependencyGraphDoesNotReachExecutionImplementations(t *testing.T) {
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
-		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
-			command := exec.Command("go", "list", "-deps", "-json", "-tags="+tags,
-				"github.com/jozala/omnigrex/internal/turnexecution", "github.com/jozala/omnigrex/internal/store",
-				"github.com/jozala/omnigrex/internal/runtime/execution", "github.com/jozala/omnigrex/internal/runtime/agent",
-				"github.com/jozala/omnigrex/internal/runtime/session", "github.com/jozala/omnigrex/internal/mcp",
-				"github.com/jozala/omnigrex/internal/retention", "github.com/jozala/omnigrex/internal/workspace")
-			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-			output, err := command.Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			decoder := json.NewDecoder(strings.NewReader(string(output)))
-			for {
-				var pkg struct{ ImportPath string }
-				if err := decoder.Decode(&pkg); err == io.EOF {
-					break
-				} else if err != nil {
-					t.Fatal(err)
-				}
-				if backendPackage(pkg.ImportPath) || packageFamily(pkg.ImportPath, "github.com/jozala/omnigrex/internal/runtime/pi") {
-					t.Errorf("core graph reaches %s (%s/%s, tags %q)", pkg.ImportPath, target.os, target.arch, tags)
-				}
+	for _, variant := range buildVariants("0") {
+		for _, path := range listModule(t, variant).graph(t, variant,
+			"github.com/jozala/omnigrex/internal/turnexecution", "github.com/jozala/omnigrex/internal/store",
+			"github.com/jozala/omnigrex/internal/runtime/execution", "github.com/jozala/omnigrex/internal/runtime/agent",
+			"github.com/jozala/omnigrex/internal/runtime/session", "github.com/jozala/omnigrex/internal/mcp",
+			"github.com/jozala/omnigrex/internal/retention", "github.com/jozala/omnigrex/internal/workspace") {
+			if backendPackage(path) || packageFamily(path, "github.com/jozala/omnigrex/internal/runtime/pi") {
+				t.Errorf("core graph reaches %s (%s)", path, variant)
 			}
 		}
 	}
@@ -61,36 +42,22 @@ func TestSessionAndPiGraphsDoNotReachStoreGitHubOrSessionOwner(t *testing.T) {
 	// owner and the launch materializer, never Session coordination.
 	forbidden[internal+"runtime/session"] = append(forbidden[internal+"runtime/session"],
 		internal+"agentinstructions", internal+"agentprofile", internal+"role", internal+"runtime/profile")
+	reportForbiddenDependencies(t, forbidden)
+}
+
+// reportForbiddenDependencies reports each dependency of a package of rules
+// that is in one of its forbidden package families, in any build variant.
+func reportForbiddenDependencies(t *testing.T, rules map[string][]string) {
+	t.Helper()
 	reported := map[string]bool{}
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
-		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
-			command := exec.Command("go", "list", "-json", "-tags="+tags, internal+"runtime/session", internal+"runtime/pi")
-			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-			output, err := command.Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			decoder := json.NewDecoder(strings.NewReader(string(output)))
-			for {
-				var pkg struct {
-					ImportPath string
-					Deps       []string
-				}
-				if err := decoder.Decode(&pkg); err == io.EOF {
-					break
-				} else if err != nil {
-					t.Fatal(err)
-				}
-				families, ok := forbidden[pkg.ImportPath]
-				if !ok {
-					t.Fatalf("unexpected package %s in go list output", pkg.ImportPath)
-				}
-				for _, dependency := range pkg.Deps {
-					for _, family := range families {
-						if packageFamily(dependency, family) && !reported[pkg.ImportPath+" "+dependency] {
-							reported[pkg.ImportPath+" "+dependency] = true
-							t.Errorf("%s reaches %s (%s/%s, tags %q)", pkg.ImportPath, dependency, target.os, target.arch, tags)
-						}
+	for _, variant := range buildVariants("0") {
+		listing := listModule(t, variant)
+		for root, families := range rules {
+			for _, dependency := range listing.graph(t, variant, root) {
+				for _, family := range families {
+					if packageFamily(dependency, family) && !reported[root+" "+dependency] {
+						reported[root+" "+dependency] = true
+						t.Errorf("%s reaches %s (%s)", root, dependency, variant)
 					}
 				}
 			}
@@ -232,41 +199,11 @@ func mcpBoundaryImportForbidden(owner, dependency string) bool {
 // transitively against the dependency direction.
 func TestMCPCapabilityGroupsExistAndKeepTheirDependencyDirection(t *testing.T) {
 	const module = "github.com/jozala/omnigrex/internal/"
-	forbidden := map[string][]string{
-		"mcp":               {"mcp/clarification", "mcp/github", "mcp/memoryledger"},
-		"mcp/clarification": {"mcp/github"},
-		"mcp/memoryledger":  {"mcp/clarification", "mcp/github"},
-	}
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}} {
-		for _, tags := range []string{"", "integration"} {
-			for root, families := range forbidden {
-				command := exec.Command("go", "list", "-deps", "-json", "-tags="+tags, module+root)
-				command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-				output, err := command.Output()
-				if err != nil {
-					var exitErr *exec.ExitError
-					if errors.As(err, &exitErr) {
-						t.Fatalf("go list %s (%s/%s, tags %q): %v\n%s", root, target.os, target.arch, tags, err, exitErr.Stderr)
-					}
-					t.Fatal(err)
-				}
-				decoder := json.NewDecoder(strings.NewReader(string(output)))
-				for {
-					var pkg struct{ ImportPath string }
-					if err := decoder.Decode(&pkg); err == io.EOF {
-						break
-					} else if err != nil {
-						t.Fatal(err)
-					}
-					for _, family := range families {
-						if packageFamily(pkg.ImportPath, module+family) {
-							t.Errorf("%s reaches %s (%s/%s, tags %q)", root, pkg.ImportPath, target.os, target.arch, tags)
-						}
-					}
-				}
-			}
-		}
-	}
+	reportForbiddenDependencies(t, map[string][]string{
+		module + "mcp":               {module + "mcp/clarification", module + "mcp/github", module + "mcp/memoryledger"},
+		module + "mcp/clarification": {module + "mcp/github"},
+		module + "mcp/memoryledger":  {module + "mcp/clarification", module + "mcp/github"},
+	})
 }
 
 // Phase-one plan sections 8 and 8.3: TokenScope validation, backend scope,
@@ -384,53 +321,12 @@ func TestBoundaryRulesRejectLeakageAndPermitOwnedComposition(t *testing.T) {
 // the Store as an adapter.
 func TestMCPGenericCoreAndReusableGroupsDoNotReachGitHubOrApplicationState(t *testing.T) {
 	const module = "github.com/jozala/omnigrex/internal/"
-	rules := []struct {
-		root     string
-		families []string
-	}{
-		{"mcp", []string{"github", "store", "agentprofile", "agentinstructions", "role",
-			"mcp/github", "mcp/clarification", "mcp/memoryledger"}},
-		{"mcp/clarification", []string{"github", "mcp/github"}},
-		{"mcp/memoryledger", []string{"github", "store", "role", "mcp/github", "mcp/clarification"}},
-	}
-	reported := map[string]bool{}
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
-		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
-			for _, rule := range rules {
-				root, families := rule.root, rule.families
-				command := exec.Command("go", "list", "-deps", "-json", "-tags="+tags, module+root)
-				command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-				output, err := command.Output()
-				if err != nil {
-					// A missing package would make its rule vacuous, so it fails
-					// the test; the other rules are still checked and reported.
-					var exitErr *exec.ExitError
-					if errors.As(err, &exitErr) && !reported[root+" go list"] {
-						reported[root+" go list"] = true
-						t.Errorf("go list %s (%s/%s, tags %q): %v\n%s", root, target.os, target.arch, tags, err, exitErr.Stderr)
-					} else if !errors.As(err, &exitErr) {
-						t.Fatal(err)
-					}
-					continue
-				}
-				decoder := json.NewDecoder(strings.NewReader(string(output)))
-				for {
-					var pkg struct{ ImportPath string }
-					if err := decoder.Decode(&pkg); err == io.EOF {
-						break
-					} else if err != nil {
-						t.Fatal(err)
-					}
-					for _, family := range families {
-						if packageFamily(pkg.ImportPath, module+family) && !reported[root+" "+pkg.ImportPath] {
-							reported[root+" "+pkg.ImportPath] = true
-							t.Errorf("%s reaches %s (%s/%s, tags %q)", root, pkg.ImportPath, target.os, target.arch, tags)
-						}
-					}
-				}
-			}
-		}
-	}
+	reportForbiddenDependencies(t, map[string][]string{
+		module + "mcp": {module + "github", module + "store", module + "agentprofile", module + "agentinstructions", module + "role",
+			module + "mcp/github", module + "mcp/clarification", module + "mcp/memoryledger"},
+		module + "mcp/clarification": {module + "github", module + "mcp/github"},
+		module + "mcp/memoryledger":  {module + "github", module + "store", module + "role", module + "mcp/github", module + "mcp/clarification"},
+	})
 }
 
 // Slice S7a deletes the temporary GitHub tool path that S5 left in the generic
@@ -482,45 +378,10 @@ func TestGenericMCPCoreNoLongerDeclaresTheTemporaryGitHubToolPath(t *testing.T) 
 func TestPiAndLaunchInputGraphsDoNotReachApplicationComposition(t *testing.T) {
 	const internal = "github.com/jozala/omnigrex/internal/"
 	application := []string{internal + "store", internal + "github", internal + "agentprofile", internal + "agentinstructions", internal + "role"}
-	forbidden := map[string][]string{
+	reportForbiddenDependencies(t, map[string][]string{
 		internal + "runtime/pi":         append(slices.Clone(application), internal+"runtime/session"),
 		internal + "runtime/turnlaunch": append(slices.Clone(application), internal+"runtime/session"),
-	}
-	reported := map[string]bool{}
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
-		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
-			command := exec.Command("go", "list", "-json", "-tags="+tags, internal+"runtime/pi", internal+"runtime/turnlaunch")
-			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-			output, err := command.Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			decoder := json.NewDecoder(strings.NewReader(string(output)))
-			for {
-				var pkg struct {
-					ImportPath string
-					Deps       []string
-				}
-				if err := decoder.Decode(&pkg); err == io.EOF {
-					break
-				} else if err != nil {
-					t.Fatal(err)
-				}
-				families, ok := forbidden[pkg.ImportPath]
-				if !ok {
-					t.Fatalf("unexpected package %s in go list output", pkg.ImportPath)
-				}
-				for _, dependency := range pkg.Deps {
-					for _, family := range families {
-						if packageFamily(dependency, family) && !reported[pkg.ImportPath+" "+dependency] {
-							reported[pkg.ImportPath+" "+dependency] = true
-							t.Errorf("%s reaches %s (%s/%s, tags %q)", pkg.ImportPath, dependency, target.os, target.arch, tags)
-						}
-					}
-				}
-			}
-		}
-	}
+	})
 }
 
 // launchInputImportForbidden extends the production source rules for the Pi
