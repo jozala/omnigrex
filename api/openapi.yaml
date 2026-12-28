@@ -616,6 +616,7 @@ components:
         workflow: {type: string, description: "The latest Workflow, absent when none was started."}
         state: {$ref: "#/components/schemas/WorkItemState"}
         active_stage: {type: string, description: "The Stage that runs, waits for input, or is queued first, absent when there is none."}
+        stage_waits: {$ref: "#/components/schemas/StageWaits"}
         change_proposal: {$ref: "#/components/schemas/ChangeProposal"}
         ci_outcome: {$ref: "#/components/schemas/CIOutcome"}
         merged: {type: boolean, description: "Whether the Change Proposal was merged, as far as Omnigrex knows, absent when it was not. No agent starts work on the Work Item any more then or reads what people write, whatever its state is, so one that is waiting_for_input does not go on with an answer. A Stage that runs no agent, such as one that publishes a plan, may still start while the Attempt is active."}
@@ -630,6 +631,22 @@ components:
         human_handoff, completed, and cancelled are the state of the latest Workflow Attempt.
         closed is a Closed Work Item, dormant a Dormant one, and not_started one on which no Workflow was started.
       enum: [running, waiting_for_input, idle, human_handoff, completed, cancelled, closed, dormant, not_started]
+    StageWaits:
+      type: object
+      description: >-
+        What the active Stage waits for without needing a person, absent when it waits for nothing of that kind:
+        while an agent works, while Omnigrex holds a Turn back until its next try after a failure, and in every state but running.
+      additionalProperties: false
+      required: [for]
+      properties:
+        for:
+          type: string
+          description: >-
+            checks is a Stage that waits for checks of the Code Host: one whose outcome they decide, or one that publishes a plan and merges it itself once the required checks passed.
+            It is told for the whole Stage, also while the plan is written or the Code Host computes whether it can be merged.
+            free_agent waits until an agent takes the queued Agent Turn.
+          enum: [checks, free_agent]
+        since: {type: string, format: date-time, description: "When the active Stage started, also when it went on with a person's answer since, absent when the Stage started before Omnigrex recorded the time."}
     ChangeProposal:
       type: object
       additionalProperties: false
@@ -1093,7 +1110,7 @@ components:
       additionalProperties: false
       required: [work_item]
       description: >-
-        Something of a Work Item changed that this API shows, such as its state, its texts, its conversation, or what its agents used.
+        Something of a Work Item changed that this API shows, such as its state, its texts, its conversation, what its agents used, or that an agent took its queued Agent Turn.
         What the API answers has the change already.
       properties:
         work_item: {type: string, description: "The reference of the Work Item, such as W-12."}

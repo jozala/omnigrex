@@ -253,6 +253,8 @@ func (*platform) Cancel(context.Context, string) (turnexecution.TurnCancellation
 	return turnexecution.TurnCancellation{}, errors.New("no Turn is cancelled in this test")
 }
 
+func (*platform) Queued(context.Context, []string) (map[string]bool, error) { return nil, nil }
+
 func (*platform) ClaimResult(context.Context, turnexecution.ResultRoute, string, time.Duration) (turnexecution.ResultDelivery, bool, error) {
 	return nil, false, nil
 }

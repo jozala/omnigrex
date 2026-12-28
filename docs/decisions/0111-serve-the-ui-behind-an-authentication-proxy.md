@@ -52,6 +52,13 @@ PostgreSQL notifications were rejected, because one orchestrator process writes 
 A second orchestrator over the same database would need them.
 What a commit holds on the Code Host never changes, so the provider keeps the Definitions, the Agent Profiles, and their lists in a bounded memory; it asks for them only at a commit that it just read as the head of the default branch, so a repository without access is never served from there.
 
+## Amendment (2026-12-28, queued Turns)
+The API tells that a Stage waits for a free agent, which ends when an agent takes the queued Turn and not with a write to the Work Item.
+The coordinator therefore tells the stream of that claim where it binds the claimed Turn, which both bindings of the execution platform let it do after the claim is stored and before the Runtime Process is launched.
+When the platform fails between the two, the claim is not told, and an open page learns of it only when it reads the Work Item again for another reason, such as a later write or a new connection to the stream.
+Whether a Turn is queued is read from the execution platform when somebody reads the Work Item.
+Recording the claim on the Work Item was rejected, because the platform knows it already, and a second record could differ from it.
+
 ## Rationale
 Signing in with GitHub would tie the UI to GitHub, and accounts of its own would add passwords and sessions that a proxy such as Authelia already handles.
 Pages rendered by Go would avoid a Node toolchain, but Mariusz prefers a REST API with a TypeScript framework.
@@ -64,3 +71,4 @@ The repository gains a Node toolchain for the application, while Go builds work 
 
 ## Links
 - [M9 plan](../plans/m9-omnigrex-ui.md), UI-Q12, Q19 to Q21, Q35, and Q36
+- [Plan of the redesign](../plans/2026-12-27-ui-redesign.md), section 3.4, RD-12, and RD-13, for the queued Turns
