@@ -8,11 +8,17 @@ This page has the exact rules behind the pages of the UI.
 | Page | Address | What it shows |
 | --- | --- | --- |
 | Home | `/` | The Work Items of all repositories: those that need a person, those that run, and on request the others |
-| Work Item | `/work-items/W-12` for W-12 | Its state, Change Proposal, last CI outcome, description, plan revisions, tokens and cost by Stage, and its timeline |
+| Work Item | `/work-items/W-12` for W-12 | Its state, its latest Stages, description, timeline, Change Proposal, last CI outcome, plan revisions, and tokens and cost by Stage |
 | Usage | `/usage` | Tokens and estimated cost of every repository and Work Item |
 | New Work Item | `/work-items/new` | The form for a new Work Item |
 
-The timeline holds what people and agents said, and the starts and ends of the Attempts and Stages.
+The timeline holds what people and agents said, the starts and ends of the Attempts, and one entry for each run of a Stage.
+That entry has the last outcome of the run, how long it took, and everything that the agent reported in it.
+It says "no outcome" when the run ended without one, also when the agent asked a question before and declared nothing after it.
+The API does not tell which outcome only asked, so when a person answered or instructed the agent before it declared that it needs input, that outcome can stand there instead.
+When an agent was blocked, the Human Handoff repeats its report, and the timeline shows that report only once, in the entry of the Stage.
+Any other Human Handoff tells its details itself.
+The address `/work-items/W-12#R1` leads to the question round R1 on the page.
 
 The navigation of every page counts the Work Items that wait for a person beside "Home".
 It counts all entries of [the inbox](#needs-you-the-inbox), whatever filters Home has.
@@ -88,6 +94,7 @@ What an agent ran with the tool, what the tool returned, and what the agent says
 | What a person can do, which asks GitHub | When a Stage or an Attempt started or ended, the state changed, somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again |
 
 Each model call that is stored is a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
+While the page of a Work Item cannot be read again, what a person can do there is not read either, and follows once the page is back.
 When what a person can do is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
 
 ### Reviews and new commits

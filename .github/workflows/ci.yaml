@@ -207,44 +207,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Browser tests that open many pages can run out of time next to other work, so the UI has a machine of its own.
-  ui:
-    needs: changes
-    if: needs.changes.outputs.code_qualification == 'required'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Set up Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.22.2'
-
-      - name: Build the UI
-        working-directory: ui
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
-
-      - name: Check the UI
-        working-directory: ui
-        run: npm run check
-
-      # The last tests of the suite start Omnigrex itself, which needs Go.
-      - name: Run the browser suite
-        working-directory: ui
-        run: |
-          npx playwright install --with-deps --only-shell chromium
-          npm run test:browser
-
   postgres-scenarios:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
@@ -296,9 +258,30 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.2'
+
+      - name: Build the UI and install its browser
+        id: ui
+        background: true
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps --only-shell chromium
 
       - name: Build the development environment and qualify its module source
         run: |
@@ -309,6 +292,19 @@ jobs:
           sh scripts/test-development-image-cache.sh
           sh scripts/test-development-image-unit.sh
 
+      - name: Wait for the UI
+        wait: [ui]
+
+      - name: Check the UI
+        working-directory: ui
+        run: npm run check
+
+      # Browser tests that open many pages can run out of time next to other work, so nothing else runs beside them.
+      # The last tests of the suite start Omnigrex itself, which needs Go.
+      - name: Run the browser suite
+        working-directory: ui
+        run: npm run test:browser
+
   microsandbox:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
@@ -318,9 +314,11 @@ jobs:
       actions: read
     timeout-minutes: 90
     steps:
-      - name: Check out repository
+      - &checkout
+        name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Require Linux amd64 KVM
+      - &kvm
+        name: Require Linux amd64 KVM
         run: |
           test "$(uname -m)" = x86_64
           test -c /dev/kvm
@@ -328,14 +326,16 @@ jobs:
           sudo chmod 0660 /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           echo "OMNIGREX_MICROSANDBOX_KVM_GID=$(stat -c '%g' /dev/kvm)" >> "$GITHUB_ENV"
-      - name: Install checksum-pinned mise
+      - &mise
+        name: Install checksum-pinned mise
         run: |
           curl -fsSL https://github.com/jdx/mise/releases/download/v2026.8.10/mise-v2026.8.10-linux-x64-musl -o /tmp/mise
           echo '2af841603ad2981529f230add15c601c64e3a81a79f4f41e9860eb38b7672771  /tmp/mise' | sha256sum -c -
           chmod 0755 /tmp/mise
           echo /tmp >> "$GITHUB_PATH"
       # agentd takes minutes to compile and test. A Pull Request reuses main's only when all of its sources are the same.
-      - name: Reuse the agentd that main compiled
+      - &agentd
+        name: Reuse the agentd that main compiled
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -344,10 +344,10 @@ jobs:
           mkdir "$RUNNER_TEMP/agentd"
           sh scripts/ci-reuse-from-main.sh "$NAME" "$RUNNER_TEMP/agentd"
           if [ -e "$RUNNER_TEMP/agentd/agentd" ]; then echo "OMNIGREX_MICROSANDBOX_AGENTD=$RUNNER_TEMP/agentd" >> "$GITHUB_ENV"; fi
-      - name: Qualify shared conformance and Pi lifecycle on microVMs
+      - name: Qualify the backend, the upgrades, and a deployment on microVMs
         run: |
           mise install
-          mise run test-microsandbox
+          mise run test-microsandbox-backend
       # This file only helps Pull Requests, so main does not fail without it.
       - name: Pack the compiled agentd for Pull Requests
         id: agentd
@@ -364,6 +364,25 @@ jobs:
           name: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
           path: ${{ runner.temp }}/agentd.tar
           retention-days: 30
+
+  # Together with microsandbox this runs all of mise run test-microsandbox; one machine is too slow for both.
+  microsandbox-pi:
+    needs: changes
+    if: needs.changes.outputs.code_qualification == 'required'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - *kvm
+      - *mise
+      - *agentd
+      - name: Qualify the Pi adapter, Workflow, and recovery on microVMs
+        run: |
+          mise install
+          mise run test-microsandbox-pi
 
   # A Pull Request that changes only documentation or website sources cannot change the product's code, images, or deployment files.
   # Website deployment files such as website/scripts/deploy.sh are qualified by the Website workflow.
@@ -400,7 +419,7 @@ jobs:
   # Keep the existing required check context while the qualifications run independently.
   check:
     if: always()
-    needs: [changes, docker-check, ui, postgres-scenarios, development-qualification, microsandbox, non-code-qualification]
+    needs: [changes, docker-check, postgres-scenarios, development-qualification, microsandbox, microsandbox-pi, non-code-qualification]
     runs-on: ubuntu-latest
     steps:
       - name: Require every applicable qualification to pass
@@ -409,20 +428,20 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           CODE_QUALIFICATION: ${{ needs.changes.outputs.code_qualification }}
           DOCKER_CHECK: ${{ needs.docker-check.result }}
-          UI: ${{ needs.ui.result }}
           POSTGRES_SCENARIOS: ${{ needs.postgres-scenarios.result }}
           DEVELOPMENT_QUALIFICATION: ${{ needs.development-qualification.result }}
           MICROSANDBOX: ${{ needs.microsandbox.result }}
+          MICROSANDBOX_PI: ${{ needs.microsandbox-pi.result }}
           NON_CODE_QUALIFICATION: ${{ needs.non-code-qualification.result }}
         run: |
           test "$CHANGES" = success
           case "$CODE_QUALIFICATION" in
             required)
               test "$DOCKER_CHECK" = success
-              test "$UI" = success
               test "$POSTGRES_SCENARIOS" = success
               test "$DEVELOPMENT_QUALIFICATION" = success
               test "$MICROSANDBOX" = success
+              test "$MICROSANDBOX_PI" = success
               test "$NON_CODE_QUALIFICATION" = skipped
               ;;
             not-required)
@@ -430,10 +449,10 @@ jobs:
               test "$EVENT_NAME" = pull_request
               test "$NON_CODE_QUALIFICATION" = success
               test "$DOCKER_CHECK" = skipped
-              test "$UI" = skipped
               test "$POSTGRES_SCENARIOS" = skipped
               test "$DEVELOPMENT_QUALIFICATION" = skipped
               test "$MICROSANDBOX" = skipped
+              test "$MICROSANDBOX_PI" = skipped
               ;;
             *) exit 1 ;;
           esac

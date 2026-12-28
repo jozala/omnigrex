@@ -55,12 +55,12 @@ const greeting: Schemas['WorkItemPage'] = {
   plan_revisions: [],
 };
 
-test('the facts on top tell where the Work Item stands', async ({ page }) => {
+test('the header and the side column tell where the Work Item stands', async ({ page }) => {
   await answer(page, { pages: [greeting] });
   await page.goto('/work-items/W-1');
 
+  await expect(page.getByText('The Stage develop runs or is queued. Nothing needs you now.')).toBeVisible();
   for (const [name, value] of [
-    ['Stage', 'develop'],
     ['Workflow', 'delivery'],
     ['Started', '3 h ago'],
   ] as const) {
@@ -74,9 +74,10 @@ test('an entry tells who said it, when, and to what', async ({ page }) => {
   await answer(page, { pages: [greeting] });
   await page.goto('/work-items/W-1');
 
+  const attempt = page.getByRole('heading', { name: /^Attempt 1, started/ });
+  await expect(attempt.locator(`time[datetime="${at}"]`)).toContainText('2026');
   const entries = page.getByRole('article');
   for (const [index, words] of [
-    'Attempt 1 started',
     'planner agent asked R1',
     'Ann Nowak answered R1 with A1',
     'Ann Nowak amended A1 with A2',
@@ -96,9 +97,9 @@ test('the recommended option is marked, and an answer repeats its question as pl
   await page.goto('/work-items/W-1');
 
   const entries = page.getByRole('article');
-  const options = entries.nth(1).getByRole('listitem').getByRole('listitem');
+  const options = entries.nth(0).getByRole('listitem').getByRole('listitem');
   await expect(options).toHaveText(['Warm', 'Brief (recommended)']);
-  await expect(entries.nth(2).getByRole('listitem').getByRole('paragraph')).toHaveText([
+  await expect(entries.nth(1).getByRole('listitem').getByRole('paragraph')).toHaveText([
     'Which tone has the greeting? A sketch',
     'Warm',
   ]);

@@ -63,6 +63,7 @@ test('the page of a Work Item rounds no cost to nothing, and tells none when not
     pages: [pageOf(workItem('W-3', 'Fix a typo', tiny), { develop: tiny }), pageOf(workItem('W-4', 'Add a logo'))],
   });
   await page.goto('/work-items/W-3');
+  await page.getByRole('region', { name: 'Usage' }).locator('summary').click();
   await expect(costOf(page, 'In all')).toHaveText('< $0.01');
 
   // Nothing was reported, which is neither a cost of zero nor a missing price.
@@ -81,6 +82,7 @@ test('the page of a Work Item tells its usage and that of each Stage', async ({ 
   const usage = page.getByRole('region', { name: 'Usage' });
   await expect(usage).toContainText(/estimate/i);
   await expect(usage).toContainText('$4.20');
+  await usage.locator('summary').click();
   await expect(usage).toContainText(/22,?100/);
   await expect(usage).toContainText(/4,?425/);
   for (const [stage, seen] of [

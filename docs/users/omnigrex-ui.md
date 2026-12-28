@@ -83,11 +83,17 @@ A completed Work Item whose Pull Request is still open stands here and under **N
 | Dormant | It was closed and reopened, and nothing was started since | Other Work Items |
 | Not started | It was created without a Workflow | Other Work Items |
 
+Once somebody answered the question of an agent, the pages say "Question answered" until the agent goes on.
+After the merge they say "No answer needed", because an answer does not continue the work any more.
+
 ## The page of a Work Item
 
-From top to bottom:
+At the top stands what goes on: the [state](#the-states), a sentence such as "Waiting for CI, 4 min", and the latest Stages with how each one went and how long it took.
+"Nothing needs you now." says that the work goes on without you.
+The link beside the Stages, such as "3 earlier", leads to the ones before them in the timeline.
 
-- **The facts**: state, Stage, Workflow, repository, Change Proposal, and the last result of the checks.
+Below that, from top to bottom:
+
 - **What you can do**: what is possible now.
   A button that is not possible now says why.
   - **Resume** goes on after a [Human Handoff](human-handoffs.md), or starts the Workflow again after it completed; the page names the Stage at which it starts.
@@ -99,11 +105,15 @@ From top to bottom:
     **Reopen** undoes the closing, but starts nothing; resuming begins a new Attempt.
     After a merge no agent starts on the Work Item any more, also when it was reopened, so create a new one for more work.
 - **Start a Workflow**: starts the first one, or another one after the last has ended.
-- **Description**: **Edit** changes the title and the description.
-- **Issue**: creates a GitHub Issue for the Work Item, or links an open one.
-  You see it only where [GitHub collaboration](../operators/github-collaboration.md) is on.
-- **Plan revisions**: every plan that a Planner wrote, to read in full.
-- **Usage**: the tokens and the estimated cost, by Stage.
+- **Description**: what the work is about.
+  Once a Workflow was started, only its beginning is there until you open it.
+  **Edit** in the opened description changes the title and the description.
+- **Timeline**: what people and agents said and did, by Attempt and the oldest first.
+  Each run of a Stage is one entry with the beginning of what the agent reported; click it to read everything.
+  **Jump to latest** leads to what happened last, and opens it when it is the report of a Stage.
+  A Stage stands where it started, so a question that it asked and your answer come after it.
+  Questions are answered here, and **Amend** corrects something that you told an agent.
+- **Write**: a comment or an [instruction](clarification.md#give-an-instruction).
 - **Give a Review**: approves the Change Proposal, requests changes, or only comments, also on single lines.
   The Review is of the commit that the page names.
   Omnigrex posts it on the Pull Request as a comment, which GitHub never counts as an approval: where GitHub requires one before the merge, approve on GitHub.
@@ -114,9 +124,14 @@ From top to bottom:
   It never starts when the work ends or stops first, such as when the agent that reviews approves, or when the change has a new commit by then, if the page says so; the timeline then tells that it did not start, and you do it again if the page still offers it, or choose **Resume**.
   After the merge no agent reads a Review, a comment, or an instruction any more, and the page says so.
   A closed Work Item offers no Review.
-- **Timeline**: what people and agents said and did, the oldest first.
-  Questions are answered here, and **Amend** corrects something that you told an agent.
-- **Write**: a comment or an [instruction](clarification.md#give-an-instruction).
+
+At the right, or at the end on a narrow screen:
+
+- **Details**: repository, Workflow, Change Proposal, the last result of the checks, and when the work started.
+- **Issue**: creates a GitHub Issue for the Work Item, or links an open one.
+  You see it only where [GitHub collaboration](../operators/github-collaboration.md) is on.
+- **Plan revisions**: every plan that a Planner wrote, to read in full.
+- **Usage**: the estimated cost, and under **Tokens by Stage** what each Stage used.
 
 When two people do the same thing at the same time, it happens once, and the second one learns who did it.
 

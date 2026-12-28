@@ -35,7 +35,9 @@ test('each page has its title, and a plan leads back to its Work Item', async ({
 
   await page.getByRole('link', { name: 'Back to W-1' }).click();
   await expect(page).toHaveURL('/work-items/W-1#plan-revisions');
-  await page.getByRole('link', { name: 'All Work Items' }).click();
+  const way = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(way).toHaveText('Home / W-1');
+  await way.getByRole('link', { name: 'Home' }).click();
   await expect(page).toHaveURL('/');
 });
 

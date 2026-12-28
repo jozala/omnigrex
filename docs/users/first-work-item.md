@@ -47,7 +47,7 @@ Follow the link, and choose the Workflow under **Start a Workflow** once the rea
 
 ## 2. Follow the work
 
-The facts at the top say how far the work is.
+The top of the page says how far the work is, and "Nothing needs you now." while it goes on without you.
 The page updates by itself.
 
 | State | Stage | What happens |

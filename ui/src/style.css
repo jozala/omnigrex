@@ -1,9 +1,13 @@
 /*
  * The old stylesheet, for the contents of the pages alone (docs/contributors/ui-design-system.md). It was written for
  * elements as the browser shows them, so it takes back the reset of Tailwind there, except for icons and for a page that
- * has the design system, whose box has the class "redesigned".
+ * has the design system, whose box has the class "redesigned". A text in Markdown and a dialog have the old look there, too.
  */
-:where(main, main *):where(:not(svg, svg *, .redesigned, .redesigned *)) {
+:where(main, main *):where(:not(svg, svg *)):where(
+  :not(.redesigned, .redesigned *),
+  :is(.markdown, dialog),
+  :is(.markdown, dialog) *
+) {
   all: revert;
 }
 
@@ -145,7 +149,6 @@ main {
   white-space: nowrap;
 }
 
-.state,
 time {
   white-space: nowrap;
 }
@@ -171,14 +174,11 @@ time {
   font-weight: 600;
 }
 
-/* The words tell the state and the outcome. The colour only helps to find what needs a person. */
-.state.waiting_for_input,
-.state.human_handoff,
+/* The words tell the outcome. The colour only helps to find what needs a person. */
 .ci.timed_out {
   color: var(--attention);
 }
 
-.state.running,
 .ci.passed {
   color: var(--good);
 }
@@ -211,153 +211,11 @@ time {
   color: var(--bad);
 }
 
-.facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-  gap: var(--space);
-  padding: var(--space);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
-}
-
-.facts dt {
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.facts dd {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
 main > section {
   display: grid;
   gap: 0.75rem;
   min-width: 0;
   margin-top: calc(0.5 * var(--space));
-}
-
-main > [hidden] {
-  display: none;
-}
-
-.plan-revisions {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.plan-revisions li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space);
-}
-
-.plan-revisions time {
-  color: var(--muted);
-}
-
-.published {
-  color: var(--good);
-}
-
-.entry {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
-  padding: 0.75rem var(--space);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
-}
-
-.entry:is(.user, .code_host_user) {
-  border-inline-start: 3px solid var(--accent);
-}
-
-.entry.human_handoff {
-  border-inline-start: 3px solid var(--attention);
-}
-
-.entry:target {
-  outline: 2px solid var(--accent);
-}
-
-.entry header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 var(--space);
-}
-
-.author-kind,
-.origin {
-  color: var(--muted);
-}
-
-.origin {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
-  font-size: 0.875rem;
-}
-
-.state-change {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
-  padding: 0 var(--space);
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.state-change > *,
-.entry header > * {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.questions,
-.answers,
-.inline-comments {
-  display: grid;
-  gap: 0.75rem;
-  margin: 0;
-}
-
-.questions,
-.questions ul {
-  padding-inline-start: 1.5rem;
-}
-
-.answers,
-.inline-comments {
-  padding: 0;
-  list-style: none;
-}
-
-.answers > li,
-.inline-comments > li {
-  min-width: 0;
-  padding-inline-start: 0.75rem;
-  border-inline-start: 2px solid var(--line);
-}
-
-.asked {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.chosen {
-  font-weight: 600;
 }
 
 .writing {

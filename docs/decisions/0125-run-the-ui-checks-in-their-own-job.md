@@ -1,9 +1,11 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-28
 decision-makers: [Claude Code, delegated by Mariusz]
 ---
 # Run the UI checks in their own job
+
+Superseded by [decision 0126](0126-run-the-microvm-tests-on-two-machines.md): the UI checks run in `development-qualification` after the unit tests, and the microVM tests use the free machine.
 
 ## Context
 
