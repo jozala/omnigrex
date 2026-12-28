@@ -20,6 +20,11 @@ RUN test "$TARGETARCH" = amd64 && \
     cargo test --locked --jobs 2 --target x86_64-unknown-linux-musl -p microsandbox-agentd --lib workload::tests && \
     cargo build --locked --jobs 2 --target x86_64-unknown-linux-musl --release -p microsandbox-agentd
 
+# A build may replace this stage with the directory that an earlier build exported from it,
+# because compiling agentd takes minutes (scripts/build-microsandbox-image.sh).
+FROM scratch AS agentd
+COPY --from=agentd-build /src/target/x86_64-unknown-linux-musl/release/agentd /agentd
+
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS ui
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ui/.npmrc ./
@@ -65,7 +70,7 @@ FROM git-runtime AS runtime
 COPY --from=build /out/omnigrex /usr/local/bin/omnigrex
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/omnigrex/
 COPY third-party/ /usr/share/licenses/omnigrex/third-party/
-COPY --from=agentd-build /src/target/x86_64-unknown-linux-musl/release/agentd /usr/local/lib/omnigrex/agentd
+COPY --from=agentd /agentd /usr/local/lib/omnigrex/agentd
 COPY --from=agentd-source /src/LICENSE /usr/share/licenses/omnigrex/microsandbox-agentd/LICENSE
 RUN mkdir -p /usr/share/omnigrex && printf '%s\n' 'df3e0f7dd69280b88f6e28d6d3cf5fe4bb4a87a0 patched-domain-cgroups' > /usr/share/omnigrex/microsandbox-agentd-source
 RUN mkdir -p /var/lib/omnigrex/msb/tmp /var/lib/omnigrex/workspaces /var/lib/omnigrex/runtime-state /var/lib/omnigrex/mise /var/lib/omnigrex/provider-auth && chown -R 10001:10001 /var/lib/omnigrex

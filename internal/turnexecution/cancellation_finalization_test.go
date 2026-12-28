@@ -99,9 +99,9 @@ func TestDeadlineClosesAdmittedMutationsInsteadOfDrainingThem(t *testing.T) {
 
 	running := fixture.background(context.Background(), worker)
 	fixture.counter.awaitEntered(t, "slow")
-	// Let the deadline pass and the close cancel the admitted mutation
-	// before the capability returns.
-	time.Sleep(2 * time.Second)
+	// The capability returns only after the deadline has passed and the close
+	// has cancelled the admitted mutation.
+	fixture.counter.awaitCancelled(t, "slow")
 	close(release)
 	awaitProcessed(t, running, true)
 	fixture.noResult("a deadline hands an admitted mutation to recovery instead of publishing")

@@ -198,6 +198,7 @@ Never substitute real credentials into ordinary fixture gates.
 ## Release evidence
 
 CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
+Pull Requests reuse the Go packages and the `agentd` that `main` compiled, while runs on `main` build everything from scratch ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
 `docker-check` also runs the checks and the browser suite of the UI.
 The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
 It succeeds only when all four pass, except as described next.
