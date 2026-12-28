@@ -25,14 +25,17 @@ const onTheCodeHost = (name: string): Schemas['Author'] => ({ kind: 'code_host_u
 
 const minute = (minutes: number) => new Date(Date.UTC(2026, 11, 20, 9, minutes)).toISOString();
 
-/** Every kind of entry, each with what a person has to see of it. */
-const told: { entry: Schemas['TimelineEntry']; seen: (string | RegExp)[] }[] = [
+/**
+ * Every kind of entry, each with what a person has to see of it. The start of an Attempt is a heading, and what a run of a
+ * Stage has after its start is in the row of the run.
+ */
+const told: { entry: Schemas['TimelineEntry']; seen: (string | RegExp)[]; in?: 'heading' | 'run' }[] = [
   {
     entry: { kind: 'human_action', at: minute(0), author: ann, text: 'Started the Workflow delivery.' },
     seen: ['Ann Nowak', 'Started the Workflow delivery.'],
   },
-  { entry: { kind: 'attempt_started', at: minute(0), attempt: 1 }, seen: [/attempt 1/i, /started/i] },
-  { entry: { kind: 'stage_started', at: minute(0), stage: 'develop' }, seen: ['develop', /started/i] },
+  { entry: { kind: 'attempt_started', at: minute(0), attempt: 1 }, seen: [/attempt 1/i, /started/i], in: 'heading' },
+  { entry: { kind: 'stage_started', at: minute(0), stage: 'develop' }, seen: ['develop', 'published', '6 min'] },
   {
     entry: { kind: 'message', at: minute(1), author: developer, text: 'I will write the *farewell*.' },
     seen: ['developer', 'I will write the farewell.'],
@@ -99,6 +102,7 @@ const told: { entry: Schemas['TimelineEntry']; seen: (string | RegExp)[] }[] = [
       text: 'Wrote the farewell.',
     },
     seen: ['developer', 'published', 'Wrote the farewell.'],
+    in: 'run',
   },
   {
     entry: {
@@ -110,8 +114,9 @@ const told: { entry: Schemas['TimelineEntry']; seen: (string | RegExp)[] }[] = [
       text: 'The farewell has *one* line.',
     },
     seen: ['developer', 'The farewell has one line.'],
+    in: 'run',
   },
-  { entry: { kind: 'stage_ended', at: minute(6), stage: 'develop' }, seen: ['develop', /ended/i] },
+  { entry: { kind: 'stage_ended', at: minute(6), stage: 'develop' }, seen: ['develop', '6 min'], in: 'run' },
   {
     entry: { kind: 'stage_dropped', at: minute(6), stage: 'respond' },
     seen: ['respond', /did not start, because .* new commit/],
@@ -224,6 +229,7 @@ test('timeline-merges-conversation-and-state', async ({ page }) => {
   for (const text of ['W-3', 'acme/widgets', 'Waiting for input', 'Passed', 'Say goodbye to contributors.']) {
     await expect(main).toContainText(text);
   }
+  await page.getByRole('region', { name: 'Description' }).locator('summary').click();
   await expect(page.getByRole('listitem').filter({ hasText: /^in Polish$/ })).toBeVisible();
   await expect(main.getByRole('link', { name: 'Pull Request #7' })).toHaveAttribute(
     'href',
@@ -231,16 +237,44 @@ test('timeline-merges-conversation-and-state', async ({ page }) => {
   );
 
   const entries = page.getByRole('article');
-  await expect(entries).toHaveCount(told.length);
-  for (const [index, { entry, seen }] of told.entries()) {
+  await expect(entries).toHaveCount(told.filter((one) => !one.in).length);
+  const run = entries.filter({ hasText: 'develop' }).filter({ hasText: '6 min' });
+  await run.locator('summary').click();
+  const heading = page.getByRole('heading', { name: 'Attempt 1' });
+  let row = -1;
+  for (const { entry, seen, in: place } of told) {
+    row += place ? 0 : 1;
+    const shown = place ? { heading, run }[place] : entries.nth(row);
     for (const text of seen) {
-      await expect(entries.nth(index), `the entry ${entry.kind} at ${entry.at}`).toContainText(text);
+      await expect(shown, `the entry ${entry.kind} at ${entry.at}`).toContainText(text);
     }
-    const original = entries.nth(index).locator(`a[href="${entry.url}"]`);
+    const original = shown.locator(`a[href="${entry.url}"]`);
     await expect(original, `the link to the original of the entry at ${entry.at}`).toHaveCount(entry.url ? 1 : 0);
   }
   await expect(entries.filter({ hasText: /edited/i })).toHaveCount(1);
   await expect(entries.filter({ hasText: /deleted/i })).toHaveCount(1);
+});
+
+test('a Human Handoff leaves out a report of which Omnigrex cut the end', async ({ page }) => {
+  const report = `The licence is open. ${'It needs a person. '.repeat(210)}`.trim();
+  const cut = `Stage develop declared blocked: ${report}`.slice(0, 3997);
+  const at = minute(6);
+  await answer(page, {
+    pages: [
+      pageOf(farewell, {
+        timeline: [
+          { kind: 'stage_started', at: minute(0), stage: 'develop' },
+          { kind: 'outcome', at, author: developer, stage: 'develop', outcome: 'blocked', text: report },
+          { kind: 'stage_ended', at, stage: 'develop' },
+          { kind: 'human_handoff', at, author: omnigrex, attempt: 1, cause: 'It is blocked.', text: `${cut}...` },
+        ],
+      }),
+    ],
+  });
+  await page.goto('/work-items/W-3');
+  const handoff = page.getByRole('article').filter({ hasText: 'Human Handoff' });
+  await expect(handoff).toContainText('It is blocked.');
+  await expect(handoff).not.toContainText('The licence is open.');
 });
 
 test('a Work Item that nobody started has a page', async ({ page }) => {
@@ -419,6 +453,11 @@ test('raw-html-is-not-rendered', async ({ page }) => {
   });
 
   await page.goto('/work-items/W-3');
+  await expect(page.getByRole('article').first()).toBeVisible();
+  // Also not where only the beginning of a text is there.
+  await expectInert(page, []);
+  await page.getByRole('region', { name: 'Description' }).locator('summary').click();
+  await page.getByRole('article').locator('summary').click();
   await expectInert(page, [
     'description',
     'message',

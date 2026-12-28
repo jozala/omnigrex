@@ -21,7 +21,7 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
   await desktop.getByRole('combobox', { name: 'Workflow' }).selectOption('development');
   await desktop.getByRole('button', { name: 'Create Work Item' }).click();
   await expect(desktop).toHaveURL('/work-items/W-1');
-  await expect(desktop.getByRole('heading', { name: 'W-1 Add a greeting', level: 1 })).toBeVisible();
+  await expect(desktop.getByRole('heading', { name: 'Add a greeting', level: 1 })).toBeVisible();
   await expect(state(desktop, 'Waiting for input')).toBeVisible();
 
   // On her phone the inbox leads her to the round, which she answers.

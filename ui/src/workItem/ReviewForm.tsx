@@ -71,7 +71,7 @@ export function ReviewForm({ workItem, actions, readAgain }: Props) {
   if (draft === empty && (closed || unknown || commit === undefined)) {
     // The outcome of the Review that was sent last stays, though there may be nothing to review any more.
     return unknown || decision ? (
-      <section>
+      <section className="grid min-w-0 gap-3">
         <h2>Give a Review</h2>
         {unknown && (
           <p className="meaning reason">
@@ -129,7 +129,7 @@ export function ReviewForm({ workItem, actions, readAgain }: Props) {
   }
 
   return (
-    <section>
+    <section className="grid min-w-0 gap-3">
       <form
         className="review-form"
         aria-labelledby="give-review"

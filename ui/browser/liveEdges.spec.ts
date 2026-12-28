@@ -696,13 +696,15 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
     if (path.startsWith('/work-items')) {
       await expect(page.getByText('starts once the Stage')).toHaveCount(2);
+      await page.getByRole('region', { name: 'Usage' }).locator('summary').click();
     }
     await wide('120%');
     // With the larger font, the tables begin at 1652.
     for (const width of [320, 390, 1375, 1376, 1440, 1650, 1652, 1800]) {
       await page.setViewportSize({ width, height: 900 });
       if (path !== '/inbox') {
-        await expectTables(page, width < 1652 ? 'cards' : 'tables');
+        // The side column of a Work Item is narrow on every screen.
+        await expectTables(page, width < 1652 || path.startsWith('/work-items') ? 'cards' : 'tables');
       }
       const needed = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(needed, `${path} at ${width}`).toBeLessThanOrEqual(width);

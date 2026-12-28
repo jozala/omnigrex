@@ -6,6 +6,7 @@ import { Words } from '../Markdown';
 import { Notice } from '../Notice';
 import type { Answer } from '../useLoaded';
 import { At } from '../workItem/At';
+import { factName } from '../workItem/Facts';
 import { useWrites } from '../writes';
 
 /** What mirrors the Work Item on the code host, or how it gets that (UI-Q15). The API has the word for it. */
@@ -43,10 +44,12 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
   // The API gives the key while one can be created or linked.
   const refused = mirror.key === undefined;
   return (
-    <section aria-labelledby="mirror">
-      <h2 id="mirror">{mirror.kind}</h2>
+    <section aria-labelledby="mirror" className="grid min-w-0 gap-1">
+      <h2 id="mirror" className={factName}>
+        {mirror.kind}
+      </h2>
       {mirror.url && (
-        <p>
+        <p className="font-medium wrap-anywhere">
           <ExternalLink href={mirror.url}>{mirror.name}</ExternalLink>
         </p>
       )}

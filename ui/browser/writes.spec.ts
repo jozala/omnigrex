@@ -313,7 +313,8 @@ test('what an agent declared does not look like the answer to a write', async ({
   const declared = (['outcome', 'stage_output'] as const).map((kind) => ({
     ...by,
     kind,
-    stage: 'look',
+    // Each of a Stage of its own, since all that a run declared is one entry.
+    stage: kind,
     outcome: 'done',
   }));
   await answer(page, { pages: [page1('idle', declared)] });

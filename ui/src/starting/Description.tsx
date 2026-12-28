@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { api, type TextEdit, type WorkItemPage, type WorkItemTexts } from '../api/client';
+import { Disclosure } from '../components/Disclosure';
+import { Button } from '../components/ui/button';
 import { Decided } from '../Decided';
-import { Markdown } from '../Markdown';
+import { Markdown, Words } from '../Markdown';
 import { notBlank } from '../notBlank';
 import { useWrites } from '../writes';
 
@@ -11,6 +13,8 @@ import { useWrites } from '../writes';
  */
 type Draft = { from: Partial<WorkItemTexts>; texts: WorkItemTexts };
 
+const none = 'There is no description.';
+
 /** What the person changed, or may have changed without an answer. The rest is left out, so that saving takes back nothing that somebody else changed meanwhile. */
 function editOf({ from, texts }: Draft): TextEdit | undefined {
   if (texts.description === from.description) {
@@ -19,10 +23,14 @@ function editOf({ from, texts }: Draft): TextEdit | undefined {
   return texts.title === from.title ? { description: texts.description } : texts;
 }
 
-/** The description of the Work Item, and the form that edits it with the title (UI-Q5). */
+/**
+ * The description of the Work Item, and the form that edits it with the title (UI-Q5). Once a Workflow was started, only
+ * its beginning is there until a person opens it. Nothing closes what they read when that happens on the open page.
+ */
 export function Description({ page, readAgain }: { page: WorkItemPage; readAgain: () => void }) {
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState<Draft>();
+  const [open, setOpen] = useState(page.work_item.state === 'not_started');
   const { reference, title } = page.work_item;
   const current = { title, description: page.description ?? '' };
 
@@ -65,9 +73,13 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
     }
   }
 
+  const heading = (
+    <h2 id="description" className="text-base font-semibold">
+      Description
+    </h2>
+  );
   return (
-    <section aria-labelledby="description">
-      <h2 id="description">Description</h2>
+    <section aria-labelledby="description" className="grid min-w-0 gap-3">
       {draft ? (
         <form
           className="writing"
@@ -76,6 +88,7 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
             save(draft);
           }}
         >
+          {heading}
           <label>
             Title
             <input
@@ -104,16 +117,20 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
           </div>
         </form>
       ) : (
-        <>
-          {page.description ? (
-            <Markdown text={page.description} />
-          ) : (
-            <p className="meaning">There is no description.</p>
-          )}
-          <button type="button" onClick={() => setDraft({ from: current, texts: current })}>
-            Edit
-          </button>
-        </>
+        <div className="min-w-0 rounded-lg border border-border bg-card">
+          <Disclosure
+            name={heading}
+            preview={page.description ? <Words text={page.description} /> : none}
+            inline
+            open={open}
+            onOpen={setOpen}
+          >
+            {page.description ? <Markdown text={page.description} /> : <p className="text-muted-foreground">{none}</p>}
+            <Button className="justify-self-start" onClick={() => setDraft({ from: current, texts: current })}>
+              Edit
+            </Button>
+          </Disclosure>
+        </div>
       )}
       <Decided sending={sending} decision={decision} />
     </section>

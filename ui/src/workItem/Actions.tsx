@@ -40,7 +40,7 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
   const mergedId = useId();
   if (actions.status === 'loading') {
     return (
-      <section aria-labelledby="actions" className="actions">
+      <section aria-labelledby="actions" className="grid min-w-0 gap-3">
         <h2 id="actions">What you can do</h2>
         <p role="status">Loading what you can do…</p>
       </section>
@@ -96,7 +96,7 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
     .filter(({ action, text }) => text !== '' && !offered.some((other) => idOf(other) === idOf(action)))
     .map(({ action }) => ({ ...action, admissible: false, merged: false, reason: 'this action is not offered now.' }));
   return (
-    <section aria-labelledby="actions" className="actions">
+    <section aria-labelledby="actions" className="grid min-w-0 gap-3">
       <h2 id="actions">What you can do</h2>
       {actions.status === 'failed' && (
         <LoadingFailed title="What you can do now is not known" reason={actions.reason} again={readAgain} />

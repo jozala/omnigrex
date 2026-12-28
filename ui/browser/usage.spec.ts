@@ -89,6 +89,7 @@ test('the page of a Work Item tells its usage and that of each Stage', async ({ 
   const usage = page.getByRole('region', { name: 'Usage' });
   await expect(usage).toContainText(/estimate/i);
   await expect(usage).toContainText('$4.20');
+  await usage.locator('summary').click();
   await expect(usage).toContainText(/22,?100/);
   await expect(usage).toContainText(/4,?425/);
   for (const [stage, seen] of [

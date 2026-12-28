@@ -239,26 +239,6 @@ time {
   color: var(--bad);
 }
 
-.facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-  gap: var(--space);
-  padding: var(--space);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
-}
-
-.facts dt {
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.facts dd {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
 main > section {
   display: grid;
   gap: 0.75rem;
@@ -279,32 +259,6 @@ main > section {
   overflow-wrap: anywhere;
 }
 
-main > [hidden] {
-  display: none;
-}
-
-.plan-revisions {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.plan-revisions li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space);
-}
-
-.plan-revisions time {
-  color: var(--muted);
-}
-
-.published {
-  color: var(--good);
-}
-
 .entry {
   display: grid;
   gap: 0.5rem;
@@ -315,26 +269,6 @@ main > [hidden] {
   background: var(--surface);
 }
 
-.entry:is(.user, .code_host_user) {
-  border-inline-start: 3px solid var(--accent);
-}
-
-.entry.human_handoff {
-  border-inline-start: 3px solid var(--attention);
-}
-
-.entry:target {
-  outline: 2px solid var(--accent);
-}
-
-.entry header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 var(--space);
-}
-
-.author-kind,
 .origin {
   color: var(--muted);
 }
@@ -344,61 +278,6 @@ main > [hidden] {
   flex-wrap: wrap;
   gap: 0 0.75rem;
   font-size: 0.875rem;
-}
-
-.state-change {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
-  padding: 0 var(--space);
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.state-change > *,
-.entry header > * {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.questions,
-.answers,
-.inline-comments {
-  display: grid;
-  gap: 0.75rem;
-  margin: 0;
-}
-
-.questions,
-.questions ul {
-  padding-inline-start: 1.5rem;
-}
-
-.answers,
-.inline-comments {
-  padding: 0;
-  list-style: none;
-}
-
-.answers > li,
-.inline-comments > li {
-  min-width: 0;
-  padding-inline-start: 0.75rem;
-  border-inline-start: 2px solid var(--line);
-}
-
-.asked {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.chosen {
-  font-weight: 600;
 }
 
 .writing {

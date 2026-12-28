@@ -1,0 +1,134 @@
+import type { ReactNode } from 'react';
+import type { TimelineEntry, WorkItemPage } from '../api/client';
+import { StageStrip, type Step } from '../components/StageStrip';
+import { looks, StateMark } from '../components/StateMark';
+import { ChangeProposal, needsNoAnswer } from '../facts';
+import { Activity } from '../live/Activity';
+import { useRunningTurns } from '../live/useCurrent';
+import { states } from '../overview/filters';
+import { At, Since } from './At';
+import { onceMergedAdvice } from './Facts';
+import { progressOf } from './progress';
+import { currentOf, outcomeOf, type Run } from './runs';
+
+type Props = { page: WorkItemPage; runs: Run[] };
+
+/** Where the Work Item stands: its state, one sentence about what goes on or happened, and the Stages so far. */
+export function Standing({ page, runs }: Props) {
+  const { work_item: workItem, timeline } = page;
+  const turns = useRunningTurns()(workItem.reference);
+  const progress = progressOf(workItem, timeline, runs);
+  const steps: Step[] = runs.map((run) => ({ id: run.id, name: run.stage, ...progress(run) }));
+  const handoff = handoffOf(page);
+  if (handoff) {
+    steps.push({
+      id: 'human-handoff',
+      name: states.human_handoff.label,
+      look: looks.human_handoff,
+      duration: <Since at={handoff.at} />,
+      words: 'waits for you',
+      current: true,
+    });
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-muted-foreground">
+        <StateMark of={workItem} />
+        <p className="min-w-0 wrap-anywhere">{sentence(page, runs)}</p>
+        <Activity turns={turns} stage={workItem.active_stage} />
+      </div>
+      {workItem.merged && <p className="text-muted-foreground">{onceMergedAdvice(workItem.state)}</p>}
+      {steps.length > 0 && <StageStrip steps={steps} />}
+    </>
+  );
+}
+
+/** The Human Handoff that the Work Item is in. */
+const handoffOf = ({ work_item, timeline }: WorkItemPage): TimelineEntry | undefined =>
+  work_item.state === 'human_handoff' ? timeline.findLast(({ kind }) => kind === 'human_handoff') : undefined;
+
+/** What goes on, or what happened when a person has to act. Only while nobody has to, it says so (RD-14). */
+function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
+  const { work_item: workItem, timeline, after_merge: afterMerge } = page;
+  const { state, merged, change_proposal: proposal } = workItem;
+  const last = runs.at(-1);
+  const handoff = handoffOf(page);
+  const round = timeline.find(({ open }) => open);
+  switch (state) {
+    case 'running':
+      return <>{goingOn(page, runs)}. Nothing needs you now.</>;
+    case 'waiting_for_input':
+      if (needsNoAnswer(workItem)) {
+        return 'An agent asked a question, but an answer does not continue its work any more.';
+      }
+      if (!round) {
+        return 'The agent has its answer and goes on. Nothing needs you now.';
+      }
+      return (
+        <>
+          {round.author ? `The ${round.author.name}` : 'An agent'} waits for your answer, <Since at={round.at} />.{' '}
+          <a href={`#${round.reference}`}>Answer {round.reference}</a>
+        </>
+      );
+    case 'idle':
+      if (merged) {
+        return 'Nothing runs or is queued.';
+      }
+      if (!last?.ended) {
+        return states.idle.meaning;
+      }
+      return (
+        <>
+          The Stage {last.stage} ended{outcomeOf(last) && ` with ${outcomeOf(last)}`} <Since at={last.ended} /> ago, and
+          nothing runs until the next Stage is started.
+        </>
+      );
+    case 'human_handoff':
+      return handoff ? (
+        <>
+          Waits for a person since <At time={handoff.at} />, <Since at={handoff.at} />.
+        </>
+      ) : (
+        states.human_handoff.meaning
+      );
+    case 'completed':
+      return (
+        <>
+          {states.completed.meaning}
+          {afterMerge && proposal && (
+            <>
+              {' '}
+              A person now merges <ChangeProposal proposal={proposal} /> on the Code Host.{' '}
+              {afterMerge === 'closes' ? 'Omnigrex then closes the Work Item.' : 'The Work Item then stays open.'}
+            </>
+          )}
+        </>
+      );
+    default:
+      return states[state].meaning;
+  }
+}
+
+/** What the active Stage does or waits for, and how long, as far as that is known. */
+function goingOn({ work_item: { state, merged, active_stage: stage, stage_waits: waits } }: WorkItemPage, runs: Run[]) {
+  if (waits) {
+    return (
+      <>
+        Waiting for {waits.for === 'checks' ? 'CI' : 'a free agent'}
+        {waits.since && (
+          <>
+            , <Since at={waits.since} />
+          </>
+        )}
+      </>
+    );
+  }
+  const run = currentOf(runs, { state, merged });
+  return run?.started ? (
+    <>
+      The Stage {run.stage} runs, <Since at={run.started} />
+    </>
+  ) : (
+    `${stage ? `The Stage ${stage}` : 'A Stage'} runs or is queued`
+  );
+}

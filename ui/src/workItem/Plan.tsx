@@ -1,5 +1,5 @@
 import { api } from '../api/client';
-import { Markdown } from '../Markdown';
+import { HeadingsUnder, Markdown } from '../Markdown';
 import { LoadingFailed } from '../Notice';
 import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
@@ -23,7 +23,11 @@ export function Plan({ reference, revision }: { reference: string; revision: str
       </h1>
       {plan.status === 'loading' && <p role="status">Loading the plan…</p>}
       {plan.status === 'failed' && <LoadingFailed title="The plan could not be loaded" reason={plan.reason} />}
-      {plan.status === 'loaded' && <Markdown text={plan.data.text} under={1} file />}
+      {plan.status === 'loaded' && (
+        <HeadingsUnder value={1}>
+          <Markdown text={plan.data.text} file />
+        </HeadingsUnder>
+      )}
     </>
   );
 }

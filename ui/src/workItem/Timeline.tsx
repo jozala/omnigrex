@@ -1,31 +1,34 @@
 import { type ReactNode, useId, useState } from 'react';
-import { api, type TimelineEntry, type TimelineEntryKind } from '../api/client';
+import { api, type TimelineEntry, type TimelineEntryKind, type WorkItem } from '../api/client';
 import { Decided } from '../Decided';
-import { Words } from '../Markdown';
+import { HeadingsUnder, Words } from '../Markdown';
 import type { Decision } from '../writes';
 import { AnswerForm } from './AnswerForm';
+import { At } from './At';
 import { ConversationEntry } from './ConversationEntry';
-import { keysOf } from './keys';
 import { MessageForm } from './MessageForm';
-import { StateChange } from './StateChange';
+import { progressOf } from './progress';
+import { RunEntry } from './RunEntry';
+import { type AttemptItems, type Item, runsOf } from './runs';
+import { changes, StateChange } from './StateChange';
 
 type Props = {
   entries: TimelineEntry[];
-  /** The reference of the Work Item. */
-  workItem: string;
+  /** The entries as they stand here. */
+  attempts: AttemptItems[];
+  workItem: WorkItem;
   /** Why no agent takes an instruction now. */
   steeringRefusal?: string;
-  /** Whether the Change Proposal was merged, after which no agent starts work or goes on after a question (UI-Q55). */
-  merged?: boolean;
   /** Called when Omnigrex decided about something that the person wrote, also to refuse it. */
   onSent: () => void;
 };
 
 /**
- * What people and agents said, and how the state changed, the oldest first, and what a person can write to it. Only
- * one form for a text is there at a time, so that the page stays readable on a phone.
+ * What people and agents said, each run of a Stage, and how the state changed, by Attempt and the oldest first (RD-5), and
+ * what a person can write to it. Only one form for a text is there at a time, so that the page stays readable on a phone.
  */
-export function Timeline({ entries, workItem, steeringRefusal, merged = false, onSent }: Props) {
+export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent }: Props) {
+  const { reference: name, merged = false } = workItem;
   const [amended, setAmended] = useState<string>();
   // The entry whose form went, and what became of the amendment, if one was sent.
   const [left, setLeft] = useState<{ reference: string; decision?: Decision }>();
@@ -39,7 +42,8 @@ export function Timeline({ entries, workItem, steeringRefusal, merged = false, o
   const shared =
     inputs.length > 1 && inputs.every((entry) => entry.amendment_refusal === refusal) ? refusal : undefined;
   const sharedId = useId();
-  const keys = keysOf(entries);
+  const progress = progressOf(workItem, entries, runsOf(attempts));
+  const latest = attempts.at(-1)?.items.at(-1);
 
   /** What a person can do with an entry: answer it, or amend it. */
   function writing({ kind, open = false, reference, questions, amendment_refusal }: TimelineEntry): ReactNode {
@@ -47,7 +51,7 @@ export function Timeline({ entries, workItem, steeringRefusal, merged = false, o
       return null;
     }
     if (questions) {
-      return <AnswerForm workItem={workItem} round={reference} questions={questions} open={open} onSent={onSent} />;
+      return <AnswerForm workItem={name} round={reference} questions={questions} open={open} onSent={onSent} />;
     }
     if (!amendable.includes(kind)) {
       return null;
@@ -77,7 +81,7 @@ export function Timeline({ entries, workItem, steeringRefusal, merged = false, o
     };
     return (
       <AmendmentForm
-        workItem={workItem}
+        workItem={name}
         target={reference}
         refusal={amendment_refusal}
         merged={merged}
@@ -87,31 +91,65 @@ export function Timeline({ entries, workItem, steeringRefusal, merged = false, o
     );
   }
 
+  function shown(item: Item): ReactNode {
+    if ('run' in item) {
+      return <RunEntry key={item.id} run={item.run} progress={progress(item.run)} />;
+    }
+    const { id, entry } = item;
+    const change = changes[entry.kind];
+    return change ? (
+      <StateChange key={id} id={id} entry={entry} change={change} />
+    ) : (
+      <ConversationEntry
+        key={id}
+        id={id}
+        entry={entry}
+        asked={rounds.get(entry.target) ?? []}
+        writing={writing(entry)}
+      />
+    );
+  }
+
   return (
     <>
-      <section aria-labelledby="timeline" className="timeline">
-        <h2 id="timeline">Timeline</h2>
-        {entries.length === 0 && <p className="meaning">Nothing happened yet.</p>}
+      <section aria-labelledby="timeline" className="grid min-w-0 gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4">
+          <h2 id="timeline" className="text-base font-semibold">
+            Timeline
+          </h2>
+          {latest && (
+            <a
+              href={`#${latest.id}`}
+              className="inline-flex min-h-11 items-center text-sm text-primary md:pointer-fine:min-h-0"
+            >
+              Jump to latest
+            </a>
+          )}
+        </div>
+        {entries.length === 0 && <p className="text-muted-foreground">Nothing happened yet.</p>}
         {shared && amended === undefined && <NoAmendment id={sharedId} refusal={shared} />}
-        {entries.map((entry, index) => {
-          const key = keys[index];
-          return entry.author ? (
-            <ConversationEntry
-              key={key}
-              entry={entry}
-              author={entry.author}
-              asked={rounds.get(entry.target) ?? []}
-              writing={writing(entry)}
-            />
-          ) : (
-            <StateChange key={key} entry={entry} />
-          );
-        })}
+        <HeadingsUnder value={3}>
+          {attempts.map(({ id, started, items }) => (
+            <div key={id} className="grid min-w-0 gap-2.5">
+              {started && (
+                <h3 className="m-0 text-sm font-semibold text-muted-foreground">
+                  Attempt {started.attempt}
+                  <span className="font-normal">
+                    , started <At time={started.at} />
+                  </span>
+                </h3>
+              )}
+              {items.length > 0 && (
+                <div className="min-w-0 rounded-lg border border-border bg-card">{items.map(shown)}</div>
+              )}
+            </div>
+          ))}
+        </HeadingsUnder>
       </section>
       {/* What the person began to write here is there again after an amendment. */}
-      <section aria-labelledby="write" hidden={amended !== undefined}>
+      <section aria-labelledby="write" className="grid min-w-0 gap-3" hidden={amended !== undefined}>
         <h2 id="write">Write</h2>
-        <CommentForm workItem={workItem} steeringRefusal={steeringRefusal} merged={merged} onSent={onSent} />
+        <CommentForm workItem={name} steeringRefusal={steeringRefusal} merged={merged} onSent={onSent} />
       </section>
     </>
   );
