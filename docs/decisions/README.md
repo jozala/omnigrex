@@ -42,7 +42,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0032: Own ChatGPT subscription credentials in the orchestrator](0032-own-chatgpt-subscription-credentials-in-the-orchestrator.md) | Accepted | 2026-10-20 |
 | [0033: Resolve orchestrator packages from signed distribution repositories](0033-resolve-orchestrator-packages-from-signed-alpine-repositories.md) | Accepted | 2026-10-20 |
 | [0034: Preserve Microsandbox failure evidence without changing cleanup policy](0034-microsandbox-diagnostics.md) | Accepted | 2026-10-20 |
-| [0036: Aggregate independent CI qualification behind the existing required check](0036-aggregate-parallel-ci-qualification.md) | Accepted; amended by [0105](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) | 2026-10-21 |
+| [0036: Aggregate independent CI qualification behind the existing required check](0036-aggregate-parallel-ci-qualification.md) | Accepted; amended by [0105](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) and [0123](0123-run-the-unit-tests-once-in-the-development-image.md) | 2026-10-21 |
 | [0037: Reuse PostgreSQL test processes while isolating databases](0037-reuse-postgres-processes-with-isolated-test-databases.md) | Accepted; amended by [0121](0121-let-store-tests-copy-a-migrated-database.md) | 2026-10-21 |
 | [0038: Derive publication read targets without rebinding Turn authority](0038-derive-publication-read-targets-from-the-turn-ledger.md) | Accepted; later changes noted in the record | 2026-10-24 |
 | [0039: Project Pi events at the owned RPC subscription](0039-project-pi-control-events.md) | Accepted | 2026-10-25 |
@@ -130,7 +130,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0120: Check only the environment in the development smoke](0120-check-only-the-environment-in-the-development-smoke.md) | Accepted | 2026-12-28 |
 | [0121: Let store tests copy a migrated database](0121-let-store-tests-copy-a-migrated-database.md) | Accepted; amends [0037](0037-reuse-postgres-processes-with-isolated-test-databases.md) | 2026-12-28 |
 | [0122: Let only pull requests reuse what main compiled](0122-let-only-pull-requests-reuse-what-main-compiled.md) | Accepted | 2026-12-28 |
-| [0123: Run the unit tests once, in the development image](0123-run-the-unit-tests-once-in-the-development-image.md) | Accepted | 2026-12-28 |
+| [0123: Run the unit tests once, in the development image](0123-run-the-unit-tests-once-in-the-development-image.md) | Accepted; amends [0036](0036-aggregate-parallel-ci-qualification.md) | 2026-12-28 |
 
 ## Architectural decision records
 

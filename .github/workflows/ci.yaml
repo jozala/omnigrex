@@ -111,6 +111,13 @@ jobs:
       - name: Build test timing tool
         run: go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings
 
+      # Go embeds this build, so it must be complete before any group compiles.
+      - name: Build the UI
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
       # The rest of the job runs in four groups side by side, because the tests mostly wait.
       # The unit tests are not here: development-qualification runs them in the development image.
       - name: Check the Go code
@@ -129,9 +136,7 @@ jobs:
         background: true
         working-directory: ui
         run: |
-          npm ci --no-audit --no-fund
           npm run check
-          npm run build
           npx playwright install --with-deps --only-shell chromium
           npm run test:browser
 
@@ -139,7 +144,7 @@ jobs:
         id: database
         background: true
         run: |
-          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" integration -- go test -p 1 -race -tags=integration -timeout 30m -count=1 -json -skip "$STORE_CONTAINER_TESTS" ./internal/doctor ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./cmd/omnigrex
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" integration -- go test -p 1 -race -tags=integration -timeout 30m -count=1 -json -skip "$STORE_CONTAINER_TESTS" ./internal/store ./internal/store/migrations ./internal/deployment ./cmd/omnigrex
 
       - name: Build the images of the container tests
         run: |

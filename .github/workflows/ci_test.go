@@ -3,6 +3,8 @@ package workflows
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -758,8 +760,8 @@ func TestCITimingCaptureAndPublicationStayOnTheDockerRunner(t *testing.T) {
 			}
 			for _, command := range strings.Split(step.Run, run)[1:] {
 				label, rest, _ := strings.Cut(command, " -- ")
-				if !strings.HasPrefix(rest, "go test ") || !strings.Contains(rest, " -count=1 -json ") {
-					t.Errorf("capture %s must run fresh tests as JSON", label)
+				if !strings.HasPrefix(rest, "go test ") || !strings.Contains(rest, " -race -tags=integration ") || !strings.Contains(rest, " -count=1 -json ") {
+					t.Errorf("capture %s must run fresh integration tests as JSON with the race detector", label)
 				}
 				captured = append(captured, label)
 			}
@@ -782,7 +784,78 @@ func TestCITimingCaptureAndPublicationStayOnTheDockerRunner(t *testing.T) {
 	}
 }
 
-// A job fails when a background step fails only if a later step waits for it.
+// Every package with integration tests runs them in one job, and docker-check repeats no package without them.
+func TestCIRunsTheIntegrationTestsOfEveryPackage(t *testing.T) {
+	// postgres-scenarios and microsandbox run these two.
+	elsewhere := []string{"internal/runtime/microsandbox", "internal/scenario/configurabletarget"}
+	root := repositoryRoot(t)
+	want := map[string]bool{}
+	for _, directory := range []string{"agent", "cmd", "internal", "scripts"} {
+		if err := filepath.WalkDir(filepath.Join(root, directory), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || !strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			source, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if integrationTests.Match(source) {
+				pkg, err := filepath.Rel(root, filepath.Dir(path))
+				if err != nil {
+					return err
+				}
+				want[filepath.ToSlash(pkg)] = true
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pkg := range elsewhere {
+		if !want[pkg] {
+			t.Errorf("%s has no integration tests", pkg)
+		}
+		delete(want, pkg)
+	}
+	got := map[string]bool{}
+	for _, step := range readCIJobs(t)["docker-check"].Steps {
+		for line := range strings.Lines(step.Run) {
+			if _, arguments, found := strings.Cut(line, " go test "); found && strings.Contains(arguments, " -tags=integration ") {
+				for _, argument := range strings.Fields(arguments) {
+					if pkg, isPackage := strings.CutPrefix(argument, "./"); isPackage {
+						got[pkg] = true
+					}
+				}
+			}
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("docker-check runs the integration tests of %v, want %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+}
+
+var integrationTests = regexp.MustCompile(`(?m)^//go:build (.* )?integration\b`)
+
+// No condition may skip a test, and no step may hide its failure.
+func TestCIAlwaysRunsTheTestsOfAJob(t *testing.T) {
+	found := 0
+	for name, job := range readCIJobs(t) {
+		for _, step := range job.Steps {
+			if !strings.Contains(step.Run, "go test ") && !strings.Contains(step.Run, "sh scripts/test-") && !strings.Contains(step.Run, "mise run test-") {
+				continue
+			}
+			found++
+			if step.If != "" || step.ContinueOnError != "" {
+				t.Errorf("%s: step %q runs tests only if %q, with continue-on-error %q", name, step.Name, step.If, step.ContinueOnError)
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("found no step with tests")
+	}
+}
+
+// Later steps use what the background steps leave, such as images, timings, and Go packages, so a step must wait for each of them.
 func TestCIWaitsForEveryBackgroundStep(t *testing.T) {
 	background := 0
 	for name, job := range readCIJobs(t) {
@@ -869,6 +942,32 @@ func TestCISplitsTheStoreTestsWithOnePattern(t *testing.T) {
 	}
 	if selected != 1 || skipped != 1 {
 		t.Errorf("the store tests run %d times with STORE_CONTAINER_TESTS and %d times without, want once each", selected, skipped)
+	}
+}
+
+// Omnigrex recovers every Runtime Process on its Docker host, so commands that start them would remove each other's containers side by side.
+func TestCIRunsTheContainerTestsOneAfterAnother(t *testing.T) {
+	job := readCIJobs(t)["docker-check"]
+	for _, command := range []string{
+		" ./internal/runtime/docker\n",
+		" -run \"$STORE_CONTAINER_TESTS\" ./internal/store\n",
+		" ./internal/runtime/pi\n",
+		" sh scripts/test-pi-workflow.sh\n",
+		" sh scripts/test-pi-upgrade.sh\n",
+		" sh scripts/test-pi-bundle-requalification.sh\n",
+		" sh scripts/test-pi-deployment.sh\n",
+	} {
+		runs := 0
+		for _, step := range job.Steps {
+			found := strings.Count(step.Run, command)
+			runs += found
+			if found > 0 && step.Background {
+				t.Errorf("step %q must not run %q in the background", step.Name, strings.TrimSpace(command))
+			}
+		}
+		if runs != 1 {
+			t.Errorf("docker-check runs %q %d times, want once", strings.TrimSpace(command), runs)
+		}
 	}
 }
 

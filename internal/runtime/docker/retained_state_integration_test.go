@@ -25,7 +25,6 @@ import (
 // helper with the real named volume mounted, including on Docker Desktop.
 // Its Docker socket is never mounted into the disposable agent environments.
 func TestRetainedStateDockerConformance(t *testing.T) {
-	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	run := func(args ...string) string {

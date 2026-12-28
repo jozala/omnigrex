@@ -98,7 +98,7 @@ Golden transcripts live in each scenario package's `testdata/baseline/`; after r
 
 ## Investigate test duration
 
-The PR `check` job captures the host-side unit, general Docker integration, and Pi protocol test commands with `go test -json -count=1`.
+The PR `docker-check` job captures the database, container, and Pi protocol test commands with `go test -json -count=1`.
 It preserves readable test progress and test failures, publishes a job summary, and uploads the `check-test-timings` artifact for seven days, including available evidence after failure.
 The two `postgres-scenarios` jobs do the same for the scenarios, in the `scenario-test-timings-first` and `scenario-test-timings-rest` artifacts.
 An interrupted or unstarted command is reported as incomplete, not as zero time.
