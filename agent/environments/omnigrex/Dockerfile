@@ -79,5 +79,5 @@ COPY --from=development-docs / /workspace/docs/
 ENV PATH=/opt/qualification/go/bin:/usr/local/bin:/usr/bin:/bin \
     HOME=/tmp GOPATH=/var/tmp/go-modules GOCACHE=/var/tmp/go-build \
     GOPROXY=file:///opt/omnigrex/go-proxy,https://proxy.golang.org,direct \
-    GOFLAGS="-p=1 -modcacherw" GOMAXPROCS=2
+    GOFLAGS="-p=2 -modcacherw" GOMAXPROCS=4
 ENTRYPOINT ["/bin/sh", "scripts/go-test.sh", "-race", "./..."]

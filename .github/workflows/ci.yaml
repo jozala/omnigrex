@@ -55,6 +55,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      # Store tests that start Runtime Processes on the Docker host. Name every such test here.
+      STORE_CONTAINER_TESTS: '^(TestExecutionOrphanCleanupPreservesLegitimateProfileReservation|TestNeverStartedRuntimeRecoveryCompletesWithRealDocker)$'
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,38 +83,10 @@ jobs:
             exit 1
           fi
 
-      - name: Run static analysis
-        run: go vet ./...
-
-      - name: Run pinned dead-code gate
-        run: sh scripts/deadcode.sh go run golang.org/x/tools/cmd/deadcode@v0.50.0
-
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.22.2'
-
-      - name: Check the UI
-        working-directory: ui
-        run: |
-          npm ci --no-audit --no-fund
-          npm run check
-
-      - name: Run the UI's browser suite
-        working-directory: ui
-        run: |
-          npm run build
-          npx playwright install --with-deps --only-shell chromium
-          npm run test:browser
-
-      - name: Build test timing tool
-        run: go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings
-
-      - name: Run unit tests
-        run: '"$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" unit -- go test -race -count=1 -json ./...'
-
-      - name: Test CI qualification contract
-        run: go test -race -count=1 ./.github/workflows
 
       - name: Validate Docker Compose
         env:
@@ -133,26 +108,76 @@ jobs:
           docker compose -f deploy/compose.pi.yaml -f deploy/compose.pi-docker.yaml config --quiet
           docker compose -f deploy/compose.pi.yaml -f deploy/compose.pi-microsandbox.yaml config --quiet
 
-      - name: Build image
-        run: docker build --tag omnigrex/orchestrator:dev .
+      - name: Build test timing tool
+        run: go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings
 
-      - name: Verify non-root image user
-        run: test "$(docker image inspect --format '{{.Config.User}}' omnigrex/orchestrator:dev)" = "10001:10001"
+      # Go embeds this build, so it must be complete before any group compiles.
+      - name: Build the UI
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
 
-      - name: Run Docker-backed integration tests
+      # The rest of the job runs in four groups side by side, because the tests mostly wait.
+      # The unit tests are not here: development-qualification runs them in the development image.
+      - name: Check the Go code
+        id: go-checks
+        background: true
+        run: |
+          go vet ./...
+          sh scripts/deadcode.sh go run golang.org/x/tools/cmd/deadcode@v0.50.0
+          go test -tags=live ./internal/github -run '^$'
+          go test -race -count=1 ./.github/workflows
+          # The Git of the development image is too old for one part of this test, which skips there.
+          go test -race -count=1 -run '^TestDefaultSnapshotResolvesFilesRefAndRejectsReftable$' ./internal/workspace
+
+      - name: Check the UI and run its browser suite
+        id: ui
+        background: true
+        working-directory: ui
+        run: |
+          npm run check
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:browser
+
+      - name: Run the database tests
+        id: database
+        background: true
+        run: |
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" integration -- go test -p 1 -race -tags=integration -timeout 30m -count=1 -json -skip "$STORE_CONTAINER_TESTS" ./internal/store ./internal/store/migrations ./internal/deployment ./cmd/omnigrex
+
+      - name: Build the images of the container tests
         run: |
           docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/pi:1.10.0 .
           docker build --file agent/pi/diagnostic/Dockerfile --tag omnigrex/pi-diagnostic:step09 .
-          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" integration -- go test -p 1 -race -tags=integration -timeout 30m -count=1 -json ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./cmd/omnigrex
+
+      - name: Build the images of the Pi and deployment tests
+        id: images
+        background: true
+        run: |
+          docker build --tag omnigrex/orchestrator:dev .
+          test "$(docker image inspect --format '{{.Config.User}}' omnigrex/orchestrator:dev)" = "10001:10001"
+          OMNIGREX_PI_BACKEND=docker sh scripts/build-pi-workflow-images.sh
+
+      # Omnigrex recovers every Runtime Process on its Docker host, so the commands of the next two test steps must stay one after another.
+      - name: Run the container tests
+        run: |
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" containers -- go test -race -tags=integration -timeout 30m -count=1 -json ./internal/runtime/docker
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" store-containers -- go test -race -tags=integration -timeout 30m -count=1 -json -run "$STORE_CONTAINER_TESTS" ./internal/store
           OMNIGREX_PI_PROTOCOL_INTEGRATION=1 OMNIGREX_PI_BACKEND=docker "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" pi-protocol -- go test -race -tags=integration -timeout 15m -count=1 -json ./internal/runtime/pi
-          OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap)$' sh scripts/test-pi-workflow.sh
-          OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^TestPiFailureRecovery$' sh scripts/test-pi-workflow.sh
+
+      - name: Wait for the images
+        wait: [images]
+
+      - name: Run the Pi and deployment tests
+        run: |
+          OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' sh scripts/test-pi-workflow.sh
           OMNIGREX_PI_UPGRADE_MODE=bundle OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-upgrade.sh
           OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-bundle-requalification.sh
           OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-deployment.sh
 
-      - name: Compile live GitHub App gate
-        run: go test -tags=live ./internal/github -run '^$'
+      - name: Wait for the other groups
+        wait: [go-checks, ui, database]
 
       # These files only help Pull Requests, so main does not fail without them.
       - name: Pack the Go packages for Pull Requests
@@ -173,7 +198,7 @@ jobs:
 
       - name: Summarize test timings
         if: always()
-        run: go run ./scripts/test-timings report "$RUNNER_TEMP/test-timings" unit integration pi-protocol >> "$GITHUB_STEP_SUMMARY"
+        run: go run ./scripts/test-timings report "$RUNNER_TEMP/test-timings" integration containers store-containers pi-protocol >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test timings
         if: always()

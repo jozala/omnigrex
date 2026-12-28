@@ -14,10 +14,8 @@ import (
 // sequentialTests are the only tests of the package that may run alone.
 var sequentialTests = map[string]string{
 	"TestPiRecoveryLocalImageAvailability": "changes the environment of the process",
-	"TestPiControlledWorkflow":             "TestPiFailureRecovery would remove its Runtime Processes",
 	"TestPiFailureRecovery":                "recovers every Runtime Process on the Docker host",
 	"TestPiProtectedStateRecovery":         "needs the shared state volume without a running Runtime Process",
-	"TestPiSlowRepositoryBootstrap":        "TestPiFailureRecovery would remove its Runtime Processes",
 }
 
 // TestEveryTestRunsInParallel keeps the package's tests parallel. Each test

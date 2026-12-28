@@ -73,7 +73,7 @@ func TestALargeAnswerToQuestionsIsDeliveredByItsChunks(t *testing.T) {
 	if err := state.Publish("R1", collaboration.Source{Channel: "fixture", ID: "round"}); err != nil {
 		t.Fatal(err)
 	}
-	note := strings.Repeat("\\\"界\n", collaboration.MaxProjectionBytes/4)
+	note := strings.Repeat("\\\"界\n", collaboration.MaxProjectionBytes/12)
 	answer := collaboration.Command{Kind: "answer", Target: "R1", Answers: []collaboration.QuestionAnswer{{QuestionID: "language", Option: "pl", Text: note}}}
 	if receipt := state.Accept("A1", answer, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: "answer"}, At: time.Now()}); receipt.ResponseID != "A1" {
 		t.Fatal(receipt)

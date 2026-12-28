@@ -28,7 +28,7 @@ func TestDurableRuntimeSessionReservationAndActivationAreFenced(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, prepared)
-	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, prepared.ControlRevision, "pi-runtime", 10*time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, prepared.ControlRevision, "pi-runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

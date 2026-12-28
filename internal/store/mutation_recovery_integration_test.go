@@ -107,12 +107,18 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, staleStop); !errors.Is(err, store.ErrAgentTurnRecoveryFenceLost) {
 		t.Errorf("AcknowledgeRecoveredRuntimeStopped() stale lease error = %v, want ErrAgentTurnRecoveryFenceLost", err)
 	}
+	stopJob := store.StaleRuntimeStopForTest(database, *stopLease)
+	if err := stopJob.Heartbeat(ctx, time.Minute); err != nil {
+		t.Fatalf("Heartbeat() of the live stop job error = %v", err)
+	}
+	requireAuthorityLostError(t, "Heartbeat() with a stale lease", store.StaleRuntimeStopForTest(database, staleStop).Heartbeat(ctx, time.Minute))
 	if _, err := database.GetRecoveredExecution(ctx, *reconcileLease); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
 		t.Errorf("GetRecoveredExecution() after stale stop acknowledgement error = %v, want ErrAgentTurnRecoveryUnsettled", err)
 	}
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, *stopLease); err != nil {
 		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() error = %v", err)
 	}
+	requireAuthorityLostError(t, "Heartbeat() after the stop is acknowledged", stopJob.Heartbeat(ctx, time.Minute))
 
 	recovered, err := database.GetRecoveredExecution(ctx, *reconcileLease)
 	if err != nil {
@@ -363,7 +369,7 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 		t.Fatal(err)
 	}
 	worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(fixtureRecoveries{}), unresolvedMutationReconciler{}, turnexecution.MutationRecoveryWorkerConfig{
-		ClaimOwner: "missing-verification-worker", LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
+		ClaimOwner: "missing-verification-worker", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
 	if err != nil {
@@ -568,7 +574,7 @@ func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
 	var wait sync.WaitGroup
 	for index, database := range databases {
 		worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(fixtureRecoveries{}), reconciler, turnexecution.MutationRecoveryWorkerConfig{
-			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
+			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 			IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 		})
 		if err != nil {

@@ -3,6 +3,8 @@ package workflows
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +33,8 @@ type ciStep struct {
 	Uses            string            `yaml:"uses"`
 	With            map[string]string `yaml:"with"`
 	ContinueOnError string            `yaml:"continue-on-error"`
+	Background      bool              `yaml:"background"`
+	Wait            []string          `yaml:"wait"`
 }
 
 func readCIJobs(t *testing.T) map[string]ciJob {
@@ -740,49 +744,236 @@ func TestCIChangesSkipsCodeQualificationOnlyForDocumentationAndWebsitePullReques
 }
 
 func TestCITimingCaptureAndPublicationStayOnTheDockerRunner(t *testing.T) {
-	jobs := readCIJobs(t)
-	wantSteps := []string{"Build test timing tool", "Run unit tests", "Run Docker-backed integration tests", "Summarize test timings", "Upload test timings"}
-	var found []string
-	for jobName, job := range jobs {
+	const run = `"$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" `
+	var captured []string
+	reported, uploaded := "", false
+	for name, job := range readCIJobs(t) {
+		if name == "postgres-scenarios" {
+			continue
+		}
 		for _, step := range job.Steps {
-			for _, name := range wantSteps {
-				if step.Name != name {
-					continue
+			if name != "docker-check" {
+				if strings.Contains(step.Run, "test-timings") {
+					t.Errorf("%s must leave the test timings to docker-check", name)
 				}
-				if jobName != "docker-check" {
-					t.Errorf("%s must run alongside its captures in docker-check, not %s", name, jobName)
-					continue
+				continue
+			}
+			for _, command := range strings.Split(step.Run, run)[1:] {
+				label, rest, _ := strings.Cut(command, " -- ")
+				if !strings.HasPrefix(rest, "go test ") || !strings.Contains(rest, " -race -tags=integration ") || !strings.Contains(rest, " -count=1 -json ") {
+					t.Errorf("capture %s must run fresh integration tests as JSON with the race detector", label)
 				}
-				found = append(found, name)
-				switch name {
-				case "Build test timing tool":
-					if !strings.Contains(step.Run, `go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings`) {
-						t.Error("missing timing executable build")
-					}
-				case "Run unit tests":
-					if !strings.Contains(step.Run, `run "$RUNNER_TEMP/test-timings" unit -- go test -race -count=1 -json ./...`) {
-						t.Error("unit timing capture lost")
-					}
-				case "Run Docker-backed integration tests":
-					for _, label := range []string{"integration", "pi-protocol"} {
-						if !strings.Contains(step.Run, `run "$RUNNER_TEMP/test-timings" `+label+` -- go test`) {
-							t.Errorf("%s timing capture lost", label)
-						}
-					}
-				case "Summarize test timings":
-					if step.If != "always()" || !strings.Contains(step.Run, `report "$RUNNER_TEMP/test-timings" unit integration pi-protocol >> "$GITHUB_STEP_SUMMARY"`) {
-						t.Error("timing summary must retain all captures even after failure")
-					}
-				case "Upload test timings":
-					if step.If != "always()" || !strings.HasPrefix(step.Uses, "actions/upload-artifact@") || step.With["name"] != "check-test-timings" || step.With["path"] != "${{ runner.temp }}/test-timings/" || step.With["retention-days"] != "7" {
-						t.Error("timing artifacts must retain the capture directory even after failure")
+				captured = append(captured, label)
+			}
+			if _, labels, found := strings.Cut(step.Run, `report "$RUNNER_TEMP/test-timings" `); found {
+				reported, _, _ = strings.Cut(labels, ` >> "$GITHUB_STEP_SUMMARY"`)
+				if step.If != "always()" {
+					t.Error("timing summary must run even after a failure")
+				}
+			}
+			if strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+				uploaded = step.If == "always()" && step.With["name"] == "check-test-timings" && step.With["path"] == "${{ runner.temp }}/test-timings/" && step.With["retention-days"] == "7"
+			}
+		}
+	}
+	if len(captured) == 0 || reported != strings.Join(captured, " ") {
+		t.Errorf("timing summary reports %q, but the job captures %v", reported, captured)
+	}
+	if !uploaded {
+		t.Error("timing artifacts must retain the capture directory even after failure")
+	}
+}
+
+// Every package with integration tests runs them in one job, and docker-check repeats no package without them.
+func TestCIRunsTheIntegrationTestsOfEveryPackage(t *testing.T) {
+	// postgres-scenarios and microsandbox run these two.
+	elsewhere := []string{"internal/runtime/microsandbox", "internal/scenario/configurabletarget"}
+	root := repositoryRoot(t)
+	want := map[string]bool{}
+	for _, directory := range []string{"agent", "cmd", "internal", "scripts"} {
+		if err := filepath.WalkDir(filepath.Join(root, directory), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || !strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			source, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if integrationTests.Match(source) {
+				pkg, err := filepath.Rel(root, filepath.Dir(path))
+				if err != nil {
+					return err
+				}
+				want[filepath.ToSlash(pkg)] = true
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pkg := range elsewhere {
+		if !want[pkg] {
+			t.Errorf("%s has no integration tests", pkg)
+		}
+		delete(want, pkg)
+	}
+	got := map[string]bool{}
+	for _, step := range readCIJobs(t)["docker-check"].Steps {
+		for line := range strings.Lines(step.Run) {
+			if _, arguments, found := strings.Cut(line, " go test "); found && strings.Contains(arguments, " -tags=integration ") {
+				// TestCISplitsTheStoreTestsWithOnePattern checks how the store's tests are divided.
+				if selection := storeSelection.ReplaceAllString(arguments, ""); strings.Contains(selection, " -run") || strings.Contains(selection, " -skip") {
+					t.Errorf("docker-check must run every integration test, not a selection: %s", line)
+				}
+				for _, argument := range strings.Fields(arguments) {
+					if pkg, isPackage := strings.CutPrefix(argument, "./"); isPackage {
+						got[pkg] = true
 					}
 				}
 			}
 		}
 	}
-	if !reflect.DeepEqual(found, wantSteps) {
-		t.Errorf("Docker timing steps = %v, want %v in that order", found, wantSteps)
+	if !maps.Equal(got, want) {
+		t.Errorf("docker-check runs the integration tests of %v, want %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+}
+
+var storeSelection = regexp.MustCompile(` -(run|skip) "\$STORE_CONTAINER_TESTS"`)
+
+var integrationTests = regexp.MustCompile(`(?m)^//go:build (.* )?integration\b`)
+
+// No condition may skip a test, and no step may hide its failure.
+func TestCIAlwaysRunsTheTestsOfAJob(t *testing.T) {
+	found := 0
+	for name, job := range readCIJobs(t) {
+		for _, step := range job.Steps {
+			if !strings.Contains(step.Run, "go test ") && !strings.Contains(step.Run, "sh scripts/test-") && !strings.Contains(step.Run, "mise run test-") {
+				continue
+			}
+			found++
+			if step.If != "" || step.ContinueOnError != "" {
+				t.Errorf("%s: step %q runs tests only if %q, with continue-on-error %q", name, step.Name, step.If, step.ContinueOnError)
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("found no step with tests")
+	}
+}
+
+// Later steps use what the background steps leave, such as images, timings, and Go packages, so a step must wait for each of them.
+func TestCIWaitsForEveryBackgroundStep(t *testing.T) {
+	background := 0
+	for name, job := range readCIJobs(t) {
+		running := map[string]bool{}
+		for _, step := range job.Steps {
+			if step.Background {
+				background++
+				if step.ID == "" || running[step.ID] {
+					t.Errorf("%s: background step %q needs an id of its own", name, step.Name)
+				}
+				running[step.ID] = true
+			}
+			if (step.Background || len(step.Wait) > 0) && step.ContinueOnError != "" {
+				t.Errorf("%s: step %q must not hide a failure", name, step.Name)
+			}
+			for _, id := range step.Wait {
+				if !running[id] {
+					t.Errorf("%s: step %q waits for %q, which is not running", name, step.Name, id)
+				}
+				delete(running, id)
+			}
+			if len(running) > 0 && strings.HasPrefix(step.Name, "Pack ") {
+				t.Errorf("%s: %q packs files that %v may still write", name, step.Name, running)
+			}
+		}
+		if len(running) > 0 {
+			t.Errorf("%s: no step waits for %v", name, running)
+		}
+	}
+	if background == 0 {
+		t.Error("found no background step")
+	}
+}
+
+// The development image runs every unit test, and docker-check only those that skip there.
+func TestCIRunsTheUnitTestsOnce(t *testing.T) {
+	const skipped = "TestDefaultSnapshotResolvesFilesRefAndRejectsReftable"
+	requireTests(t, "internal/workspace", []string{skipped})
+	suites, named := 0, 0
+	for name, job := range readCIJobs(t) {
+		for _, step := range job.Steps {
+			if name == "development-qualification" {
+				suites += strings.Count(step.Run, "sh scripts/test-development-image-unit.sh")
+			}
+			if name == "docker-check" {
+				named += strings.Count(step.Run, "go test -race -count=1 -run '^"+skipped+"$' ./internal/workspace\n")
+				for line := range strings.Lines(step.Run) {
+					if strings.Contains(line, "go test ") && strings.Contains(line, " ./...") || strings.Contains(line, "scripts/go-test.sh") {
+						t.Errorf("step %q runs the unit tests again", step.Name)
+					}
+				}
+			}
+		}
+	}
+	if suites != 1 || named != 1 {
+		t.Errorf("found %d unit suites and %d runs of %s, want one each", suites, named, skipped)
+	}
+}
+
+// The store tests that start Runtime Processes run with the container tests, and all others with the database tests.
+func TestCISplitsTheStoreTestsWithOnePattern(t *testing.T) {
+	job := readCIJobs(t)["docker-check"]
+	names, ok := strings.CutPrefix(job.Env["STORE_CONTAINER_TESTS"], "^(")
+	names, closed := strings.CutSuffix(names, ")$")
+	if !ok || !closed {
+		t.Fatalf("STORE_CONTAINER_TESTS = %q, want ^(Name|...)$", job.Env["STORE_CONTAINER_TESTS"])
+	}
+	requireTests(t, "internal/store", strings.Split(names, "|"))
+	selected, skipped := 0, 0
+	for _, step := range job.Steps {
+		for _, line := range strings.Split(step.Run, "\n") {
+			if !strings.Contains(line, "go test ") || !strings.HasSuffix(line, " ./internal/store") && !strings.Contains(line, " ./internal/store ") {
+				continue
+			}
+			switch {
+			case strings.Contains(line, ` -run "$STORE_CONTAINER_TESTS" `) && !step.Background:
+				selected++
+			case strings.Contains(line, ` -skip "$STORE_CONTAINER_TESTS" `):
+				skipped++
+			default:
+				t.Errorf("step %q must select or skip STORE_CONTAINER_TESTS: %s", step.Name, line)
+			}
+		}
+	}
+	if selected != 1 || skipped != 1 {
+		t.Errorf("the store tests run %d times with STORE_CONTAINER_TESTS and %d times without, want once each", selected, skipped)
+	}
+}
+
+// Omnigrex recovers every Runtime Process on its Docker host, so commands that start them would remove each other's containers side by side.
+func TestCIRunsTheContainerTestsOneAfterAnother(t *testing.T) {
+	job := readCIJobs(t)["docker-check"]
+	for _, command := range []string{
+		" ./internal/runtime/docker ",
+		" -run \"$STORE_CONTAINER_TESTS\" ./internal/store ",
+		" ./internal/runtime/pi ",
+		" sh scripts/test-pi-workflow.sh ",
+		" sh scripts/test-pi-upgrade.sh ",
+		" sh scripts/test-pi-bundle-requalification.sh ",
+		" sh scripts/test-pi-deployment.sh ",
+	} {
+		runs := 0
+		for _, step := range job.Steps {
+			found := strings.Count(strings.ReplaceAll(step.Run+"\n", "\n", " \n"), command)
+			runs += found
+			if found > 0 && step.Background {
+				t.Errorf("step %q must not run %q in the background", step.Name, strings.TrimSpace(command))
+			}
+		}
+		if runs != 1 {
+			t.Errorf("docker-check runs %q %d times, want once", strings.TrimSpace(command), runs)
+		}
 	}
 }
 
