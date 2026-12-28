@@ -395,6 +395,7 @@ func TestWorkspaceCaptureLocksInTheOrderOfTheTurnsHeartbeat(t *testing.T) {
 		heartbeatOnly     bool
 	}{
 		{"jobs", "id", lease.JobLease.ID, true},
+		{"job_attempts", "job_id", lease.JobLease.ID, true},
 		{"agent_participants", "id", key.AssignmentID, false},
 		{"agent_sessions", "id", key.AgentSessionID, false},
 		{"agent_turns", "id", key.AgentTurnID, false},
