@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { answer, expect, expectTables, type Schemas, test } from './api';
 import { navigation, openMenu } from './appShell';
 import { linesSeen, placesOf, withoutRoles } from './reading';
@@ -70,6 +70,14 @@ async function told(page: Page, what: string, inCards: boolean): Promise<Record<
   }, inCards);
 }
 
+/** On how many lines the text of locator stands. */
+const linesOf = (locator: Locator) =>
+  locator.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return new Set([...range.getClientRects()].map(({ top }) => top)).size;
+  });
+
 const figures = (first: number, cost: string) => ({
   'Estimated cost': cost,
   'Input tokens': `${first}`,
@@ -122,7 +130,7 @@ test('on a phone a repository stands whole right below the title, also beside a 
   const repository = 'acme/documentation';
   const work_items = [{ reference: 'W-1', title: 'Add the greeting', usage: mixed }];
   await answer(page, { usage: [{ repository, usage: mixed, work_items }] });
-  for (const width of [320, 390]) {
+  for (const width of [320, 340, 350, 360, 375, 390, 430]) {
     await page.setViewportSize({ ...phone, width });
     await page.goto('/usage');
     const row = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'W-1' }) });
@@ -132,16 +140,69 @@ test('on a phone a repository stands whole right below the title, also beside a 
     const gap = (below?.top ?? Number.NaN) - (title?.bottom ?? Number.NaN);
     expect(Math.abs(gap), `between title and repository at ${width}`).toBeLessThanOrEqual(2);
     for (const name of await page.getByText(repository).all()) {
-      // A word that is broken has a part on each line.
-      const parts = await name.evaluate((element) => {
-        const range = document.createRange();
-        const last = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).lastChild();
-        const text = last?.textContent ?? '';
-        range.setStart(last ?? element, text.indexOf('documentation'));
-        range.setEnd(last ?? element, text.length);
-        return range.getClientRects().length;
-      });
-      expect(parts, `the lines of "documentation" at ${width}`).toBe(1);
+      expect(await linesOf(name), `the lines of "${repository}" at ${width}`).toBe(1);
+    }
+  }
+});
+
+test('nothing in the list runs over a cost or its card, however long a word or a cost is', async ({ page }) => {
+  test.slow();
+  const model = 'local/a-small-model-with-a-long-name-2026-12-25';
+  const large = { ...mixed, cost: '1234567.8', models: [{ ...priced, cost: '1234567.8' }, counted(model, 200)] };
+  const titles = [
+    'Fix a typo',
+    'Document OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT',
+    'Fix TestCoordinatorRepeatsInterruptedPublicationOnce',
+    `Look at https://docs.example/${'a_long_path/'.repeat(8)}index.html`,
+  ];
+  const usages = [only(priced), large, mixed];
+  await answer(page, {
+    usage: ['some-organisation/documentation_and_websites', 'acme/docs'].map((repository, first) => ({
+      repository,
+      usage: large,
+      work_items: titles.flatMap((title, second) =>
+        usages.map((usage, third) => ({ reference: `W-${first}${second}${third}`, title, usage })),
+      ),
+    })),
+  });
+  await page.goto('/usage');
+  await expect(page.getByRole('row').filter({ hasText: 'W-132' })).toBeVisible();
+  for (const size of ['16px', '24px']) {
+    for (let width = 320; width <= 1440; width += 30) {
+      await page.setViewportSize({ width, height: 900 });
+      const found = await page.evaluate((size) => {
+        document.documentElement.style.fontSize = size;
+        const textsOf = (cell: Element) => {
+          const rects: DOMRect[] = [];
+          const nodes = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+          for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+            const range = document.createRange();
+            range.selectNode(node);
+            rects.push(...range.getClientRects());
+          }
+          return rects;
+        };
+        const wrong = [...document.querySelectorAll('main tbody tr')].flatMap((row) => {
+          const card = row.getBoundingClientRect();
+          const cells = [...row.children].map(textsOf);
+          const cost = cells.pop() ?? [];
+          const beyond = [...cells.flat(), ...cost].some(({ left, right }) => left < card.left || right > card.right);
+          const over = cells
+            .flat()
+            .some((text) =>
+              cost.some(
+                (one) =>
+                  text.left < one.right - 0.5 &&
+                  one.left < text.right - 0.5 &&
+                  text.top < one.bottom - 4 &&
+                  one.top < text.bottom - 4,
+              ),
+            );
+          return beyond || over ? [`${row.textContent} ${beyond ? 'leaves its card' : 'runs over the cost'}`] : [];
+        });
+        return { wrong, wider: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+      }, size);
+      expect(found, `at ${width} with a font of ${size}`).toEqual({ wrong: [], wider: 0 });
     }
   }
 });

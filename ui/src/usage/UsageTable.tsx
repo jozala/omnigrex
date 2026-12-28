@@ -33,10 +33,9 @@ export function UsageTable({ of, rows, tokens }: Props) {
     'border-b border-border px-4 last:border-b-0 md:px-5',
     tokens
       ? 'grid gap-1 py-3.5 @5xl:table-row'
-      : // The cost leaves room for the longest word of the name and the repository, down to the width of an amount.
-        'grid grid-cols-1 items-center justify-between gap-x-4 py-3 wrap-break-word @2xs:grid-cols-[minmax(auto,calc(100%-6.5rem))_fit-content(50%)]',
+      : 'grid items-center gap-x-4 py-3 @xs:grid-cols-[minmax(0,1fr)_fit-content(35%)]',
     // What a cost of many lines needs more goes below the repository, and not between it and the name.
-    !tokens && repositories && '@2xs:grid-rows-[auto_1fr]',
+    !tokens && repositories && '@xs:grid-rows-[auto_1fr]',
   );
   const table = '@5xl:table-cell @5xl:px-4 @5xl:py-3.5 @5xl:align-top';
   const name = cn('text-start font-semibold', tokens && ['min-w-0', table, '@5xl:min-w-56']);
@@ -47,7 +46,7 @@ export function UsageTable({ of, rows, tokens }: Props) {
         table,
       )
     : '';
-  const figure = cn(value, 'tabular-nums', tokens ? 'text-end' : 'wrap-anywhere @2xs:text-end');
+  const figure = cn(value, 'tabular-nums', tokens ? 'text-end' : '@xs:text-end');
   return (
     <div className={cn('@container min-w-0 rounded-lg border border-border bg-card', !tokens && 'max-w-3xl')}>
       <table role="table" className={cn('block', tokens && '@5xl:table @5xl:w-full')}>
@@ -93,8 +92,8 @@ export function UsageTable({ of, rows, tokens }: Props) {
                 className={cn(
                   figure,
                   'font-semibold',
-                  !tokens && '@2xs:col-start-2 @2xs:row-start-1',
-                  !tokens && repositories && '@2xs:row-span-2',
+                  !tokens && '@xs:col-start-2 @xs:row-start-1',
+                  !tokens && repositories && '@xs:row-span-2',
                 )}
               >
                 <span className="ms-auto min-w-0">
