@@ -21,14 +21,24 @@ if [ "$turn" = 1 ]; then
 else
   # A fresh VM can use the same Participant's cache without any module source.
   GOPROXY=off go mod download
-  # Containers with a memory limit must still start after a nested build.
-  printf 'FROM %s\nRUN true\n' "$busybox" | docker build --tag development-nested-build -
+  # A step of a nested build reaches the network, and a container with a memory
+  # limit still starts after the build (decision 0028).
+  printf 'FROM %s\nRUN for try in 1 2 3; do wget -T 20 -O /dev/null http://deb.debian.org/debian/dists/bookworm/Release && exit; done; exit 1\n' "$busybox" |
+    docker build --tag development-nested-build -
+  docker run --rm --memory 64m development-nested-build sh -ec 'test "$(cat /sys/fs/cgroup/memory.max)" = 67108864'
   # PostgreSQL, several containers at once within the PID budget, and retained state on the guest disk.
-  if sh scripts/go-test.sh -p 1 -race -tags=integration -count=1 -timeout 10m -v \
-    -run '^(TestExecutionOrphanCleanupPreservesLegitimateProfileReservation|TestRepositoryRuntimeContractIsCommittedAtomicallyAndImmutable|TestRetainedStateCollectionKeepsNeighborProtectedAndReadinessAvailable)$' ./internal/store; then
-    :
-  else
-    status=$?
+  store_tests='TestExecutionOrphanCleanupPreservesLegitimateProfileReservation TestRepositoryRuntimeContractIsCommittedAtomicallyAndImmutable TestRetainedStateCollectionKeepsNeighborProtectedAndReadinessAvailable'
+  store_log="$(mktemp)"
+  status=0
+  sh scripts/go-test.sh -p 1 -race -tags=integration -count=1 -timeout 5m -v \
+    -run "^($(echo "$store_tests" | tr ' ' '|'))\$" ./internal/store > "$store_log" 2>&1 || status=$?
+  cat "$store_log"
+  # go test also succeeds when a name matches nothing or a test skips itself.
+  for name in $store_tests; do
+    grep -q "^--- PASS: $name " "$store_log" || { echo "$name did not pass" >&2; status=1; }
+  done
+  rm "$store_log"
+  if [ "$status" -ne 0 ]; then
     for name in pids.current pids.max pids.events; do
       printf 'workload %s:\n' "$name" >&2
       cat "/sys/fs/cgroup/microsandbox-workload/$name" >&2 || true

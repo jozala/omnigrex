@@ -25,6 +25,7 @@ Using the published image checks the exact program of the release and saves its 
 ## Consequences
 
 A product test that fails only inside a microVM is no longer found before a release candidate.
+CI no longer runs `go vet`, `deadcode`, the UI checks, or a build of the Pi image with the tools of the development image; its other jobs run them with their own tools.
 A new capability of the development environment needs its own check in `scripts/qualify-development-guest.sh`.
 
 ## Links

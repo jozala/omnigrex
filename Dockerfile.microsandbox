@@ -91,8 +91,6 @@ FROM runtime AS development-qualification
 COPY --from=test-build /out/microsandbox.test /usr/local/bin/microsandbox.test
 ENV HOME=/tmp OMNIGREX_MICROSANDBOX_INTEGRATION=1
 COPY . /fixtures/development
-# The normal context excludes docs; qualification checks public docs and examples.
-COPY --from=development-docs / /fixtures/development/docs/
 ENTRYPOINT ["/usr/local/bin/microsandbox.test"]
 
 FROM runtime AS pi-qualification

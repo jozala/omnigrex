@@ -166,7 +166,25 @@ func TestCINonCodeQualificationRunsExistingTests(t *testing.T) {
 	if pattern == nil {
 		t.Fatal("missing named integration tests")
 	}
-	sources, err := filepath.Glob(filepath.Join(repositoryRoot(t), "internal/deployment/*_test.go"))
+	requireTests(t, "internal/deployment", strings.Split(pattern[1], "|"))
+}
+
+func TestDevelopmentSmokeRunsExistingStoreTests(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join(repositoryRoot(t), "scripts/qualify-development-guest.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := regexp.MustCompile(`store_tests='([^']+)'`).FindSubmatch(script)
+	if names == nil {
+		t.Fatal("missing named store tests")
+	}
+	requireTests(t, "internal/store", strings.Fields(string(names[1])))
+}
+
+// requireTests fails for each name that is no test of the package directory.
+func requireTests(t *testing.T, directory string, names []string) {
+	t.Helper()
+	sources, err := filepath.Glob(filepath.Join(repositoryRoot(t), directory, "*_test.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,9 +196,9 @@ func TestCINonCodeQualificationRunsExistingTests(t *testing.T) {
 		}
 		code.Write(data)
 	}
-	for _, name := range strings.Split(pattern[1], "|") {
+	for _, name := range names {
 		if !strings.Contains(code.String(), "func "+name+"(t *testing.T)") {
-			t.Errorf("non-code qualification names missing test %s", name)
+			t.Errorf("CI names the missing test %s of %s", name, directory)
 		}
 	}
 }

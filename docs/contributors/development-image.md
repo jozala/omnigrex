@@ -67,7 +67,8 @@ The `development-smoke-microsandbox` job starts the image in two fresh microVMs 
 It checks what only this environment can show:
 
 - Go modules resolve from the image alone, and then from the Participant's cache alone.
-- Nested Compose networking, volumes, and cleanup work, and a container with a memory limit starts after a nested image build.
+- Nested Compose networking, volumes, and cleanup work.
+- A step of a nested image build reaches the network, and a container with a memory limit starts after that build.
 - A few race-enabled tests pass that need file modes on the native guest disk, PostgreSQL, or several containers at once within the PID budget.
 - The Pi Session continues in the second microVM, nested background containers end with it, and Pi initializes against the diagnostic MCP server.
 
