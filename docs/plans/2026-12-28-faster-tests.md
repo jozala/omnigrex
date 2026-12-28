@@ -1,0 +1,85 @@
+# Faster and better tests
+
+Status: proposed, waiting for the approval of Mariusz.
+
+## Goal
+
+- A Pull Request gets a green `check` in under 15 minutes from the push.
+- `main` reaches `release-candidate` in under 30 minutes from the push.
+- Both hold for typical runs, not only for the best one.
+- No behavior loses its test, and no production behavior changes.
+
+## Approved record
+
+Round 1 was answered on 2026-12-28.
+The questions are shortened here, and the answers are copied as given.
+
+| Question | Recommendation | Answer of Mariusz |
+| --- | --- | --- |
+| Q1 Target | PR about 20 minutes from push to a green `check`; `main` under 30 minutes from push to `release-candidate`; typical runs | "Yes, but PR under 15 minutes since it is already ~34mins." |
+| Q2 `development-smoke-microsandbox` stops rerunning the whole suite and checks that the published image starts in a microVM, Docker and Compose work inside it, Go modules resolve offline, caches and the Pi Session survive into a second Turn, and a small set of race and database tests pass | Yes | "Yes" |
+| Q3 Deleting tests without asking | Only when another test checks the same behavior and coverage does not drop; low-value tests go on a list | "Both same behaviour already covered and low-value as long as these are confirmed by both agents reviewing the change." |
+| Q4 Scenarios in memory and on PostgreSQL | Keep both, and measure what each run catches | "yes" |
+| Q5 Number of jobs | At most 6 heavy jobs per run, after using the 4 CPUs of each machine; cancel outdated PR runs, never runs on `main` | "yes, but I'd prefer other improvements first that will also work without paralellizing this way" |
+| Q6 Caches | Go and Docker builds, written only by `main`, read by PRs; jobs that publish or qualify a release stay uncached | "yes" |
+| Q7 What waits for a decision | Production behavior, removing a check from the required gate beyond Q2, contradicting a decision record beyond Q2, repository settings, raising a time limit | "yes, but you can use KVM host for testing if useful. Just take into account I run the omnigrex installation there and do not remove/destroy it." |
+| Q8 Pull Requests and merging | Open draft PRs without asking, and squash-merge when CI is green and neither reviewer has an important finding left; risky PRs stay drafts | "yes, you can open and merge PRs without asking when CI and both reviews pass" |
+
+Reviews: "When there are findings in the reviews you should fix important ones and ask for another review. You should repeat that up to 8 rounds. If there is still no agreement - you should ask me."
+Each change is reviewed by one Claude subagent and one OpenCode agent on GPT-6.1 Sol, started through Orca.
+
+## Measurements
+
+The baseline is CI on 2026-12-27 and 2026-12-28, after #377.
+The profile sampled the CPU of a 4-CPU GitHub runner in every phase of the two longest jobs.
+
+| Job | Minutes now | CPU work with all 4 CPUs busy | Average CPU use |
+| --- | ---: | ---: | ---: |
+| `docker-check` | 26-34 | 15.9 | 46% |
+| `microsandbox` | 26-34 | 9.0 | 29% |
+| `development-qualification` | 12-16 | not measured | not measured |
+| `postgres-scenarios`, each half | 9-12 | not measured | not measured |
+| `publish` (`main`) | 5-8 | not measured | not measured |
+| `development-smoke-microsandbox` (`main`) | 39-67, failed in 4 of its last 5 finished runs | not measured | not measured |
+
+| Experiment | Result |
+| --- | --- |
+| `internal/store` with 4 tests in parallel on GitHub | 159 s, against 315 s in the earlier CI run; the only failing test needed an image that the experiment had not built |
+| The same with 8 and 16 | 180 s and 232 s, and three more tests fail at 16 |
+| Pi Workflow and recovery cases on microVMs, 4 at once | All 25 cases pass; the job takes 7.2 minutes against 16.4 one by one |
+| The same on Docker | Fails: the startup reconciler of one case removes the containers of the others, because every case has its own database |
+| Importing the Pi image once per run instead of twice per case | No measurable gain; dropped |
+
+Other facts that the plan uses:
+
+- 274 unit tests of seven packages run again in the integration step (51 s).
+- The integration step creates 737 databases, and migrating a fresh one takes about 0.25 s.
+- The browser suite uses 2 workers for 2.7 minutes at 28% CPU.
+- The patched microVM agent compiles from pinned sources in every job that builds the microVM image, for 3 to 5 minutes.
+- The unit suite runs in full in `docker-check` and again in `development-qualification`.
+
+## Slices
+
+Each slice is one Pull Request, and each records its time before and after.
+
+1. **Development smoke on `main`.** Replace the two full suites with the checks of Q2, build the qualification image from the published runtime image, and run the smoke beside the deployment smokes. `release-candidate` still needs all of them.
+2. **Store and integration tests.** Run `internal/store` with 4 tests in parallel, with its conformance subtests, enforce it with a test as the scenarios do, and stop running the 274 unit tests twice. Measure the other packages before changing `-parallel 8` in `mise.toml`.
+3. **Pi cases.** Run the microVM cases 4 at once. On Docker, run in parallel only the cases that no reconciler can disturb, and keep the recovery cases alone on the daemon.
+4. **Slow and flaky tests.** Share one `go list` result between the dependency tests, replace fixed waits, use 4 browser workers, and fix the tests that failed without a cause in the change under test.
+5. **Caches and outdated runs.** Add the caches of Q6 and cancel outdated runs of Pull Requests.
+6. **`microsandbox` job.** Run its independent phases side by side within the memory and CPU of the runner.
+7. **`docker-check` job.** Run phases that mostly wait beside phases that mostly compute, and apply the answer to Q9.
+8. **Publication.** Build the three images in parallel.
+9. **Test quality.** Compare coverage per test, and remove duplicate and low-value tests that both reviewers confirm.
+10. **Close.** Measure at least 5 Pull Request runs and 3 `main` runs, update the guides and decision records, and delete the experiment branches.
+
+A sixth job is the last resort, if the target is still missed after slice 9.
+
+## Expected result
+
+These are estimates from the measurements, not promises.
+
+| Path | Now | Expected |
+| --- | ---: | ---: |
+| Pull Request | 31-34 min | 12-15 min |
+| `main` to `release-candidate` | about 90 min or more | 25-30 min |
