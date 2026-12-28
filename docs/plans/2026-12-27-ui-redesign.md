@@ -61,12 +61,12 @@ It has three layers, and a page uses the highest one that fits.
 | Component | Shows |
 | --- | --- |
 | `AppShell` | Sidebar with Home and its count, Usage, New Work Item, and the person; a top bar with a menu on a phone |
-| `StateMark` | A state of a Work Item or the outcome of a Stage, always as an icon with words |
+| `StateMark` | A state of a Work Item, always as an icon with words |
+| `OutcomeMark` | The outcome of a Stage, always as an icon with words |
 | `StageStrip` | The Stages so far (RD-8, RD-13) |
 | `NeedsYou` | What a person has to do, as a row on Home and as the panel of a Work Item |
-| `Report` | Markdown of an agent, shortened until a person opens it |
+| `Disclosure` | A name with the beginning of its contents, such as the report of an agent, until a person opens it |
 | `ExternalLink` | A link that leaves Omnigrex, with its icon (RD-10) |
-| `Facts` | Names and values of the side column |
 
 A filled blue button does something, such as "Send answer", and a form has at most one; a white button leads somewhere or does something of less weight.
 A colour never tells something alone, text has a contrast of at least 4.5 to 1 in both modes, and a control on a phone is at least 44 pixels high.

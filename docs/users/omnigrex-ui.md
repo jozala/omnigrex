@@ -92,7 +92,8 @@ Below that, from top to bottom:
   **Edit** in the opened description changes the title and the description.
 - **Timeline**: what people and agents said and did, by Attempt and the oldest first.
   Each run of a Stage is one entry with the beginning of what the agent reported; click it to read everything.
-  **Jump to latest** leads to the end.
+  **Jump to latest** leads to what happened last, and opens it when it is the report of a Stage.
+  A Stage stands where it started, so a question that it asked and your answer come after it.
   Questions are answered here, and **Amend** corrects something that you told an agent.
 - **Write**: a comment or an [instruction](clarification.md#give-an-instruction).
 - **Give a Review**: approves the Change Proposal, requests changes, or only comments, also on single lines.
