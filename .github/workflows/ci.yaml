@@ -143,15 +143,27 @@ jobs:
         run: |
           docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/pi:1.10.0 .
           docker build --file agent/pi/diagnostic/Dockerfile --tag omnigrex/pi-diagnostic:step09 .
+
+      - name: Build the images of the Pi and deployment tests
+        id: images
+        background: true
+        run: |
           docker build --tag omnigrex/orchestrator:dev .
           test "$(docker image inspect --format '{{.Config.User}}' omnigrex/orchestrator:dev)" = "10001:10001"
+          OMNIGREX_PI_BACKEND=docker sh scripts/build-pi-workflow-images.sh
 
-      # Omnigrex recovers every Runtime Process on its Docker host, so these commands must stay one after another.
+      # Omnigrex recovers every Runtime Process on its Docker host, so the commands of the next two test steps must stay one after another.
       - name: Run the container tests
         run: |
           "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" containers -- go test -race -tags=integration -timeout 30m -count=1 -json ./internal/runtime/docker
           "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" store-containers -- go test -race -tags=integration -timeout 30m -count=1 -json -run "$STORE_CONTAINER_TESTS" ./internal/store
           OMNIGREX_PI_PROTOCOL_INTEGRATION=1 OMNIGREX_PI_BACKEND=docker "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" pi-protocol -- go test -race -tags=integration -timeout 15m -count=1 -json ./internal/runtime/pi
+
+      - name: Wait for the images
+        wait: [images]
+
+      - name: Run the Pi and deployment tests
+        run: |
           OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' sh scripts/test-pi-workflow.sh
           OMNIGREX_PI_UPGRADE_MODE=bundle OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-upgrade.sh
           OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-bundle-requalification.sh

@@ -15,6 +15,7 @@ import (
 )
 
 func TestSelectedAndRetainedPiBundleResources(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	bundle, err := piresources.SelectedBundle("linux", "amd64")
