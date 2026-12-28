@@ -111,6 +111,29 @@ func TestCIJobsDownstreamOfConditionalJobsRequireTheirNeedsExplicitly(t *testing
 	}
 }
 
+// Only Pull Requests share a concurrency group: a run on main publishes images, so a newer push must never cancel it.
+func TestCICancelsOnlyOutdatedPullRequestRuns(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repositoryRoot(t), ".github/workflows/ci.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Concurrency struct {
+			Group            string `yaml:"group"`
+			CancelInProgress string `yaml:"cancel-in-progress"`
+		} `yaml:"concurrency"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := workflow.Concurrency.Group, "ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"; got != want {
+		t.Errorf("concurrency group = %q, want %q", got, want)
+	}
+	if got := workflow.Concurrency.CancelInProgress; got != "true" {
+		t.Errorf("cancel-in-progress = %q, want true", got)
+	}
+}
+
 func TestCIQualificationDependencies(t *testing.T) {
 	jobs := readCIJobs(t)
 	if job := jobs["changes"]; len(ciNeeds(t, job)) != 0 || job.If != "" {

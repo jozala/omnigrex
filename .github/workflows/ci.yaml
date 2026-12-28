@@ -24,6 +24,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a Pull Request replaces its running checks. Every other run has a group of its own, so it always finishes.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     runs-on: ubuntu-latest
