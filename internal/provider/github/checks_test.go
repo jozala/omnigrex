@@ -319,7 +319,7 @@ func TestEvaluateFailurePrecedesUnrelatedIncompleteEvidence(t *testing.T) {
 // a newer rerun of that producer supersedes it.
 func TestEvaluateSuccessExclusionsAndCollisions(t *testing.T) {
 	inventory := githubapi.CIInventory{Availability: githubapi.CIAvailable, Requirements: []githubapi.CIRequirement{{Context: "build"}}}
-	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge"}
+	mapping := githubapi.CITargetMapping{State: "verified", ReviewedHead: "head", TestMergeSHA: "merge", BaseSHA: "live-base", TestMergeBaseSHA: "ancestor-base"}
 	started := githubprovider.Window{Started: epoch.Add(-time.Minute), Deadline: epoch.Add(2 * time.Hour), Grace: githubprovider.RegistrationGrace}
 	for _, conclusion := range []string{"success", "neutral", "skipped"} {
 		t.Run(conclusion, func(t *testing.T) {

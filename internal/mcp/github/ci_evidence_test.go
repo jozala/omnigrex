@@ -18,6 +18,7 @@ import (
 )
 
 const evidenceMerge = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const evidenceTip = "cccccccccccccccccccccccccccccccccccccccc"
 const evidenceBase = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 // The real API client and backend are used, not observer-only mocks.
@@ -68,7 +69,16 @@ func evidenceBackend(t *testing.T) (*mcpgithub.Provider, mcp.ToolScope, *atomic.
 			if mode.Load() == 2 {
 				base = evidenceMerge
 			}
+			if mode.Load() >= 15 {
+				base = evidenceTip
+			}
 			fmt.Fprintf(w, `{"name":"main","protected":true,"commit":{"sha":%q}}`, base)
+		case r.URL.Path == root+"/compare/"+evidenceBase+"..."+evidenceTip:
+			if mode.Load() != 15 && mode.Load() != 17 {
+				http.Error(w, "private upstream body", 403)
+				return
+			}
+			fmt.Fprintf(w, `{"status":"ahead","ahead_by":1,"behind_by":0,"total_commits":1,"base_commit":{"sha":%q},"merge_base_commit":{"sha":%q}}`, evidenceBase, evidenceBase)
 		case r.URL.Path == root+"/branches/main/protection":
 			fmt.Fprint(w, `{"required_status_checks":{"contexts":["build","missing"],"checks":[{"context":"build","app_id":7},{"context":"missing","app_id":7}]}}`)
 		case r.URL.Path == root+"/rules/branches/main":
@@ -100,7 +110,11 @@ func evidenceBackend(t *testing.T) (*mcpgithub.Provider, mcp.ToolScope, *atomic.
 			}
 			fmt.Fprintf(w, `[{"id":%d,"node_id":"CS_1","context":"build","state":"failure","url":"https://api.github.test/repos/acme/widgets/statuses/%s","created_at":"2026-10-06T10:00:00Z","updated_at":"2026-10-06T10:00:00Z"}]`, id, head)
 		case r.URL.Path == root+"/check-runs/501":
-			fmt.Fprintf(w, `{"id":501,"node_id":"CR_501","name":"build","head_sha":%q,"app":{"id":7},"status":"queued","html_url":"https://github.test/check/501","output":{"summary":"pending test merge"}}`, evidenceMerge)
+			summary := "pending test merge"
+			if mode.Load() == 15 {
+				summary = strings.Repeat("ancestor diagnostic\n", 2000)
+			}
+			fmt.Fprintf(w, `{"id":501,"node_id":"CR_501","name":"build","head_sha":%q,"app":{"id":7},"status":"queued","html_url":"https://github.test/check/501","output":{"summary":%q}}`, evidenceMerge, summary)
 		case r.URL.Path == root+"/check-runs/501/annotations":
 			fmt.Fprint(w, `[]`)
 		case r.URL.Path == root+"/actions/runs":
@@ -146,7 +160,7 @@ func evidenceBackend(t *testing.T) (*mcpgithub.Provider, mcp.ToolScope, *atomic.
 func writeEvidenceRun(w http.ResponseWriter, mode int64) {
 	event := "pull_request"
 	repo := 9123
-	if mode == 7 {
+	if mode == 7 || mode == 17 {
 		event = "merge_group"
 	}
 	if mode == 9 {
@@ -160,37 +174,42 @@ func writeEvidenceRun(w http.ResponseWriter, mode int64) {
 }
 
 func TestExistingCIToolsExposePolicyStatusesAndVerifiedTestMerge(t *testing.T) {
-	backend, scope, _ := evidenceBackend(t)
-	raw := ciExecute(t, backend, scope, mcp.ToolGetCheckRuns, `{}`)
-	var evidence githubapi.CIEvidencePage
-	if json.Unmarshal(raw, &evidence) != nil || evidence.Mapping.State != "verified" || evidence.Mapping.ReviewedHead != ciRegressionHead || evidence.Mapping.TestMergeSHA != evidenceMerge || len(evidence.Targets) != 2 || len(evidence.Inventory.Unresolved) != 1 {
-		t.Fatalf("evidence=%s", raw)
-	}
-	for _, target := range evidence.Targets {
-		if len(target.Observation.Statuses) != 1 || len(target.Required) != 3 || target.Required[0].State != githubapi.CIPending || target.Required[1].State != githubapi.CIUnresolved || target.Required[2].State != githubapi.CIMissing {
-			t.Fatalf("target=%+v", target)
+	backend, scope, mode := evidenceBackend(t)
+	for _, ancestor := range []bool{false, true} {
+		if ancestor {
+			mode.Store(15)
 		}
-	}
-	for _, tool := range []struct{ name, args string }{
-		{mcp.ToolGetCheckRunDiagnostics, `{"check_run_id":501}`}, {mcp.ToolListCIRuns, `{}`}, {mcp.ToolGetCIRun, `{"run_id":601}`}, {mcp.ToolGetCIJobLogs, `{"job_id":701}`}, {mcp.ToolSearchCIJobLogs, `{"job_id":701,"query":"FAIL"}`},
-	} {
-		raw := ciExecute(t, backend, scope, tool.name, tool.args)
-		if !strings.Contains(string(raw), evidenceMerge) || !strings.Contains(string(raw), `"target_mapping"`) {
-			t.Fatalf("%s=%s", tool.name, raw)
+		raw := ciExecute(t, backend, scope, mcp.ToolGetCheckRuns, `{}`)
+		var evidence githubapi.CIEvidencePage
+		if json.Unmarshal(raw, &evidence) != nil || evidence.Mapping.State != "verified" || evidence.Mapping.ReviewedHead != ciRegressionHead || evidence.Mapping.TestMergeSHA != evidenceMerge || evidence.Mapping.TestMergeBaseSHA != evidenceBase || len(evidence.Targets) != 2 || len(evidence.Inventory.Unresolved) != 1 {
+			t.Fatalf("evidence=%s", raw)
 		}
-	}
-	if mcpgithub.TurnScopeOf(scope).HeadSHA != ciRegressionHead {
-		t.Fatal("review authority changed")
-	}
-	raw = ciExecute(t, backend, scope, mcp.ToolGetPullRequest, `{}`)
-	if strings.Contains(string(raw), `"head":{"label":"","ref":"omnigrex/w-7","sha":"`+evidenceMerge) {
-		t.Fatal("merge target leaked into PR metadata")
+		for _, target := range evidence.Targets {
+			if len(target.Observation.Statuses) != 1 || len(target.Required) != 3 || target.Required[0].State != githubapi.CIPending || target.Required[1].State != githubapi.CIUnresolved || target.Required[2].State != githubapi.CIMissing {
+				t.Fatalf("target=%+v", target)
+			}
+		}
+		for _, tool := range []struct{ name, args string }{
+			{mcp.ToolGetCheckRunDiagnostics, `{"check_run_id":501}`}, {mcp.ToolListCIRuns, `{}`}, {mcp.ToolGetCIRun, `{"run_id":601}`}, {mcp.ToolGetCIJobLogs, `{"job_id":701}`}, {mcp.ToolSearchCIJobLogs, `{"job_id":701,"query":"FAIL"}`},
+		} {
+			raw := ciExecute(t, backend, scope, tool.name, tool.args)
+			if !strings.Contains(string(raw), evidenceMerge) || !strings.Contains(string(raw), `"target_mapping"`) {
+				t.Fatalf("%s=%s", tool.name, raw)
+			}
+		}
+		if mcpgithub.TurnScopeOf(scope).HeadSHA != ciRegressionHead {
+			t.Fatal("review authority changed")
+		}
+		raw = ciExecute(t, backend, scope, mcp.ToolGetPullRequest, `{}`)
+		if strings.Contains(string(raw), `"head":{"label":"","ref":"omnigrex/w-7","sha":"`+evidenceMerge) {
+			t.Fatal("merge target leaked into PR metadata")
+		}
 	}
 }
 
 func TestTestMergeAuthorityInvalidatedAcrossEveryDiagnosticPath(t *testing.T) {
 	backend, scope, mode := evidenceBackend(t)
-	for _, state := range []int64{1, 2, 3, 4, 5, 6, 11, 13} {
+	for _, state := range []int64{1, 2, 3, 4, 5, 6, 11, 13, 16} {
 		mode.Store(state)
 		for _, tool := range []struct{ name, args string }{
 			{mcp.ToolGetCheckRunDiagnostics, `{"check_run_id":501}`}, {mcp.ToolGetCIRun, `{"run_id":601}`}, {mcp.ToolGetCIJobLogs, `{"job_id":701}`}, {mcp.ToolSearchCIJobLogs, `{"job_id":701,"query":"FAIL"}`},
@@ -229,6 +248,41 @@ func TestCIReadsRejectReusedRepositoryNameWithDifferentIdentity(t *testing.T) {
 		_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool.name, Arguments: json.RawMessage(tool.args), Scope: scope, Class: mcp.ReadTool})
 		if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
 			t.Fatalf("%s accepted a different repository ID at the scoped name: %v", tool.name, err)
+		}
+	}
+}
+
+func TestAncestorMergeDoesNotAuthorizeQueueGroupDiagnostics(t *testing.T) {
+	backend, scope, mode := evidenceBackend(t)
+	mode.Store(17)
+	for _, tool := range []struct{ name, args string }{
+		{mcp.ToolGetCIRun, `{"run_id":601}`},
+		{mcp.ToolGetCIJobLogs, `{"job_id":701}`},
+		{mcp.ToolSearchCIJobLogs, `{"job_id":701,"query":"FAIL"}`},
+	} {
+		_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: tool.name, Arguments: json.RawMessage(tool.args), Scope: scope, Class: mcp.ReadTool})
+		if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
+			t.Fatalf("%s: %v", tool.name, err)
+		}
+	}
+}
+
+func TestAncestorMergeDiagnosticContinuationRequiresFreshMapping(t *testing.T) {
+	backend, scope, mode := evidenceBackend(t)
+	mode.Store(15)
+	raw := ciExecute(t, backend, scope, mcp.ToolGetCheckRunDiagnostics, `{"check_run_id":501}`)
+	var page githubapi.CheckDiagnostics
+	if err := json.Unmarshal(raw, &page); err != nil || page.NextCursor == "" {
+		t.Fatalf("missing continuation: %s (%v)", raw, err)
+	}
+	args := fmt.Sprintf(`{"check_run_id":501,"cursor":%q}`, page.NextCursor)
+	// The continuation works while fresh ancestry still authorizes the merge.
+	ciExecute(t, backend, scope, mcp.ToolGetCheckRunDiagnostics, args)
+	for _, state := range []int64{3, 16} { // replaced merge, unavailable ancestry
+		mode.Store(state)
+		_, err := mcptest.Direct(t, backend).Execute(context.Background(), mcp.Invocation{Name: mcp.ToolGetCheckRunDiagnostics, Arguments: json.RawMessage(args), Scope: scope, Class: mcp.ReadTool})
+		if err == nil || !strings.Contains(err.Error(), "scope_rejected") {
+			t.Fatalf("mode %d reused an obsolete merge cursor: %v", state, err)
 		}
 	}
 }
