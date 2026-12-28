@@ -93,8 +93,8 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
 
 ### 3.3 Page of a Work Item
 
-- **Header**: title, state, one sentence that says what goes on, such as "Waiting for CI on Pull Request #382, 4 min", and the Stage strip.
-  It names the Change Proposal only when the Work Item has one, because a Stage that publishes a plan waits for the checks of its Side Pull Request.
+- **Header**: title, state, one sentence that says what goes on, such as "Waiting for CI, 4 min", and the Stage strip.
+  It names no Pull Request, because the API does not tell whose checks a Stage waits for: those of the Change Proposal, of the Side Pull Request with a plan, or of the default branch after a merge.
   The sentence ends with "Nothing needs you now." while the Work Item is running, whether an agent works or a Stage waits, and while an answered question round waits for its agent (RD-14).
 - **Needs you**, only when a person has to act: the open question round with its form, or the Human Handoff with the whole report, the note, and Resume.
   Its heading says what to do, such as "Answer the developer", "Choose how to go on", or "Merge Pull Request #382".
@@ -150,7 +150,7 @@ The timeline leaves that text out when it ends with the report of the outcome be
 | `since` | When the active Stage started, absent when that was not recorded |
 
 A Stage waits for checks when it is a CI gate (`github_checks`), or when it publishes a plan with `merge` (`repository_publish`), because it then waits for the required checks of its Side Pull Request.
-That holds for the whole Stage, also in the short time in which it writes the plan or GitHub computes the mergeability.
+That holds for the whole Stage, also while it writes the plan or GitHub computes the mergeability.
 A `github_merge` Stage and one that publishes without `merge` have no `stage_waits`.
 `stage_waits` is absent for anything else, also when an agent works, and in a Human Handoff.
 The UI then shows the Stage and what the event stream tells about its agent, as today.

@@ -643,7 +643,7 @@ components:
           type: string
           description: >-
             checks is a Stage that waits for checks of the Code Host: one whose outcome they decide, or one that publishes a plan and merges it itself once the required checks passed.
-            It is told for the whole Stage, also in the short time in which the plan is written or the Code Host computes whether it can be merged.
+            It is told for the whole Stage, also while the plan is written or the Code Host computes whether it can be merged.
             free_agent waits until an agent takes the queued Agent Turn.
           enum: [checks, free_agent]
         since: {type: string, format: date-time, description: "When the active Stage started, also when it went on with a person's answer since, absent when the Stage started before Omnigrex recorded the time."}

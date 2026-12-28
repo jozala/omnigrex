@@ -514,7 +514,7 @@ export interface components {
         /** @description What the active Stage waits for without needing a person, absent when it waits for nothing of that kind: while an agent works, while Omnigrex holds a Turn back until its next try after a failure, and in every state but running. */
         StageWaits: {
             /**
-             * @description checks is a Stage that waits for checks of the Code Host: one whose outcome they decide, or one that publishes a plan and merges it itself once the required checks passed. It is told for the whole Stage, also in the short time in which the plan is written or the Code Host computes whether it can be merged. free_agent waits until an agent takes the queued Agent Turn.
+             * @description checks is a Stage that waits for checks of the Code Host: one whose outcome they decide, or one that publishes a plan and merges it itself once the required checks passed. It is told for the whole Stage, also while the plan is written or the Code Host computes whether it can be merged. free_agent waits until an agent takes the queued Agent Turn.
              * @enum {string}
              */
             for: "checks" | "free_agent";

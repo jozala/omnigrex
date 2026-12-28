@@ -55,7 +55,7 @@ What a commit holds on the Code Host never changes, so the provider keeps the De
 ## Amendment (2026-12-28, queued Turns)
 The API tells that a Stage waits for a free agent, which ends when an agent takes the queued Turn and not with a write to the Work Item.
 The coordinator therefore tells the stream of that claim where it binds the claimed Turn, which both bindings of the execution platform let it do after the claim is stored and before the Runtime Process is launched.
-When the platform fails between the two, the claim is not told, and an open page learns of it only with a later write to the Work Item.
+When the platform fails between the two, the claim is not told, and an open page learns of it only when it reads the Work Item again for another reason, such as a later write or a new connection to the stream.
 Whether a Turn is queued is read from the execution platform when somebody reads the Work Item.
 Recording the claim on the Work Item was rejected, because the platform knows it already, and a second record could differ from it.
 
