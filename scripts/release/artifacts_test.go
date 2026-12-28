@@ -92,7 +92,7 @@ func TestPackIncludesLicensesAndAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE"} {
+	for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE", "third-party/shadcn-ui/LICENSE"} {
 		want, err := os.ReadFile(filepath.Join("..", "..", name))
 		if err != nil {
 			t.Fatal(err)
@@ -101,7 +101,7 @@ func TestPackIncludesLicensesAndAttribution(t *testing.T) {
 			t.Errorf("payload must preserve %s verbatim", name)
 		}
 	}
-	for _, want := range []string{"4ae2317ddb22b046e26455e4f9c9b3aaaf62212d", "internal/agentinstructions/planner.md", "third-party/mattpocock-grilling/LICENSE"} {
+	for _, want := range []string{"4ae2317ddb22b046e26455e4f9c9b3aaaf62212d", "internal/agentinstructions/planner.md", "third-party/mattpocock-grilling/LICENSE", "third-party/shadcn-ui/LICENSE"} {
 		if !bytes.Contains(files["THIRD_PARTY_NOTICES.md"], []byte(want)) {
 			t.Errorf("attribution missing %q", want)
 		}
@@ -113,7 +113,7 @@ func TestPackIncludesLicensesAndAttribution(t *testing.T) {
 	}
 }
 func TestPackRejectsMissingLicenseFiles(t *testing.T) {
-	for _, missing := range []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE"} {
+	for _, missing := range []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE", "third-party/shadcn-ui/LICENSE"} {
 		t.Run(missing, func(t *testing.T) {
 			source := t.TempDir()
 			copyLicenses(t, source)
@@ -132,7 +132,7 @@ func TestPackRejectsMissingLicenseFiles(t *testing.T) {
 	}
 }
 func TestPayloadLicenseValidationAndLegacyCompatibility(t *testing.T) {
-	for _, kind := range []string{"legacy", "partial-notices", "missing-license", "tampered-license"} {
+	for _, kind := range []string{"legacy", "before-shadcn", "partial-notices", "missing-license", "tampered-license"} {
 		t.Run(kind, func(t *testing.T) {
 			dir, m := packed(t)
 			_, files, err := verify(dir)
@@ -141,10 +141,13 @@ func TestPayloadLicenseValidationAndLegacyCompatibility(t *testing.T) {
 			}
 			switch kind {
 			case "legacy":
-				for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE"} {
+				for _, name := range licenseFiles {
 					delete(m.Files, name)
 					delete(files, name)
 				}
+			case "before-shadcn":
+				delete(m.Files, "third-party/shadcn-ui/LICENSE")
+				delete(files, "third-party/shadcn-ui/LICENSE")
 			case "partial-notices":
 				delete(m.Files, "third-party/mattpocock-grilling/LICENSE")
 				delete(files, "third-party/mattpocock-grilling/LICENSE")
@@ -171,7 +174,7 @@ func TestPayloadLicenseValidationAndLegacyCompatibility(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = validatePayload(payload.Bytes(), m)
-			if kind == "legacy" {
+			if kind == "legacy" || kind == "before-shadcn" {
 				if err != nil {
 					t.Fatalf("historical payload must remain verifiable: %v", err)
 				}
@@ -187,7 +190,7 @@ func TestPackVerifyNoCheckoutCompose(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(files) != 9 || len(m.Images) != 3 || m.Images["development"] != "" {
+	if len(files) != 10 || len(m.Images) != 3 || m.Images["development"] != "" {
 		t.Fatal("unexpected product artifact set")
 	}
 	root := t.TempDir()

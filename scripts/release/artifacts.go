@@ -15,13 +15,18 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 )
 
 const repository = "jozala/omnigrex"
 
 var products = []string{"orchestrator", "orchestrator-microsandbox", "pi"}
 var deploymentFiles = []string{"compose.pi.yaml", "compose.pi-docker.yaml", "compose.pi-microsandbox.yaml", ".env.pi.example", "setup.sh"}
-var licenseFiles = []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE"}
+var licenseFiles = []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE", "third-party/shadcn-ui/LICENSE"}
+
+// Qualified payloads of earlier versions remain promotable without repacking: those from before the license files, and those
+// from before the one of shadcn/ui.
+var earlierLicenseFiles = [][]string{nil, {"LICENSE", "THIRD_PARTY_NOTICES.md", "third-party/mattpocock-grilling/LICENSE"}}
 var requiredJobs = []string{"docker-check", "development-qualification", "microsandbox", "check", "publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}
 var candidateAssets = []string{"payload.tar.gz", "candidate.json", "SHA256SUMS"}
 var releaseAssets = []string{"payload.tar.gz", "candidate.json", "SHA256SUMS", "release.json"}
@@ -212,15 +217,18 @@ func validatePayload(payload []byte, m Manifest) (map[string][]byte, error) {
 	for _, n := range deploymentFiles {
 		expected["deploy/"+n] = true
 	}
-	// Older qualified payloads predate separate notices and remain promotable
-	// without repacking. If any license file is declared, require the entire set.
+	var licenses []string
 	for _, n := range licenseFiles {
 		if _, present := m.Files[n]; present {
-			for _, name := range licenseFiles {
-				expected[name] = true
-			}
-			break
+			licenses = append(licenses, n)
 		}
+	}
+	// Any other part of the license files is not complete, so the entire set is required.
+	if !slices.ContainsFunc(earlierLicenseFiles, func(earlier []string) bool { return slices.Equal(earlier, licenses) }) {
+		licenses = licenseFiles
+	}
+	for _, n := range licenses {
+		expected[n] = true
 	}
 	if len(m.Files) != len(expected) {
 		return nil, errors.New("unexpected deployment file manifest")
