@@ -113,7 +113,7 @@ At the right, or at the end on a narrow screen:
 - **Details**: repository, Workflow, Change Proposal, the last result of the checks, and when the work started.
 - **Issue**: creates a GitHub Issue for the Work Item, or links an open one.
   You see it only where [GitHub collaboration](../operators/github-collaboration.md) is on.
-- **Plan revisions**: every plan that a Planner wrote, to read in full.
+- **Plan revisions**: every plan that a Planner wrote, to read in full on a page of its own, which also says when it was written and whether it was published.
 - **Usage**: the estimated cost, and under **Tokens by Stage** what each Stage used.
 - **Actions**: what else you can do; see [Actions](#actions).
 - **Start a Workflow**: starts another one after the last has ended.
@@ -174,7 +174,9 @@ A closed Work Item offers no Review.
 
 ## Usage and cost
 
-The page **Usage** adds up the tokens and the estimated cost of every repository and Work Item.
+The page **Usage** starts with the estimated cost of all work, and then lists that of each repository and each Work Item.
+**Show token counts** adds the tokens that they used, until you hide them or leave the page.
+A model without a price has tokens and no cost, so the page names it beside the amounts that leave it out.
 The cost is an estimate in US dollars at list prices, and not what you pay with a subscription.
 It grows while an agent works.
 If it stays empty although agents worked, ask your operator to select [an Agent Image that reports usage](../operators/omnigrex-ui.md#usage-and-cost).
@@ -183,7 +185,7 @@ If it stays empty although agents worked, ask your operator to select [an Agent 
 
 The same pages work on a phone.
 Home, answering, and resuming are made for it: tap the button of an entry under **Needs you**, answer or write a note, and send it.
-In a window that is too narrow for a table, each Work Item stands in a list or on a card instead of in a row.
+In a window that is too narrow for a table, each Work Item stands in a list instead, and the token counts stand below its name.
 
 ## Pages that update by themselves
 

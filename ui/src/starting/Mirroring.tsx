@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { type ActionResult, api, type Mirror, type MirrorFailure } from '../api/client';
 import { ExternalLink } from '../components/ExternalLink';
 import { aloneLink } from '../components/links';
+import { fieldLook, labelLook } from '../components/TextField';
+import { Button } from '../components/ui/button';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { Notice } from '../Notice';
@@ -15,6 +17,7 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
   const { reference, mirror, readAgain } = props;
   const { sending, decision, write } = useWrites();
   const [number, setNumber] = useState('');
+  const why = useId();
 
   async function ask(content: unknown, send: (key: string) => Promise<Answer<ActionResult>>) {
     if (mirror.key === undefined) {
@@ -59,33 +62,39 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
       {mirror.pending && <p>The {mirror.kind} is being created.</p>}
       {!mirror.url && !mirror.pending && (
         <>
-          <button type="button" disabled={refused} onClick={create}>
+          <Button
+            className="mt-1 justify-self-start"
+            disabled={refused}
+            aria-describedby={mirror.reason && why}
+            onClick={create}
+          >
             Create a new {mirror.kind}
-          </button>
+          </Button>
           <form
-            className="writing row"
+            className="mt-2 grid max-w-md min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               link();
             }}
           >
-            <label>
+            <label className={labelLook}>
               {mirror.kind} number
               <input
                 type="number"
                 required
                 min={1}
                 step={1}
+                className={fieldLook}
                 value={number}
                 onChange={(event) => setNumber(event.target.value)}
               />
             </label>
-            <button type="submit" disabled={refused}>
+            <Button type="submit" disabled={refused} aria-describedby={mirror.reason && why}>
               Link this {mirror.kind}
-            </button>
+            </Button>
           </form>
           {mirror.reason && (
-            <p className="reason meaning">
+            <p id={why} className="mt-1 text-sm text-muted-foreground first-letter:uppercase">
               <Words text={mirror.reason} />
             </p>
           )}
@@ -105,12 +114,9 @@ const parts: Record<MirrorFailure['part'], string> = {
 /** The parts of the mirroring that do not work, with what a person can do about each (UI-Q41). */
 export function MirrorFailures({ failures = [] }: { failures?: MirrorFailure[] }) {
   return failures.map(({ part, reason, advice, failed_at }) => (
-    <Notice key={part} role="alert" title={parts[part]}>
-      <p className="reason">
-        <Words text={reason} />
-      </p>
+    <Notice key={part} role="alert" title={parts[part]} reason={reason}>
       <p>{advice}</p>
-      <p className="meaning">
+      <p className="text-muted-foreground">
         Since <At time={failed_at} />
       </p>
     </Notice>

@@ -583,6 +583,7 @@ test('the usage follows many calls with one read in 30 seconds, and at once when
   await answer(page, { usage: usageOf(100) });
   const reads = readsOf(page);
   await page.goto('/usage');
+  await page.getByRole('button', { name: 'Show token counts' }).click();
   const row = page.getByRole('row').filter({ hasText: 'W-3' });
   await expect(row).toContainText('100');
   await expect.poll(events.open).toBe(1);
@@ -739,7 +740,12 @@ test('no page scrolls sideways with a wide font and long names, on either side o
       { repository: long.repository, usage, work_items: [{ reference: long.reference, title: long.title, usage }] },
     ],
   });
-  for (const path of ['/', '/usage', '/work-items/W-3']) {
+  for (const { path, tokens = false } of [
+    { path: '/' },
+    { path: '/usage' },
+    { path: '/usage', tokens: true },
+    { path: '/work-items/W-3' },
+  ]) {
     await page.goto(path);
     await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
     if (path.startsWith('/work-items')) {
@@ -747,18 +753,27 @@ test('no page scrolls sideways with a wide font and long names, on either side o
       await openReview(page);
       await expect(page.getByText('starts once the Stage')).toHaveCount(2);
     }
-    await wide('120%');
-    // With the larger font, the tables begin at 1652.
-    for (const width of [320, 390, 1023, 1024, 1375, 1376, 1440, 1650, 1652, 1800]) {
+    if (tokens) {
+      await page.getByRole('button', { name: 'Show token counts' }).click();
+    }
+    // With the larger font, the tables begin at 1596. The last one is the font of a person who needs a very large one.
+    for (const [width, size = '120%'] of [
+      ...[320, 390, 1023, 1024, 1375, 1376, 1440, 1595, 1596, 1800].map((width): [number] => [width]),
+      [320, '24px'],
+    ] as [number, string?][]) {
       await page.setViewportSize({ width, height: 900 });
+      await wide(size);
       if (path === '/') {
         await expect(page.getByRole('table')).toHaveCount(width < 1024 ? 0 : 1);
       } else {
-        // The side column of a Work Item is narrow on every screen.
-        await expectTables(page, width < 1652 || path.startsWith('/work-items') ? 'cards' : 'tables');
+        // The cost alone needs no columns, and the side column of a Work Item is narrow on every screen.
+        await expectTables(page, tokens && width >= 1596 ? 'tables' : 'cards');
       }
       const needed = await page.evaluate(() => document.documentElement.scrollWidth);
-      expect(needed, `${path} at ${width}`).toBeLessThanOrEqual(width);
+      expect(needed, `${path} at ${width} with a font of ${size}`).toBeLessThanOrEqual(width);
+      // What is too long for its card goes over the edge of that first.
+      const over = (tables: Element[]) => tables.filter((table) => table.scrollWidth > table.clientWidth).length;
+      expect(await page.locator('main table').evaluateAll(over), `tables that are too narrow at ${width}`).toBe(0);
       // The dialog of the Review would scroll by itself.
       const beyond = (dialog: HTMLElement) => dialog.scrollWidth - dialog.clientWidth;
       for (const dialog of await page.getByRole('dialog').all()) {

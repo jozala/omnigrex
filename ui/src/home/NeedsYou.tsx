@@ -1,13 +1,15 @@
 import { Fragment } from 'react';
 import type { InboxEntry, TimelineEntry, WorkItem, WorkItemState } from '../api/client';
+import { Checkbox } from '../components/Checkbox';
 import { ExternalLink } from '../components/ExternalLink';
 import { StateMark } from '../components/StateMark';
+import { Title } from '../components/Title';
 import { buttonVariants } from '../components/ui/button';
 import { elapsed } from '../elapsed';
 import { Words } from '../Markdown';
 import type { Loaded } from '../useLoaded';
 import type { Filters } from './filters';
-import { box, Listed, PartHeading, Title, whyEmpty } from './Part';
+import { box, Listed, PartHeading, whyEmpty } from './Part';
 
 type Props = {
   needs: Loaded<unknown>;
@@ -29,15 +31,13 @@ export function NeedsYou({ needs, entries, shown, mine, change, now }: Props) {
         <PartHeading id="needs-you" count={shown.length}>
           Needs you
         </PartHeading>
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-muted-foreground md:pointer-fine:min-h-9">
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
-            checked={mine}
-            onChange={(event) => change({ mine: event.target.checked })}
-          />
+        <Checkbox
+          className="text-muted-foreground"
+          checked={mine}
+          onChange={(event) => change({ mine: event.target.checked })}
+        >
           Only involving me
-        </label>
+        </Checkbox>
       </div>
       <Listed of={needs} what="What needs you" empty={whyEmpty(shown, entries.length, without)}>
         <ul className={box}>
@@ -64,7 +64,7 @@ function Waiting({ entry: { work_item: item, needed }, now }: { entry: InboxEntr
           {since && (
             <span className="max-md:ms-auto">
               <span className="max-md:sr-only">waits </span>
-              <time dateTime={since} title={new Date(since).toLocaleString()}>
+              <time dateTime={since} className="whitespace-nowrap" title={new Date(since).toLocaleString()}>
                 {elapsed(Date.parse(since), now)}
               </time>
             </span>

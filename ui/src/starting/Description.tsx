@@ -4,8 +4,8 @@ import { Disclosure } from '../components/Disclosure';
 import { Button } from '../components/ui/button';
 import { Decided } from '../Decided';
 import { Markdown, Words } from '../Markdown';
-import { notBlank } from '../notBlank';
 import { useWrites } from '../writes';
+import { TextFields } from './TextFields';
 
 /**
  * What a person writes, and the texts that they started from or saved last. A text is missing there after a save of it
@@ -83,38 +83,21 @@ export function Description({ page, readAgain }: { page: WorkItemPage; readAgain
     <section aria-labelledby="description" className="grid min-w-0 gap-3">
       {draft ? (
         <form
-          className="writing"
+          className="grid min-w-0 gap-4"
           onSubmit={(event) => {
             event.preventDefault();
             save(draft);
           }}
         >
           {heading}
-          <label>
-            Title
-            <input
-              type="text"
-              required
-              value={draft.texts.title}
-              onChange={(event) => {
-                notBlank(event);
-                change({ title: event.target.value });
-              }}
-            />
-          </label>
-          <label>
-            Description
-            <textarea
-              rows={10}
-              value={draft.texts.description}
-              onChange={(event) => change({ description: event.target.value })}
-            />
-          </label>
-          <div className="buttons">
-            <button type="submit">Save</button>
-            <button type="button" disabled={sending} onClick={cancel}>
+          <TextFields texts={draft.texts} onChange={change} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="primary">
+              Save
+            </Button>
+            <Button disabled={sending} onClick={cancel}>
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       ) : (

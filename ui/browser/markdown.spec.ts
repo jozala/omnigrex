@@ -1,5 +1,6 @@
 import { answer, expect, type Schemas, test } from './api';
 import { leaveReview, openReview } from './forms';
+import { withoutRoles } from './reading';
 
 const logo: Schemas['WorkItem'] = {
   reference: 'W-1',
@@ -71,6 +72,7 @@ test('tables are rendered, and headings go below that of their section', async (
 
   await expect(page.getByRole('heading', { name: 'Colours', level: 3 })).toBeVisible();
   await expect(page.getByRole('row', { name: 'Letters blue' })).toBeVisible();
+  expect(await withoutRoles(page)).toEqual([]);
 });
 
 test('a single line break breaks the line as in a comment, and not in a plan, which is a file', async ({ page }) => {

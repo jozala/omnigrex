@@ -305,6 +305,7 @@ test('ui-born-work-item-gets-issue, an existing one', async ({ page }) => {
   await number.fill('7');
   await link.click();
   await expect(page.getByRole('alert')).toContainText('Ticket #7 belongs to another Work Item.');
+  await expect(number, 'what the person wrote is still there').toHaveValue('7');
   await number.fill('12');
   await link.click();
 

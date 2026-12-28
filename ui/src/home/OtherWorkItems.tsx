@@ -1,10 +1,11 @@
 import type { WorkItem } from '../api/client';
 import { Disclosure } from '../components/Disclosure';
+import { Title } from '../components/Title';
 import { NativeSelect } from '../components/ui/native-select';
 import { states } from '../states';
 import type { Loaded } from '../useLoaded';
 import { type Filters, narrow, type Order, type OtherState, orders, otherStates, sorted } from './filters';
-import { box, Listed, Title, whyEmpty } from './Part';
+import { box, Listed, whyEmpty } from './Part';
 
 type Props = {
   others: Loaded<unknown>;

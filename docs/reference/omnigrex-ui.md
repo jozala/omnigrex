@@ -9,7 +9,8 @@ This page has the exact rules behind the pages of the UI.
 | --- | --- | --- |
 | Home | `/` | The Work Items of all repositories: those that need a person, those that run, and on request the others |
 | Work Item | `/work-items/W-12` for W-12 | Its state, its latest Stages, description, timeline, Change Proposal, last CI outcome, plan revisions, and tokens and cost by Stage |
-| Usage | `/usage` | Tokens and estimated cost of every repository and Work Item |
+| Plan revision | `/work-items/W-12?plan=P1` for P1 of W-12 | The whole plan, when it was written, and whether it was published |
+| Usage | `/usage` | The estimated cost in all, and that of every repository and Work Item, with their token counts on request |
 | New Work Item | `/work-items/new` | The form for a new Work Item |
 
 The timeline holds what people and agents said, the starts and ends of the Attempts, and one entry for each run of a Stage.
@@ -63,6 +64,7 @@ So an entry can be wrong when GitHub's event is lost or late:
 
 The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription.
 A model without a price has tokens and no cost.
+The page "Usage" adds up the exact costs of the repositories and rounds only the sum, so it can differ by some cents from the sum of the rounded amounts.
 The figures stay empty with an Agent Image that does not [report usage](../operators/omnigrex-ui.md#usage-and-cost).
 
 Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
