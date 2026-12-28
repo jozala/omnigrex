@@ -69,6 +69,6 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
 
   // Bob merges, which closes the Work Item, and nothing waits for a person any more.
   await expect(state(desktop, 'Closed')).toBeVisible();
-  await desktop.getByRole('link', { name: 'Home' }).click();
+  await desktop.getByRole('navigation', { name: 'Omnigrex' }).getByRole('link', { name: 'Home' }).click();
   await expect(desktop.getByText('Nothing needs you now.')).toBeVisible();
 });
