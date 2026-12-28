@@ -11,6 +11,7 @@ They are not installation or usage instructions: use the [audience guides](../RE
 
 - [Documentation of current behavior only](2026-12-27-current-behavior-documentation.md).
 - [Redesign of the Omnigrex UI](2026-12-27-ui-redesign.md).
+- [Faster and better tests](2026-12-28-faster-tests.md).
 
 ## Workflows, Work Items, and the UI
 
