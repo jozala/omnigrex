@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fails when a branch of the Pull Request holds a GitHub Actions cache.
-# GitHub searches those branches before main, so the cache that was just restored could come from the Pull Request itself.
-# Run this after the restore: a cache that is saved later cannot have been restored.
+# GitHub searches those branches before main, so CI could have restored a cache that the Pull Request saved itself.
+# Run this after the last restore: a cache that is saved later was not used.
 set -eu
 set -- "$GITHUB_REF"
 # The head branch of a fork is in another repository, whose caches this run cannot read.

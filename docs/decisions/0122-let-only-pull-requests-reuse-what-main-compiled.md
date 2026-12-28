@@ -16,8 +16,8 @@ A run on `main` saves two caches after its checks pass: the Go build and module 
 Only Pull Requests restore them, and only in the qualification jobs.
 A Pull Request reuses `agentd` only when `Dockerfile.microsandbox` and the files in `agent/microsandbox/` are the same as on `main`; otherwise it compiles and tests `agentd` itself.
 Runs on `main` restore nothing, and the jobs that publish or smoke-test a release use no cache at all.
-The workflow sets `cache-mode: none`, so GitHub refuses cache access to every job that does not declare it.
-Right after it restores a cache, a job fails if the merge ref, the head branch, or a base branch other than `main` holds any cache, because GitHub could have restored that one.
+The CI and release workflows set `cache-mode: none`, so GitHub refuses cache access to every job that does not declare it.
+The required `check` job, which runs after every restore, fails a Pull Request whose merge ref, head branch, or base branch other than `main` holds any cache, because GitHub could have restored that one.
 Tests still run every time, because CI runs them with `-count=1`.
 A newer push to a Pull Request cancels its older CI run; a run on `main` is never cancelled.
 

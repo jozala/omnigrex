@@ -23,13 +23,14 @@ type ciJob struct {
 }
 
 type ciStep struct {
-	ID   string            `yaml:"id"`
-	Name string            `yaml:"name"`
-	Run  string            `yaml:"run"`
-	Env  map[string]string `yaml:"env"`
-	If   string            `yaml:"if"`
-	Uses string            `yaml:"uses"`
-	With map[string]string `yaml:"with"`
+	ID              string            `yaml:"id"`
+	Name            string            `yaml:"name"`
+	Run             string            `yaml:"run"`
+	Env             map[string]string `yaml:"env"`
+	If              string            `yaml:"if"`
+	Uses            string            `yaml:"uses"`
+	With            map[string]string `yaml:"with"`
+	ContinueOnError string            `yaml:"continue-on-error"`
 }
 
 func readCIJobs(t *testing.T) map[string]ciJob {
@@ -145,18 +146,20 @@ func TestCICancelsOnlyOutdatedPullRequestRuns(t *testing.T) {
 
 // Only a run on main may write a cache, and only a Pull Request may read one, so nothing that a Pull Request built reaches main, and main builds and qualifies every release from scratch.
 func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
-	data, err := os.ReadFile("ci.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var workflow struct {
-		CacheMode string `yaml:"cache-mode"`
-	}
-	if err := yaml.Unmarshal(data, &workflow); err != nil {
-		t.Fatal(err)
-	}
-	if workflow.CacheMode != "none" {
-		t.Errorf("cache-mode of the workflow = %q, want none", workflow.CacheMode)
+	for _, file := range []string{"ci.yaml", "release-alpha.yaml", "release-stable.yaml"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var workflow struct {
+			CacheMode string `yaml:"cache-mode"`
+		}
+		if err := yaml.Unmarshal(data, &workflow); err != nil {
+			t.Fatal(err)
+		}
+		if workflow.CacheMode != "none" {
+			t.Errorf("cache-mode of %s = %q, want none", file, workflow.CacheMode)
+		}
 	}
 	modes := map[string]string{"docker-check": "write", "postgres-scenarios": "read", "microsandbox": "write"}
 	conditions := map[string]string{
@@ -227,7 +230,10 @@ func TestCIReusesAgentdOnlyFromTheSameSources(t *testing.T) {
 	if !found {
 		t.Fatal("Dockerfile.microsandbox has no agentd stage")
 	}
-	for _, line := range strings.Split(stages, "\n") {
+	if strings.Contains(stages, "type=bind") {
+		t.Error("a mounted file goes into agentd, but its cache key does not cover it")
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(stages, "\\\n", " "), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 3 || fields[0] != "COPY" && fields[0] != "ADD" || strings.HasPrefix(fields[1], "--from=") {
 			continue
@@ -242,21 +248,23 @@ func TestCIReusesAgentdOnlyFromTheSameSources(t *testing.T) {
 
 func TestCIRefusesCachesOfThePullRequestItself(t *testing.T) {
 	const refusal = "sh scripts/ci-refuse-own-caches.sh"
-	restores := 0
-	for name, job := range readCIJobs(t) {
-		for index, step := range job.Steps {
-			if !strings.HasPrefix(step.Uses, "actions/cache/restore@") {
-				continue
-			}
-			restores++
-			// The check must follow the restore directly: before it, another run could still save a cache.
-			if index+1 == len(job.Steps) || job.Steps[index+1].Run != refusal || job.Steps[index+1].If != step.If {
-				t.Errorf("%s: %q must follow %q under the same condition", name, refusal, step.Name)
+	jobs := readCIJobs(t)
+	// Only a job that runs after every restore, and again when one is repeated, sees each cache that was used.
+	last := jobs["check"].Steps[len(jobs["check"].Steps)-1]
+	if last.Run != refusal || last.If != "github.event_name == 'pull_request'" || last.ContinueOnError != "" {
+		t.Errorf("the check job must end with %q for every Pull Request, not with %+v", refusal, last)
+	}
+	var needs []string
+	needsOfCheck := jobs["check"].Needs
+	if err := needsOfCheck.Decode(&needs); err != nil {
+		t.Fatal(err)
+	}
+	for name, job := range jobs {
+		for _, step := range job.Steps {
+			if strings.HasPrefix(step.Uses, "actions/cache/restore@") && !slices.Contains(needs, name) {
+				t.Errorf("check does not wait for %s, which restores a cache", name)
 			}
 		}
-	}
-	if restores == 0 {
-		t.Fatal("found no restored cache")
 	}
 	for name, tc := range map[string]struct {
 		base, head, cached string
@@ -406,8 +414,8 @@ func cartesianProduct(dimensions ...[]string) [][]string {
 
 func TestCIAggregateFailsClosed(t *testing.T) {
 	job := readCIJobs(t)["check"]
-	if len(job.Steps) != 1 || job.Steps[0].Run == "" {
-		t.Fatal("expected one executable aggregate step")
+	if len(job.Steps) == 0 || job.Steps[0].Run == "" || job.Steps[0].If != "" || job.Steps[0].ContinueOnError != "" {
+		t.Fatal("expected an unconditional aggregate step first")
 	}
 	step := job.Steps[0]
 	// Each case gives one value per expression, in this order.
