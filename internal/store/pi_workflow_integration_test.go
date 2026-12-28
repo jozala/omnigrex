@@ -71,7 +71,9 @@ const (
 )
 
 func TestPiControlledWorkflow(t *testing.T) {
+	parallelOnMicrosandbox(t)
 	t.Run("no-pr-target", func(t *testing.T) {
+		parallelOnMicrosandbox(t)
 		f := newPiWorkflowFixture(t, "no-pr-target")
 		developer := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 		f.runTurn(t)
@@ -81,7 +83,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 		}
 		f.requireSecretFreeHistory(t, developer.participant)
 		var absent, reads int
-		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE state='SUCCEEDED' AND result->>'status'='no_pr_target'),count(*) FILTER (WHERE state='SUCCEEDED' AND kind='READ') FROM tool_invocations WHERE agent_turn_id=$1`, developer.turnID).Scan(&absent, &reads); err != nil || absent != 2 || reads != 4 {
+		if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE state='SUCCEEDED' AND result->>'status'='no_pr_target'),count(*) FILTER (WHERE state='SUCCEEDED' AND kind='READ') FROM tool_invocations WHERE agent_turn_id=$1`, developer.turnID).Scan(&absent, &reads); err != nil || absent != 2 || reads != 4 {
 			t.Fatalf("scoped reads: absent=%d reads=%d err=%v; want 2 explicit absences before open_pr and 2 successful reads after", absent, reads, err)
 		}
 		f.requireStageCompleted(t, developer)
@@ -95,6 +97,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 			name = "clarification-large-history"
 		}
 		t.Run(name, func(t *testing.T) {
+			parallelOnMicrosandbox(t)
 			newPiWorkflowFixture(t, "clarification").testClarification(t, largeHistory)
 		})
 	}
@@ -107,6 +110,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// and Session, publishes, and declares published, which activates the
 	// review Stage, whose approved outcome completes the Attempt.
 	t.Run("default-branch-refresh", func(t *testing.T) {
+		parallelOnMicrosandbox(t)
 		f := newPiWorkflowFixture(t, "long-idle")
 		f.github.workflow = piGateRefreshWorkflow
 		source := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
@@ -135,7 +139,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 				f.requireStageOutcome(t, turn, "approved", true)
 			}
 			var count int
-			if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='refresh_default_branch' AND state='SUCCEEDED' AND result->>'status'='current'`, turn.turnID).Scan(&count); err != nil || count < 1 {
+			if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='refresh_default_branch' AND state='SUCCEEDED' AND result->>'status'='current'`, turn.turnID).Scan(&count); err != nil || count < 1 {
 				t.Fatalf("refresh not reached through Pi MCP discovery: %d %v", count, err)
 			}
 		}
@@ -162,6 +166,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// coordinator records as plan revision P1 and comments on the Issue
 	// (pi_gate_planning_integration_test.go).
 	t.Run("planning-publishes-plan", func(t *testing.T) {
+		parallelOnMicrosandbox(t)
 		newPiWorkflowFixture(t, "").testPlanningPublishesPlan(t)
 	})
 
@@ -257,6 +262,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// the same Change Proposal; ci passes on the repaired head and review
 	// completes the Attempt.
 	t.Run("ci-repair", func(t *testing.T) {
+		parallelOnMicrosandbox(t)
 		r := newPiWorkflowFixture(t, "")
 		r.github.workflow = piGateCIWorkflow
 		r.github.setCI("failure")
@@ -311,6 +317,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// selection, not a new test name omitted by qualification regex filters.
 	for _, value := range []string{"1", "3", "5"} {
 		t.Run("step-budget-"+value, func(t *testing.T) {
+			parallelOnMicrosandbox(t)
 			bounded := newPiWorkflowFixture(t, "")
 			limit, err := stepbudget.Parse(value)
 			if err != nil {
@@ -343,6 +350,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 // mise's postinstall hook spends longer than the ordinary 30s RPC deadline
 // before Node is started, then the production Pi adapter admits a full Turn.
 func TestPiSlowRepositoryBootstrap(t *testing.T) {
+	parallelOnMicrosandbox(t)
 	f := newPiWorkflowFixture(t, "slow-bootstrap")
 	turn := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 	started := time.Now()
@@ -379,6 +387,10 @@ type piWorkflowFixture struct {
 	github                *workflowQualificationGitHub
 	issue                 piGateIssue
 	head, git, root       string
+
+	// queries is the only pool of the fixture's own queries, because parallel
+	// cases share the connections of one PostgreSQL server.
+	queries *pgxpool.Pool
 
 	configurable *coordinator.Coordinator
 	// checksClock is how far the configurable coordinator's clock runs
@@ -713,7 +725,7 @@ func (f *piWorkflowFixture) requireStageOutcome(t *testing.T, turn piGateTurn, o
 	t.Helper()
 	var route string
 	var intent json.RawMessage
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT route, intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&route, &intent); err != nil {
+	if err := f.queries.QueryRow(f.ctx, `SELECT route, intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&route, &intent); err != nil {
 		t.Fatalf("read the Turn request of %s: %v", turn.turnID, err)
 	}
 	if route != string(coordinator.ResultRoute) {
@@ -721,7 +733,7 @@ func (f *piWorkflowFixture) requireStageOutcome(t *testing.T, turn piGateTurn, o
 	}
 	var declarations int
 	var declared string
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*), COALESCE(max(result->>'outcome'), '') FROM tool_invocations
+	if err := f.queries.QueryRow(f.ctx, `SELECT count(*), COALESCE(max(result->>'outcome'), '') FROM tool_invocations
 WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations, &declared); err != nil || declarations != 1 || declared != outcome {
 		t.Fatalf("complete_stage of Turn %s: succeeded %d times with outcome %q, err %v; want exactly one %s declaration", turn.turnID, declarations, declared, err, outcome)
 	}
@@ -767,14 +779,14 @@ func (f *piWorkflowFixture) requireStageHandoff(t *testing.T, turn piGateTurn, c
 	t.Helper()
 	var route string
 	var intent json.RawMessage
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT route, intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&route, &intent); err != nil {
+	if err := f.queries.QueryRow(f.ctx, `SELECT route, intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&route, &intent); err != nil {
 		t.Fatalf("read the Turn request of %s: %v", turn.turnID, err)
 	}
 	if route != string(coordinator.ResultRoute) {
 		t.Fatalf("Turn %s was admitted on route %s, want the configurable coordinator's %s", turn.turnID, route, coordinator.ResultRoute)
 	}
 	var declarations int
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations
+	if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations
 WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations); err != nil || declarations != 0 {
 		t.Fatalf("complete_stage of Turn %s succeeded %d times, err %v; want no declaration", turn.turnID, declarations, err)
 	}
@@ -870,14 +882,14 @@ func (f *piWorkflowFixture) requireRuntimeRemoved(t *testing.T, turn piGateTurn)
 	t.Fatalf("Turn %s launched no Runtime Process", turn.turnID)
 }
 
-func (f *piWorkflowFixture) pool(t *testing.T) *pgxpool.Pool {
+// parallelOnMicrosandbox lets the case run beside others in its own microVMs:
+// each case has its own Microsandbox namespace. On Docker the startup recovery
+// of one case removes the Runtime Processes of the others.
+func parallelOnMicrosandbox(t *testing.T) {
 	t.Helper()
-	pool, err := pgxpool.New(f.ctx, f.databaseURL+"&password=qualification-only-password")
-	if err != nil {
-		t.Fatal(err)
+	if os.Getenv("OMNIGREX_PI_BACKEND") == "microsandbox" {
+		t.Parallel()
 	}
-	t.Cleanup(pool.Close)
-	return pool
 }
 
 func newPiWorkflowFixture(t *testing.T, mode string) *piWorkflowFixture {
@@ -925,7 +937,7 @@ func newPiWorkflowFixtureForIssue(t *testing.T, mode string, issueID, issueNumbe
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &piWorkflowFixture{ctx: ctx, database: database, databaseURL: databaseURL, password: secret, settings: settings, runtime: runtime, fault: fault, root: root, issue: piGateIssue{ID: issueID, Number: issueNumber}}
+	f := &piWorkflowFixture{ctx: ctx, database: database, databaseURL: databaseURL, password: secret, queries: openPool(t, databaseURL+"&password=qualification-only-password"), settings: settings, runtime: runtime, fault: fault, root: root, issue: piGateIssue{ID: issueID, Number: issueNumber}}
 	f.backend, err = composition.NewBackend(ctx, settings, runtime, database, database)
 	if err != nil {
 		t.Fatal(err)
