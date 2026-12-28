@@ -241,26 +241,36 @@ func TestCIReusesAgentdOnlyFromTheSameSources(t *testing.T) {
 }
 
 func TestCIRefusesCachesOfThePullRequestItself(t *testing.T) {
-	var refuse ciStep
-	for _, step := range readCIJobs(t)["changes"].Steps {
-		if strings.Contains(step.Run, "scripts/ci-refuse-own-caches.sh") {
-			refuse = step
+	const refusal = "sh scripts/ci-refuse-own-caches.sh"
+	restores := 0
+	for name, job := range readCIJobs(t) {
+		for index, step := range job.Steps {
+			if !strings.HasPrefix(step.Uses, "actions/cache/restore@") {
+				continue
+			}
+			restores++
+			// The check must follow the restore directly: before it, another run could still save a cache.
+			if index+1 == len(job.Steps) || job.Steps[index+1].Run != refusal || job.Steps[index+1].If != step.If {
+				t.Errorf("%s: %q must follow %q under the same condition", name, refusal, step.Name)
+			}
 		}
 	}
-	if refuse.If != "github.event_name == 'pull_request'" {
-		t.Fatalf("the changes job refuses foreign caches under the condition %q", refuse.If)
+	if restores == 0 {
+		t.Fatal("found no restored cache")
 	}
 	for name, tc := range map[string]struct {
-		base, cached string
-		refused      bool
+		base, head, cached string
+		refused            bool
 	}{
-		"no cache":                 {base: "main"},
-		"cache of main":            {base: "main", cached: "refs/heads/main"},
-		"cache of another branch":  {base: "main", cached: "refs/heads/other"},
-		"cache of the merge ref":   {base: "main", cached: "refs/pull/7/merge", refused: true},
-		"cache of the head branch": {base: "main", cached: "refs/heads/feature", refused: true},
-		"cache of the base branch": {base: "stacked", cached: "refs/heads/stacked", refused: true},
-		"GitHub does not answer":   {base: "main", cached: "failure", refused: true},
+		"no cache":                 {base: "main", head: "owner/name"},
+		"cache of main":            {base: "main", head: "owner/name", cached: "refs/heads/main"},
+		"cache of another branch":  {base: "main", head: "owner/name", cached: "refs/heads/other"},
+		"cache of the merge ref":   {base: "main", head: "owner/name", cached: "refs/pull/7/merge", refused: true},
+		"cache of the head branch": {base: "main", head: "owner/name", cached: "refs/heads/feature", refused: true},
+		"cache of the base branch": {base: "stacked", head: "owner/name", cached: "refs/heads/stacked", refused: true},
+		"same branch name in fork": {base: "main", head: "fork/name", cached: "refs/heads/feature"},
+		"merge ref of a fork":      {base: "main", head: "fork/name", cached: "refs/pull/7/merge", refused: true},
+		"GitHub does not answer":   {base: "main", head: "owner/name", cached: "failure", refused: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -274,10 +284,10 @@ esac
 			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			command := exec.Command("sh", "-c", refuse.Run)
+			command := exec.Command("sh", "-c", refusal)
 			command.Dir = repositoryRoot(t)
 			command.Env = []string{
-				"PATH=" + dir + ":" + os.Getenv("PATH"), "CACHED=" + tc.cached, "GITHUB_REPOSITORY=owner/name",
+				"PATH=" + dir + ":" + os.Getenv("PATH"), "CACHED=" + tc.cached, "GITHUB_REPOSITORY=owner/name", "HEAD_REPOSITORY=" + tc.head,
 				"GITHUB_REF=refs/pull/7/merge", "GITHUB_HEAD_REF=feature", "GITHUB_BASE_REF=" + tc.base,
 			}
 			if output, err := command.CombinedOutput(); (err != nil) != tc.refused {

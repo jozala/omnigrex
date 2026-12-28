@@ -36,9 +36,6 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
     outputs:
       code_qualification: ${{ steps.paths.outputs.code_qualification }}
     steps:
@@ -47,11 +44,6 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Refuse caches that did not come from main
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: sh scripts/ci-refuse-own-caches.sh "$GITHUB_REF" "refs/heads/$GITHUB_HEAD_REF" "refs/heads/$GITHUB_BASE_REF"
       - name: Classify changed paths
         id: paths
         run: sh scripts/ci-changes.sh
@@ -61,6 +53,9 @@ jobs:
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
     cache-mode: write
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,6 +76,13 @@ jobs:
             ~/go/pkg/mod
           key: go-${{ runner.os }}-${{ github.sha }}
           restore-keys: go-${{ runner.os }}-
+
+      - name: Refuse caches that did not come from main
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: sh scripts/ci-refuse-own-caches.sh
 
       - name: Check formatting
         run: |
@@ -191,6 +193,9 @@ jobs:
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
     cache-mode: read
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -216,6 +221,13 @@ jobs:
             ~/go/pkg/mod
           key: go-${{ runner.os }}-${{ github.sha }}
           restore-keys: go-${{ runner.os }}-
+
+      - name: Refuse caches that did not come from main
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: sh scripts/ci-refuse-own-caches.sh
 
       - name: Run the scenarios on PostgreSQL
         run: |
@@ -257,6 +269,9 @@ jobs:
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-24.04
     cache-mode: write
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 90
     steps:
       - name: Check out repository
@@ -283,6 +298,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/agentd
           key: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
+      - name: Refuse caches that did not come from main
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: sh scripts/ci-refuse-own-caches.sh
       - name: Qualify shared conformance and Pi lifecycle on microVMs
         env:
           OMNIGREX_MICROSANDBOX_AGENTD: ${{ steps.agentd.outputs.cache-hit == 'true' && format('{0}/agentd', runner.temp) || '' }}
