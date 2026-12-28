@@ -105,8 +105,8 @@ The work was done on 2026-12-28.
 | 3 Pi cases on microVMs | #398 | 9 minutes | 4 minutes |
 | 4 Slow and flaky tests | #393, #399, #405 | Dependency tests 46 s, health check test 21 s, browser suite 172 s | 3 s, no wait, 112 s; store tests move the time of their database instead of sleeping |
 | 5 Reuse from `main` | #396 | 185 s for the microVM image, 195 s for vet and compiling | 43 s and 84 s, on Pull Requests only |
-| 6 `microsandbox` | #400, #411 | 23-28 minutes | two jobs of @@MSB_PR@@ minutes on Pull Requests and @@MSB_MAIN@@ on `main` |
-| 7 `docker-check` | #401, #406, #411 | 21-30 minutes | @@DOCKER@@ minutes; the UI checks run after the unit tests in `development-qualification` |
+| 6 `microsandbox` | #400, #411 | 23-28 minutes | two jobs of 7-12 minutes on Pull Requests |
+| 7 `docker-check` | #401, #406, #411 | 21-30 minutes | 12-13 minutes; the UI checks run after the unit tests in `development-qualification` |
 | 8 Publication | none | 400 s | 393 s in a trial, so the change was dropped |
 | 9 Test quality | #404 | 24 scenario tests that others cover | removed, with about 1,750 lines |
 
@@ -147,4 +147,4 @@ Both runs got every fault.
 - Their own value is the connection between the coordinator and the store, where they caught 2 faults of 119 alone.
 - Both runs stay, as decided in Q4.
 
-@@RUNS@@
+The times of complete runs follow when enough runs of the final layout are measured.
