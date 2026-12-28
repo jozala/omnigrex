@@ -22,6 +22,8 @@ type ciJob struct {
 	Needs yaml.Node         `yaml:"needs"`
 	Env   map[string]string `yaml:"env"`
 	Steps []ciStep          `yaml:"steps"`
+
+	ContinueOnError string `yaml:"continue-on-error"`
 }
 
 type ciStep struct {
@@ -313,7 +315,7 @@ func TestCIQualificationDependencies(t *testing.T) {
 	if job := jobs["changes"]; len(ciNeeds(t, job)) != 0 || job.If != "" {
 		t.Errorf("change detection must run on every CI event, got needs %v, if %q", ciNeeds(t, job), job.If)
 	}
-	qualifications := []string{"docker-check", "postgres-scenarios", "development-qualification", "microsandbox"}
+	qualifications := []string{"docker-check", "ui", "postgres-scenarios", "development-qualification", "microsandbox"}
 	for _, name := range qualifications {
 		job, ok := jobs[name]
 		if !ok {
@@ -321,6 +323,9 @@ func TestCIQualificationDependencies(t *testing.T) {
 		}
 		if needs := ciNeeds(t, job); !reflect.DeepEqual(needs, []string{"changes"}) || job.If != "needs.changes.outputs.code_qualification == 'required'" {
 			t.Errorf("%s must run independently whenever code qualification is required, got needs %v, if %q", name, needs, job.If)
+		}
+		if job.ContinueOnError != "" {
+			t.Errorf("%s must not hide a failure", name)
 		}
 	}
 	nonCode := jobs["non-code-qualification"]
@@ -427,6 +432,7 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 		"${{ needs.changes.result }}",
 		"${{ needs.changes.outputs.code_qualification }}",
 		"${{ needs.docker-check.result }}",
+		"${{ needs.ui.result }}",
 		"${{ needs.postgres-scenarios.result }}",
 		"${{ needs.development-qualification.result }}",
 		"${{ needs.microsandbox.result }}",
@@ -443,7 +449,28 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 		}
 	}
 	results := []string{"success", "failure", "cancelled", "skipped", ""}
-	jobResults := cartesianProduct(results, []string{"success", "failure", "skipped"}, results, results, results)
+	// All combinations of all results would take minutes. These find each check that forgives one bad result in any
+	// number of jobs, or two different ones in two jobs.
+	var jobResults [][]string
+	bad := []string{"failure", "cancelled", ""}
+	for _, result := range bad {
+		values := []string{"success", "skipped", result}
+		jobResults = append(jobResults, cartesianProduct(values, values, values, values, values, values)...)
+	}
+	for _, passing := range [][]string{
+		{"success", "success", "success", "success", "success", "skipped"},
+		{"skipped", "skipped", "skipped", "skipped", "skipped", "success"},
+	} {
+		for first := range passing {
+			for second := range first {
+				for _, pair := range cartesianProduct(bad, bad) {
+					jobs := slices.Clone(passing)
+					jobs[first], jobs[second] = pair[0], pair[1]
+					jobResults = append(jobResults, jobs)
+				}
+			}
+		}
+	}
 	for _, outer := range cartesianProduct([]string{"pull_request", "push"}, results, []string{"required", "not-required", ""}) {
 		event, changes, code := outer[0], outer[1], outer[2]
 		t.Run(fmt.Sprintf("event=%s/changes=%s/code_qualification=%s", event, changes, code), func(t *testing.T) {
@@ -470,12 +497,12 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 				t.Fatalf("got %d aggregate results, want %d", len(exits), len(jobResults))
 			}
 			for index, jobs := range jobResults {
-				docker, scenarios, development, microsandbox, nonCode := jobs[0], jobs[1], jobs[2], jobs[3], jobs[4]
-				full := code == "required" && docker == "success" && scenarios == "success" && development == "success" && microsandbox == "success" && nonCode == "skipped"
-				light := code == "not-required" && event == "pull_request" && nonCode == "success" && docker == "skipped" && scenarios == "skipped" && development == "skipped" && microsandbox == "skipped"
+				docker, ui, scenarios, development, microsandbox, nonCode := jobs[0], jobs[1], jobs[2], jobs[3], jobs[4], jobs[5]
+				full := code == "required" && docker == "success" && ui == "success" && scenarios == "success" && development == "success" && microsandbox == "success" && nonCode == "skipped"
+				light := code == "not-required" && event == "pull_request" && nonCode == "success" && docker == "skipped" && ui == "skipped" && scenarios == "skipped" && development == "skipped" && microsandbox == "skipped"
 				wantSuccess := changes == "success" && (full || light)
 				if (exits[index] == "0") != wantSuccess {
-					t.Errorf("docker=%q scenarios=%q development=%q microsandbox=%q non-code=%q: exit %s, want success %t", docker, scenarios, development, microsandbox, nonCode, exits[index], wantSuccess)
+					t.Errorf("docker=%q ui=%q scenarios=%q development=%q microsandbox=%q non-code=%q: exit %s, want success %t", docker, ui, scenarios, development, microsandbox, nonCode, exits[index], wantSuccess)
 				}
 			}
 		})
@@ -1293,18 +1320,21 @@ func TestCIChecksTheUI(t *testing.T) {
 	version, major := pinned[1], pinned[2]
 	var commands strings.Builder
 	node := ""
-	for _, step := range readCIJobs(t)["docker-check"].Steps {
+	for _, step := range readCIJobs(t)["ui"].Steps {
 		commands.WriteString(step.Run + "\n")
+		if step.Background || step.ContinueOnError != "" || step.If != "" {
+			t.Errorf("ui: step %q must always run and must not hide a failure", step.Name)
+		}
 		if strings.HasPrefix(step.Uses, "actions/setup-node@") {
 			node = step.With["node-version"]
 		}
 	}
 	if node != version {
-		t.Errorf("docker-check sets up Node %q, want %s of mise.toml", node, version)
+		t.Errorf("ui sets up Node %q, want %s of mise.toml", node, version)
 	}
-	for _, command := range []string{"npm ci ", "npm run check\n", "npm run build\n", "playwright install --with-deps --only-shell chromium\n", "npm run test:browser\n"} {
-		if !strings.Contains(commands.String(), command) {
-			t.Errorf("docker-check does not run %q", strings.TrimSpace(command))
+	for _, command := range []string{"npm ci ", "npm run check\n", "npm run build\n", "npx playwright install --with-deps --only-shell chromium\n", "npm run test:browser\n"} {
+		if !strings.Contains("\n"+commands.String(), "\n"+command) {
+			t.Errorf("ui does not run %q", strings.TrimSpace(command))
 		}
 	}
 	if !regexp.MustCompile(`(?m)^\[tasks\.check\]\n(?:.*\n)?depends = \[.*"ui-check".*\]$`).MatchString(mise) {

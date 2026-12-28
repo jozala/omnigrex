@@ -200,16 +200,17 @@ Never substitute real credentials into ordinary fixture gates.
 
 ## Release evidence
 
-CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
+CI runs `docker-check`, `ui`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
 Pull Requests reuse the Go packages and the `agentd` that `main` compiled, while runs on `main` build everything from scratch ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
 The unit tests run once, in the development image of `development-qualification` ([decision 0124](../decisions/0124-run-the-unit-tests-once-in-the-development-image.md)).
 A test that skips there, for example because a tool is missing or too old, must also run by name in `docker-check`.
-`docker-check` runs four groups side by side: Go checks, the checks and the browser suite of the UI, the database tests, and the tests that start containers.
+`docker-check` runs three groups side by side: Go checks, the database tests, and the tests that start containers.
 The last group runs one command after another, because Omnigrex recovers every Runtime Process on its Docker host.
 A new store test that starts a Runtime Process belongs in `STORE_CONTAINER_TESTS` in `ci.yaml`.
+The checks and the browser suite of the UI run in `ui`, on a machine of their own ([decision 0125](../decisions/0125-run-the-ui-checks-in-their-own-job.md)).
 The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
-It succeeds only when all four pass, except as described next.
-A Pull Request that changes only documentation or website sources skips those four jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
+It succeeds only when all five pass, except as described next.
+A Pull Request that changes only documentation or website sources skips those five jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
 Such a Pull Request runs `non-code-qualification` instead, and `check` requires that job to pass.
 A new integration test that reads `docs/` or `website/` must run in `non-code-qualification` or the Website workflow.
 The development job pulls the exact selected golden digest, verifies the cold/offline module source, and runs the real development-container unit suite with its resource limits.
