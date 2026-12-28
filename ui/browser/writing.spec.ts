@@ -484,6 +484,7 @@ test('what a person wrote to agents stays when they move the Work Item, and the 
 
   await comment.fill('Is it over?');
   await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
   await expect(page.getByRole('button', { name: 'polish' })).toBeDisabled();
   await expect(page.getByText('This round does not wait for an answer any more.')).toBeVisible();
   await expect(tone).toHaveValue('Be warm.');

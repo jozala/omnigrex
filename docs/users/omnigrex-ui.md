@@ -61,8 +61,10 @@ From top to bottom:
   - **Resume** goes on after a [Human Handoff](human-handoffs.md), or starts the Workflow again after it completed; the page names the Stage at which it starts.
   - A Workflow can have [actions](planning.md) of its own, such as `implement`, each with a description.
   - **Close** ends the work, and stops an agent that works on it.
-    It does not ask again.
-    **Reopen** undoes the closing, but starts nothing.
+    While it is running, waiting for input, or idle, a confirmation says that closing cancels the active Attempt and stops any agent working on it.
+    Choose **Keep open** or press Escape to go back without closing.
+    With no active work, closing takes one click.
+    **Reopen** undoes the closing, but starts nothing; resuming begins a new Attempt.
     After a merge no agent starts on the Work Item any more, also when it was reopened, so create a new one for more work.
 - **Start a Workflow**: starts the first one, or another one after the last has ended.
 - **Description**: **Edit** changes the title and the description.
