@@ -1,4 +1,4 @@
-import { ChartColumn, House, Inbox, type LucideIcon, Menu as MenuIcon, Plus } from 'lucide-react';
+import { ChartColumn, House, type LucideIcon, Menu as MenuIcon, Plus } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useLoaded } from '../useLoaded';
@@ -44,7 +44,7 @@ export function AppShell({ children, ...props }: Props) {
         <Menu instead={home}>{navigation}</Menu>
         <div className="hidden grow md:flex">{navigation}</div>
       </header>
-      <main className="min-w-0 grow">{children}</main>
+      <main className="mx-auto max-w-360 min-w-0 grow px-4 py-6 wrap-anywhere md:px-10 md:py-8">{children}</main>
     </div>
   );
 }
@@ -96,9 +96,6 @@ function Navigation({ path, waiting, person }: Omit<Props, 'children'> & { perso
               <span className="ms-auto text-xs font-medium text-muted-foreground">{waiting} waiting</span>
             </>
           )}
-        </Place>
-        <Place to="/inbox" icon={Inbox} path={path}>
-          Inbox
         </Place>
         <Place to="/usage" icon={ChartColumn} path={path}>
           Usage

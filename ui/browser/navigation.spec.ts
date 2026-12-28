@@ -24,7 +24,7 @@ const planned: Schemas['WorkItemPage'] = {
 test('each page has its title, and a plan leads back to its Work Item', async ({ page }) => {
   await answer(page, { pages: [planned], plans: { P1: '# Colours' } });
   await page.goto('/');
-  await expect(page).toHaveTitle('Work Items - Omnigrex');
+  await expect(page).toHaveTitle('Home - Omnigrex');
   await page.goto('/work-items/W-1');
   await expect(page).toHaveTitle('W-1 Add a logo - Omnigrex');
 
@@ -33,9 +33,11 @@ test('each page has its title, and a plan leads back to its Work Item', async ({
   await expect(page).toHaveTitle('Plan P1 of W-1 - Omnigrex');
   await expect(page.getByRole('heading', { name: 'Colours', level: 2 })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Back to W-1' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'W-1', exact: true }).click();
   await expect(page).toHaveURL('/work-items/W-1#plan-revisions');
-  await page.getByRole('link', { name: 'All Work Items' }).click();
+  const way = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(way).toHaveText('Home / W-1');
+  await way.getByRole('link', { name: 'Home' }).click();
   await expect(page).toHaveURL('/');
 });
 
@@ -57,8 +59,33 @@ test('an address with an entry leads to it, and the way back from a plan to the 
   await expect(page.locator(':target')).toBeInViewport();
 
   await page.goto('/work-items/W-1?plan=P1');
-  await page.getByRole('link', { name: 'Back to W-1' }).click();
+  await page.getByRole('main').getByRole('link', { name: 'W-1', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Plan revisions' })).toBeInViewport();
+});
+
+test('a plan stays in its place on a phone when it becomes known when it was written', async ({ page }) => {
+  // The longest that the line can be in English.
+  const written_at = new Date(2026, 11, 20, 12, 50).toISOString();
+  const plan_revisions = [{ reference: 'P1', written_at, published: false }];
+  await answer(page, { pages: [{ ...planned, plan_revisions }], plans: { P1: 'The plan.' } });
+  for (const width of [320, 360, 375, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    await page.route('**/api/work-items/W-1', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.goto('/work-items/W-1?plan=P1');
+    const text = page.getByText('The plan.');
+    await expect(text).toBeVisible();
+    const before = await text.boundingBox();
+    letGo();
+    await expect(page.getByText('not published')).toBeVisible();
+    expect(await text.boundingBox(), `at ${width}`).toEqual(before);
+  }
 });
 
 test('a plan revision that does not exist is not found', async ({ page }) => {
@@ -101,7 +128,7 @@ test.describe('on a phone held sideways', () => {
     await page.goto('/');
     await expect(navigation(page)).toBeVisible();
     const links = page.getByRole('banner').getByRole('link');
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(4);
     const heights = await links.evaluateAll((all) => all.map((link) => link.getBoundingClientRect().height));
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
   });

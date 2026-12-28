@@ -23,6 +23,9 @@ func (store *Store) UpdateCollaboration(ctx context.Context, owner Owner, change
 	return store.updateCollaboration(ctx, owner.ID, change)
 }
 
+// AgentTurnSlotsLockID is the advisory lock that guards the slots.
+const AgentTurnSlotsLockID = agentTurnSlotsLockID
+
 // StaleRuntimeStopForTest binds the stop platform to an already claimed
 // stale-runtime stop job lease, exactly as ClaimStaleRuntimeStop does.
 func StaleRuntimeStopForTest(store *Store, lease JobLease) turnexecution.StopJob {

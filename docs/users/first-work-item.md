@@ -2,7 +2,7 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-This page leads you from an empty overview to a merged change.
+This page leads you from an empty Home page to a merged change.
 You do everything in the Omnigrex UI, except the merge, which you do on GitHub.
 To work through a GitHub Issue instead, read [the same way through an Issue](#the-same-way-through-a-github-issue).
 
@@ -18,8 +18,8 @@ A repository with a Workflow of its own can have other Stages.
 ## 1. Create the Work Item
 
 1. Open the UI, and choose **New Work Item** in the navigation.
-2. Choose the **Repository**.
-3. Write a **Title** and a **Description**.
+2. Write a **Title** and a **Description**.
+3. Choose the **Repository**.
 4. Choose the **Workflow** `development`, so that the work starts at once.
 5. Leave **Create a new Issue for it** alone, if you see it: you need no Issue.
 6. Choose **Create Work Item**.
@@ -42,12 +42,12 @@ The Developer starts to implement at once, so decide the important questions bef
 If you want to agree on a plan first, see [Planning](planning.md).
 
 You are now on the page of your Work Item, which has a reference such as `W-1`.
-If the Workflow could not start, you stay on the form, which says why and links to the Work Item.
+If the Workflow could not start, a message in place of the form says why and links to the Work Item.
 Follow the link, and choose the Workflow under **Start a Workflow** once the reason is gone.
 
 ## 2. Follow the work
 
-The facts at the top say how far the work is.
+The top of the page says how far the work is, and "Nothing needs you now." while it goes on without you.
 The page updates by itself.
 
 | State | Stage | What happens |
@@ -59,13 +59,13 @@ The page updates by itself.
 | Running | `review_fix` | The Developer works on what the Reviewer or a person asked for |
 
 The **Timeline** further down tells everything that people and agents said and did.
-You do not have to watch: when somebody is needed, the Work Item appears in the **Inbox**.
+You do not have to watch: when somebody is needed, the Work Item appears on **Home** under **Needs you**.
 
 ## 3. Answer a question
 
 An agent that needs a decision asks, and the state becomes **Waiting for input**.
 
-1. Open the Work Item from the **Inbox**, or follow **Answer R1** at the top of its page.
+1. Choose **Answer** at the Work Item on **Home**, which leads to the questions on its page.
 2. Choose an option for each question, or write your own answer.
    An option that the agent recommends is marked, and nothing is chosen for you.
 3. Choose **Send answers**.
@@ -80,7 +80,7 @@ See [Questions and instructions](clarification.md) for more.
 
 If an agent is blocked, or repairs did not help after a few tries, the state becomes **Human Handoff** and nothing runs.
 
-1. Read the cause under **What you can do**.
+1. Choose **Resume** at the Work Item on **Home**, and read the cause under **Resume the work**.
 2. Remove the cause, or decide what the agent asks for.
 3. Write what the agent should know into **Note for the agent**.
 4. Choose **Resume**.
@@ -90,23 +90,23 @@ The work goes on where it stopped.
 
 ## 5. Look at the result
 
-When the Reviewer approved the change, the state becomes **Completed**, and the Work Item is in the inbox because it now waits for you.
+When the Reviewer approved the change, the state becomes **Completed**, and Home lists the Work Item under **Needs you** because it now waits for you.
 Its page says what is next: a person merges the Pull Request on GitHub, and Omnigrex then closes the Work Item.
 
-1. Follow the link of the **Change Proposal** to read the Pull Request on GitHub.
+1. Choose the button to open the Pull Request, such as **Open Pull Request #7**, to read it on GitHub.
 2. Look at the changed files, the checks, and the Review.
 
-If something is missing, choose **Request changes** under **Give a Review**, say what, also on single lines, and send it.
-The form says before that this starts the Stage `review_fix`: the Developer reads your Review and goes on with the same Pull Request, and the checks and the Reviewer follow.
+If something is missing, choose **Ask for changes**, say what, also on single lines, and submit the Review.
+The dialog says before that this starts the Stage `review_fix`: the Developer reads your Review and goes on with the same Pull Request, and the checks and the Reviewer follow.
 Each such Review starts agents, which costs tokens.
 An approval and a Review that only comments start nothing.
-If the form says that a request for changes starts nothing either, your repository has [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes): choose **Resume** after it.
+If the dialog says that a request for changes starts nothing either, your repository has [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes): choose **Resume** after it.
 
 ## 6. Merge on GitHub
 
 Merge the Pull Request on GitHub, as you merge any other.
 If GitHub asks for an approval first, a person gives it on GitHub: **Approve** in the UI is only a comment there.
-A few moments later the Work Item is **Closed** and gone from the inbox.
+A few moments later the Work Item is **Closed** and no longer under **Needs you**.
 You have delivered your first Work Item.
 
 If it is not closed after a few minutes, choose **Close** on its page; see [After a merge](workflow-and-labels.md#after-a-merge).

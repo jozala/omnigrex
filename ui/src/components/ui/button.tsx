@@ -2,13 +2,15 @@ import { Button as ButtonPrimitive } from '@base-ui/react/button';
 import { cn } from '../cn';
 
 const base =
-  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0';
+  'inline-flex max-w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors wrap-anywhere data-disabled:cursor-not-allowed data-disabled:bg-accent data-disabled:text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0';
 
 const variants = {
+  /** What a person usually does next, of which a place has one at most. */
+  primary: 'border-0 bg-primary text-primary-foreground hover:bg-primary/90',
   /** Leads somewhere, or does something of less weight. */
   outline: 'border border-input bg-card text-foreground hover:bg-accent',
   /** An icon that needs no frame of its own. */
-  ghost: 'text-foreground hover:bg-accent',
+  ghost: 'border-0 bg-transparent text-foreground hover:bg-accent',
 };
 
 // A finger hits what is 44 pixels high, also on a phone held sideways, which is as wide as `md`.

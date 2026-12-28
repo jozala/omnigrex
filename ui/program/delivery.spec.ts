@@ -14,25 +14,25 @@ const fitsPhone = async (page: Page) =>
 test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
   // At a desk Ann creates the Work Item and starts its Workflow.
   await desktop.goto('/');
-  await desktop.getByRole('main').getByRole('link', { name: 'New Work Item' }).click();
+  await desktop.getByRole('link', { name: 'New Work Item', exact: true }).click();
   await desktop.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
   await desktop.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
   await desktop.getByRole('textbox', { name: 'Description' }).fill('Greet new contributors.');
   await desktop.getByRole('combobox', { name: 'Workflow' }).selectOption('development');
   await desktop.getByRole('button', { name: 'Create Work Item' }).click();
   await expect(desktop).toHaveURL('/work-items/W-1');
-  await expect(desktop.getByRole('heading', { name: 'W-1 Add a greeting', level: 1 })).toBeVisible();
+  await expect(desktop.getByRole('heading', { name: 'Add a greeting', level: 1 })).toBeVisible();
   await expect(state(desktop, 'Waiting for input')).toBeVisible();
 
-  // On her phone the inbox leads her to the round, which she answers.
+  // On her phone Home leads her to the panel with the questions, which she answers.
   const mobile = await (await browser.newContext({ ...phone, baseURL: test.info().project.use.baseURL })).newPage();
-  await mobile.goto('/inbox');
+  await mobile.goto('/');
   const waiting = mobile.getByRole('listitem').filter({ hasText: 'W-1' });
   await expect(waiting).toContainText('What is the file called?');
   await fitsPhone(mobile);
   await waiting.getByRole('link', { name: 'Add a greeting' }).tap();
-  await expect(mobile).toHaveURL('/work-items/W-1#R1');
-  await expect(mobile.locator(':target')).toContainText('asked R1');
+  await expect(mobile).toHaveURL('/work-items/W-1#actions');
+  await expect(mobile.locator(':target')).toContainText('What is the file called?');
   await expect(mobile.locator(':target')).toBeInViewport();
   await fitsPhone(mobile);
   await mobile
@@ -49,7 +49,7 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
 
   // The agent is blocked. She resumes it with a note.
   await expect(state(mobile, 'Human Handoff')).toBeVisible();
-  await mobile.goto('/inbox');
+  await mobile.goto('/');
   await expect(waiting).toContainText('The licence needs a decision.');
   await fitsPhone(mobile);
   await waiting.getByRole('link', { name: 'Add a greeting' }).tap();
@@ -62,13 +62,16 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
   await expect(state(desktop, 'Completed')).toBeVisible();
   await expect(desktop.getByRole('article').filter({ hasText: 'CC0 it is.' })).toBeVisible();
   await expect(desktop.getByRole('link', { name: /Pull Request #1/ }).first()).toBeVisible();
-  await desktop.getByRole('radio', { name: /approve/i }).check();
-  await desktop.getByRole('textbox', { name: 'Text', exact: true }).fill('Just what I asked for.');
-  await desktop.getByRole('button', { name: 'Submit the Review' }).click();
+  await desktop.getByRole('button', { name: 'Give a Review', exact: true }).click();
+  const review = desktop.getByRole('dialog', { name: 'Give a Review' });
+  await review.getByRole('radio', { name: /approve/i }).check();
+  await review.getByRole('textbox', { name: 'Text', exact: true }).fill('Just what I asked for.');
+  await review.getByRole('button', { name: 'Submit the Review' }).click();
+  await expect(review).toHaveCount(0);
   await expect(desktop.getByRole('article').filter({ hasText: 'Just what I asked for.' })).toBeVisible();
 
   // Bob merges, which closes the Work Item, and nothing waits for a person any more.
   await expect(state(desktop, 'Closed')).toBeVisible();
-  await desktop.getByRole('link', { name: 'Inbox' }).click();
-  await expect(desktop.getByText('Nothing waits for a person')).toBeVisible();
+  await desktop.getByRole('navigation', { name: 'Omnigrex' }).getByRole('link', { name: 'Home' }).click();
+  await expect(desktop.getByText('Nothing needs you now.')).toBeVisible();
 });

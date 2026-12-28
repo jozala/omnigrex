@@ -1,6 +1,7 @@
 import { answer, decides, expect, type Schemas, test, withoutScrollAnchoring } from './api';
+import { openText } from './forms';
 
-// What the forms of M9 slice U3 decide beside inbox.spec.ts and answering.spec.ts.
+// What the forms of M9 slice U3 decide beside answering.spec.ts.
 
 const at = '2026-12-20T09:00:00Z';
 const ann: Schemas['Author'] = { kind: 'user', name: 'Ann Nowak' };
@@ -75,14 +76,14 @@ test('a choice can be taken back', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Send answers' })).toBeDisabled();
 });
 
-test('the way back to the inbox keeps its filter', async ({ page }) => {
+test('the way back to Home keeps its filter', async ({ page }) => {
   const entry = { work_item: farewell, needed: [round] };
   await answer(page, {
     inbox: [entry, { ...entry, work_item: { ...farewell, reference: 'W-4', title: 'Another' } }],
     involved: ['W-3'],
     ...pageWith(round),
   });
-  await page.goto('/inbox');
+  await page.goto('/');
   await page.getByRole('checkbox', { name: /involving me/i }).check();
   await page.getByRole('link', { name: 'Add a farewell' }).click();
   await expect(page.getByRole('group', { name: 'Which tone?' })).toBeVisible();
@@ -190,7 +191,7 @@ const inputs: Schemas['TimelineEntry'][] = [
   { ...steered, reference: 'A3' },
 ];
 
-test('what Omnigrex would refuse is disabled, with the reason', async ({ page }) => {
+test('what Omnigrex would refuse is disabled or not there, with the reason', async ({ page }) => {
   const nobody = 'no Stage is running on this Work Item right now.';
   const ended = 'the work that this belongs to has ended.';
   await answer(page, {
@@ -205,8 +206,8 @@ test('what Omnigrex would refuse is disabled, with the reason', async ({ page })
   });
   await page.goto('/work-items/W-3');
   const instruction = page.getByRole('button', { name: 'Send instruction' });
-  await expect(instruction).toBeDisabled();
-  await expect(instruction).toHaveAccessibleDescription(`No instruction now: ${nobody}`);
+  await expect(page.getByText(`No instruction now: ${nobody}`)).toBeVisible();
+  await expect(instruction).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send comment' })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Amend A1' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Amend A1' })).toHaveAccessibleDescription(
@@ -286,7 +287,10 @@ test('a refusal shows what is new and keeps the draft', async ({ page }) => {
     await expect(page.getByRole('group', { name: 'How long?' }), name).toBeVisible();
     await expect(page.getByRole('alert')).toContainText(reason);
     await expect(field, name).toHaveValue('Be warm.');
-    if (path !== 'answers') {
+    if (path === 'steering') {
+      await expect(page.getByRole('button', { name })).toHaveCount(0);
+      await expect(page.getByText(`No instruction now: ${refusal}`)).toBeVisible();
+    } else if (path === 'amendments') {
       await expect(page.getByRole('button', { name })).toBeDisabled();
     }
   }
@@ -383,15 +387,15 @@ test('a page that cannot be read again keeps what the person writes', async ({ p
   await expect(tone).toHaveValue('Be warm.');
 });
 
-test('an inbox that cannot be read does not look empty, and an entry leads to its round', async ({ page }) => {
+test('a Home that cannot read the inbox does not look empty, and an entry leads to its answer', async ({ page }) => {
   await answer(page, {});
   await page.route('**/api/inbox*', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
-  await page.goto('/inbox');
-  await expect(page.getByText('The inbox could not be loaded')).toBeVisible();
-  await expect(page.getByText('Nothing waits for a person')).toHaveCount(0);
+  await page.goto('/');
+  await expect(page.getByText('What needs you could not be loaded')).toBeVisible();
+  await expect(page.getByText('Nothing needs you now.')).toHaveCount(0);
   await answer(page, { inbox: [{ work_item: farewell, needed: [round] }] });
-  await page.goto('/inbox');
-  await expect(page.getByRole('link', { name: 'Add a farewell' })).toHaveAttribute('href', '/work-items/W-3#R1');
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'Add a farewell' })).toHaveAttribute('href', '/work-items/W-3#actions');
 });
 
 test('a link to a round leads there at once, and nobody is disturbed who answers while the actions load', async ({
@@ -407,8 +411,8 @@ test('a link to a round leads there at once, and nobody is disturbed who answers
     await route.fallback();
   });
   await page.goto('/work-items/W-3#R1');
+  await expect(page.getByRole('article').filter({ hasText: 'Which tone?' })).toBeInViewport();
   const tone = page.getByRole('group', { name: 'Which tone?' }).getByRole('textbox');
-  await expect(tone).toBeInViewport();
   await tone.pressSequentially('Be ');
   load();
   await expect(page.getByText('Loading what you can do…')).toHaveCount(0);
@@ -440,7 +444,7 @@ test('nobody is disturbed who chose an option or scrolled while the actions load
   await expect(warm).toHaveAttribute('aria-pressed', 'true');
 
   await page.reload();
-  await expect(warm).toBeInViewport();
+  await expect(page.getByRole('article').filter({ hasText: 'Which tone?' })).toBeInViewport();
   await page.evaluate(() => window.scrollTo(0, 0));
   load();
   await expect(loading).toHaveCount(0);
@@ -472,7 +476,7 @@ test('what a person wrote to agents stays when they move the Work Item, and the 
     return { accepted: true, by: ann };
   });
   await page.goto('/work-items/W-3');
-  const wish = page.getByRole('textbox', { name: 'Text for polish' });
+  const wish = await openText(page, 'polish');
   const tone = page.getByRole('group', { name: 'Which tone?' }).getByRole('textbox');
   const comment = page.getByRole('textbox', { name: 'Comment' });
   await wish.fill('Mention the licence.');
@@ -490,6 +494,6 @@ test('what a person wrote to agents stays when they move the Work Item, and the 
   await expect(tone).toHaveValue('Be warm.');
   await expect(comment).toHaveValue('Is it over?');
   await expect(wish).toHaveValue('Mention the licence.');
-  await expect(page.getByRole('button', { name: 'Send instruction' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Send instruction' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send comment' })).toBeEnabled();
 });

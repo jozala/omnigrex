@@ -1,4 +1,4 @@
-# Debian Bookworm/amd64 iptables and jq dependency closures added to the golden image.
+# Debian Bookworm/amd64 iptables, jq, and headless Chromium dependency closures added to the golden image.
 2928d3ca6ca8a3dc3f423f6752822b1f3614a5ba609ff7806bcba4449ffe90e1 pool/main/i/iptables/iptables_1.8.9-2_amd64.deb
 f2c48b367f9ec13f9aa577e7ccf81b371ce5d5fe22dddf9d7aa99f1e0bb7cfc4 pool/main/i/iptables/libip4tc2_1.8.9-2_amd64.deb
 be88db3dfa2fe3345ea343207f7c75345602686121e579023d021c348b9b4f4d pool/main/i/iptables/libip6tc2_1.8.9-2_amd64.deb
@@ -10,3 +10,30 @@ ae5cbba417ea48f34c1f72c27e8146a81f20614c1296bca2cd7234c8215fddcc pool/main/libn/
 f2303584378ac85f6d3a9ae8e46412196061681e81610d3b020abe4b5d389eb0 pool/main/j/jq/jq_1.6-2.1+deb12u2_amd64.deb
 f501b6349a3c2462af59e7a598ebd71e7889de46c9ddf852eb12ebeba7df21a2 pool/main/j/jq/libjq1_1.6-2.1+deb12u2_amd64.deb
 59ecfce6d88c7c4b09496ce182b3b8303e8e8477664e009b16ae83a09cd12be7 pool/main/libo/libonig/libonig5_6.9.8-1_amd64.deb
+
+# Playwright Chromium libraries and dependencies absent from the pinned Pi golden base.
+# Includes libnssutil3.so (in libnss3); base-provided libraries remain pinned by its digest.
+441bc1c6cefdc01f519310abf55823deb868898480dee09a05aa44e8c83cabc2 pool/main/a/at-spi2-core/at-spi2-common_2.46.0-5_all.deb
+44c77b076a7b11ae99712439022d822245b1994c435da564ebd320bb676faf4c pool/main/a/alsa-lib/libasound2_1.2.8-1+b1_amd64.deb
+fe0780d2d3674b2977e0acb0d48b448ad72ba1642564b7dc537f55e839984c2d pool/main/a/alsa-lib/libasound2-data_1.2.8-1_all.deb
+fbb07714fdd3fdee7b63fd8595053f4fa8021d8e350a5de6281c6ce7cd4f158f pool/main/a/at-spi2-core/libatk-bridge2.0-0_2.46.0-5_amd64.deb
+909dd661e03760a9ba1529bfc772f259cec8431999ee38b7c5521186237cdd98 pool/main/a/at-spi2-core/libatk1.0-0_2.46.0-5_amd64.deb
+1c0332f3b712a8e5ee56800bbcab83a8f92098874094f2b0bdfd6b7fd45e8b83 pool/main/a/at-spi2-core/libatspi2.0-0_2.46.0-5_amd64.deb
+a99d635f07a49cfbd24de151155c4f815a5adf867855e7ba13ecc3b25ffa52b9 pool/main/a/avahi/libavahi-client3_0.8-10+deb12u1_amd64.deb
+b21e33c3797c834e9a9ce0f1085e6d3f721db496d550505ab2f364d52097fe6f pool/main/a/avahi/libavahi-common-data_0.8-10+deb12u1_amd64.deb
+0c12791afe1be09d8362161244d7a51e82a67a55f3909f4c29ee3dd424c3a5f1 pool/main/a/avahi/libavahi-common3_0.8-10+deb12u1_amd64.deb
+8dbfd3b7cd81166a2d79bb7e3898b0203fec05c7e927f60e207122a1e36b95c8 pool/main/c/cups/libcups2_2.4.2-3+deb12u9_amd64.deb
+18ee0ce5fab9f7b671e87da1e9fa18660e36e04a3402f24bdb8635e0ba1d35f6 pool/main/d/dbus/libdbus-1-3_1.14.10-1~deb12u1_amd64.deb
+32f9664138b38b224383c6986457d5ad2ec8efd559b1a0ce7749405f7a451aad pool/main/libd/libdrm/libdrm-common_2.4.114-1_all.deb
+be18fb670797ba32da9628cf3e8acd83160d8db8c8dd842501dd8e401c3b5371 pool/main/libd/libdrm/libdrm2_2.4.114-1+b1_amd64.deb
+4323840f2b7b3e108990848529125d99c0956ae5a854c1e0568ed08c8faeaa2e pool/main/m/mesa/libgbm1_22.3.6-1+deb12u2_amd64.deb
+6cca09767e94e4b5d2888ef31ad797bd3e7cec27fbbe98b49b10d4884746ce77 pool/main/n/nspr/libnspr4_4.35-1_amd64.deb
+bb4339de2e76be9862225447c6c24b9d759baba5ee861d86dfb558ebf4474d14 pool/main/n/nss/libnss3_3.87.1-1+deb12u2_amd64.deb
+df0396221d7b794496a687ec61fae82b6465648bc0ab6501ba0a5ed7f56eb8d6 pool/main/w/wayland/libwayland-server0_1.21.0-1_amd64.deb
+4c26ebf519d2ebc22fc1416dee45e12c4c4ef68aa9b2ed890356830df42b652a pool/main/libx/libxcomposite/libxcomposite1_0.4.5-1_amd64.deb
+fcdf7e4c29b307ba8711c864e1e646d76315a8f55121198143653e56592fa8a7 pool/main/libx/libxdamage/libxdamage1_1.1.6-1_amd64.deb
+1cd616396ff2ecae77e6e8b5b7695d414f0146de2d147837a2a02165f99e1a2c pool/main/libx/libxfixes/libxfixes3_6.0.0-2_amd64.deb
+6c2fb5f241b311788990122c6e693915867cd8ed9d6da2e3524aec7ed3cdb4c0 pool/main/libx/libxi/libxi6_1.8-1+b1_amd64.deb
+e3fe045b9a33a101de1c5a912a4a10928db055c3f68930f47eccbb44d7c7d54e pool/main/libx/libxkbcommon/libxkbcommon0_1.5.0-1_amd64.deb
+e2e10b672085ddf1d294cd689ed21bde5899325fd13626c2614b7d7b2d49a808 pool/main/libx/libxrandr/libxrandr2_1.5.2-2+b1_amd64.deb
+28a79c61b785f403da93af58c39aed13c022032935e3e54362c6707169cfe982 pool/main/x/xkeyboard-config/xkb-data_2.35.1-1_all.deb

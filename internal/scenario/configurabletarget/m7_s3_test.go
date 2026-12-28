@@ -660,7 +660,8 @@ func TestNeedsInputNotifiesSource(t *testing.T) {
 // cancelled-started-item-sends-to-source (M7-Q37, Q24; section 3.5): a
 // human closes the Issue of S1 while it waits for an answer, which cancels
 // its Attempt; its on_cancel sends slice.cancelled to the source, and the
-// Dispatcher wakes with the event naming the sender.
+// Dispatcher wakes with the event naming the sender and the Stage of its
+// latest activation.
 func TestCancelledStartedItemSendsToSource(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
@@ -677,7 +678,10 @@ func TestCancelledStartedItemSendsToSource(t *testing.T) {
 			fmt.Sprintf("dispatch DISPATCHER #%d", source),
 			fmt.Sprintf("implement DEVELOPER #%d", started),
 			fmt.Sprintf("dispatch DISPATCHER #%d", source))
-		wantSourceWoken(t, run, source, sliceCancelled, started, "slice")
+		section := wantSourceWoken(t, run, source, sliceCancelled, started, "slice", "implement")
+		if !strings.Contains(section, senderStage) {
+			t.Errorf("the rendered event = %q, want it from the sender's Stage: %q", section, senderStage)
+		}
 	})
 }
 

@@ -80,6 +80,16 @@ run = [
   "npm run test:browser",
 ]
 
+[tasks.test-ui-browser-launch]
+description = "Qualify Chromium launch and rendering without root or system-package installation"
+depends = ["ui-install"]
+dir = "ui"
+env = { PLAYWRIGHT_BROWSERS_PATH = "0" }
+run = [
+  "npx playwright install --only-shell chromium",
+  "node scripts/check-chromium.mjs",
+]
+
 [tasks.test-integration]
 description = "Run Docker-backed integration tests"
 depends = ["pi-image"]
@@ -133,6 +143,10 @@ run = "docker build --platform linux/amd64 --file agent/environments/omnigrex/Do
 [tasks.test-development-image-cache]
 description = "Qualify image-local module downloads, fallback, and writable cache reuse without external network"
 run = "sh scripts/test-development-image-cache.sh"
+
+[tasks.test-development-image-browser]
+description = "Qualify the pinned Chromium with the development image's system libraries as the agent user"
+run = "sh scripts/test-development-image-browser.sh"
 
 [tasks.test-development-image-unit]
 description = "Run repository unit tests with the development image's actual system tools"
@@ -208,14 +222,29 @@ mise run test-pi-deployment
 
 [tasks.test-microsandbox]
 description = "Run the same release gates plus nested-container qualification on Linux/KVM"
+run = "mise run --continue-on-error --jobs 1 test-microsandbox-backend ::: test-microsandbox-pi"
+
+# CI runs these two parts on two machines. The groups of a part run side by side.
+# A failure doesn't stop the other groups, because a stopped cleanup could leave a deployment running.
+[tasks.test-microsandbox-backend]
+hide = true
+run = "mise run --continue-on-error test-microsandbox-integration ::: test-microsandbox-upgrades ::: test-pi-microsandbox-deployment"
+
+[tasks.test-microsandbox-pi]
+hide = true
+run = "mise run --continue-on-error test-pi-microsandbox-integration ::: test-microsandbox-workflow"
+
+# Both gates build the same image name, so they run one after the other.
+[tasks.test-microsandbox-upgrades]
+hide = true
 run = '''
-mise run test-microsandbox-integration
-mise run test-pi-microsandbox-integration
-OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' mise run test-pi-microsandbox-workflow
 OMNIGREX_PI_UPGRADE_MODE=bundle mise run test-pi-microsandbox-upgrade
 OMNIGREX_PI_BACKEND=microsandbox sh scripts/test-pi-bundle-requalification.sh
-mise run test-pi-microsandbox-deployment
 '''
+
+[tasks.test-microsandbox-workflow]
+hide = true
+run = "OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' mise run test-pi-microsandbox-workflow"
 
 [tasks.test-pi-deployment]
 description = "Smoke-test the Pi image-only Docker bundle on the daemon host, using disposable fixture secrets"

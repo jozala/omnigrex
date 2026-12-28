@@ -93,3 +93,80 @@ These are estimates from the measurements, not promises.
 | --- | ---: | ---: |
 | Pull Request | 31-34 min | 12-15 min |
 | `main` to `release-candidate` | about 90 min or more | 25-30 min |
+
+## Results
+
+The work was done on 2026-12-28.
+
+"Before" is the state right before the slice, so it already has the gains of earlier slices.
+The "After" of slices 1, 6 and 7 and of the browser tests comes from runs of the final layout, and the others come from the trial of the slice.
+
+| Slice | Pull Request | Before | After |
+| --- | --- | --- | --- |
+| 1 Development smoke | #391 | `development-smoke-microsandbox` 39-67 minutes, after the deployment smokes | 9-12 minutes, beside them |
+| 2 Store tests | #395 | 387 s | 61-103 s; 68-230 s in the final layout, where other groups of `docker-check` use the machine too |
+| 3 Pi cases on microVMs | #398 | 9 minutes | 4 minutes |
+| 4 Slow and flaky tests | #393, #399, #405 | Dependency tests 46 s, health check test 21 s, browser suite 172 s | 3 s, no wait, 112 s; store tests move the time of their database instead of sleeping |
+| 5 Reuse from `main` | #396 | 185 s for the microVM image, 195 s for vet and compiling | 43 s and 84 s, on Pull Requests only |
+| 6 `microsandbox` | #400, #411 | 23-28 minutes | two jobs of 7-12 minutes on Pull Requests, and of 9-14 on `main` |
+| 7 `docker-check` | #401, #406, #411 | 21-30 minutes | 9-13 minutes on Pull Requests, 10-16 on `main`; the UI checks run after the unit tests in `development-qualification` |
+| 8 Publication | none | 400 s | 393 s in a trial, so the change was dropped |
+| 9 Test quality | #404 | 24 scenario tests that others cover | removed, with about 1,750 lines |
+| Later: browser tests that control the time | #417 | 591 tests in 4.3-5.0 minutes | 2.6-3.9 minutes |
+
+Four things differ from the plan or came up on the way:
+
+- Artifacts of runs on `main` replace the caches of Q6, because GitHub does not record who saved a cache ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
+- The sixth job of Q5 is in use, as `microsandbox-pi` ([decision 0126](../decisions/0126-run-the-microvm-tests-on-two-machines.md)).
+- `docker-check` runs groups side by side, and so does `microsandbox`.
+  Both changes first made tests fail that depended on a fast machine or on files of another suite; #406, #408 and #409 fixed those.
+- Two rare races in Omnigrex itself showed up as failing tests.
+  Their fixes change production behavior, so Mariusz decides on them: #407 and #414.
+
+### Complete runs
+
+All times are from the push, including the wait for a free runner, and only green runs count.
+One more Pull Request run of the final layout failed, probably because of the race that #414 fixes.
+
+| Run | Before | Final layout | Target |
+| --- | --- | --- | --- |
+| Pull Request, to a green `check` | about 34 minutes | 10.8-15.8 minutes, half of them in 13.4 or less (10 green runs) | under 15 minutes |
+| `main`, to `release-candidate` | 88-114 minutes (the last 5 green runs before #391) | 30.3-33.7 minutes (5 runs) | under 30 minutes |
+
+GitHub assigns machines with different processors, and the same tests take up to 1.7 times as long on the slowest.
+The browser suite of the UI is part of `development-qualification` and grows with the UI: it had 298 tests in the morning of that day and 591 in the evening.
+The one Pull Request over 15 minutes waited for it, before #417 made it faster, so this job is the first to watch.
+
+`main` misses its target.
+The tests take 14-16 minutes there, and then `publish` and the smoke tests of the published images take 16-19 minutes more, one after the other.
+Publishing beside the tests would save most of that, but it contradicts decisions [0018](../decisions/0018-gate-pi-publication-on-both-backend-deployments.md) and [0036](../decisions/0036-aggregate-parallel-ci-qualification.md), so Mariusz decides on it.
+
+### What the scenarios catch in memory and on PostgreSQL
+
+This is the measurement of Q4.
+Random faults were planted in the lines of `internal/store` that the scenarios reach, for example `=` instead of `<>` or a missing `FOR UPDATE`.
+For each fault the store tests ran first, and the scenarios on PostgreSQL only when the store tests noticed nothing.
+
+| Who noticed the fault | Faults |
+| --- | --- |
+| The store tests | 99 |
+| Only the scenarios on PostgreSQL | 2 |
+| Neither | 18 |
+
+- The two faults are in code that no store test reaches: `openRounds` in `coordinator_needs.go`, which reads the open questions of Work Items, and `RetireCollaborationRounds` in `collaboration.go`, which closes them.
+- Most of the 18 loosen a check of several conditions, such as `||` changed to `&&` in the comparison of an Agent Turn's lease.
+  No test tries each condition alone.
+
+The scenarios in memory do not use the store, so a second measurement planted faults in the other code that both runs reach, such as the coordinator and the GitHub provider.
+Every fault was tried in both runs, and both noticed the same ones.
+
+| Who noticed the fault | Faults |
+| --- | --- |
+| The scenarios in memory and on PostgreSQL | 24 |
+| Only one of them | 0 |
+| Neither | 12 |
+
+- In this sample the scenarios on PostgreSQL showed nothing about the coordinator that the scenarios in memory did not show, and they need much more time: two CI jobs of 6-12 minutes instead of 2-4 minutes in one.
+  The sample is small, so rare differences are still possible.
+- Their own value is the connection between the coordinator and the store, where they caught 2 faults of 119 alone.
+- Both runs stay, as decided in Q4.

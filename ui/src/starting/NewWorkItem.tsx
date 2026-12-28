@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { type ActionResult, api, type CreationResult, type NewWorkItem as Wanted } from '../api/client';
+import { Checkbox } from '../components/Checkbox';
+import { textLink } from '../components/links';
+import { Page } from '../components/Page';
+import { SelectField } from '../components/SelectField';
+import { Button } from '../components/ui/button';
 import { Decided } from '../Decided';
-import { Words } from '../Markdown';
 import { LoadingFailed, Notice } from '../Notice';
-import { notBlank } from '../notBlank';
 import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { useWrites } from '../writes';
+import { TextFields } from './TextFields';
 
 const empty = { repository: '', title: '', description: '', workflow: '', mirror: false };
 
@@ -19,6 +23,17 @@ export function NewWorkItem() {
   const offered = useLoaded('repositories', (signal) => api.GET('/api/repositories', { signal }));
   const { sending, decision, submit } = useWrites();
   const [work, setWork] = useState(empty);
+  const { repository } = work;
+  const [version, setVersion] = useState(0);
+  // They are those of the repository, once the person chose one.
+  const workflows = useLoaded(
+    repository,
+    async (signal) =>
+      repository
+        ? api.GET('/api/workflows', { params: { query: { repository } }, signal })
+        : { data: { workflows: [] } },
+    version,
+  );
   const [created, setCreated] = useState<CreationResult>();
   const change = (changed: Partial<typeof empty>) => setWork((before) => ({ ...before, ...changed }));
 
@@ -41,161 +56,113 @@ export function NewWorkItem() {
   }
 
   return (
-    <>
-      <nav>
-        <a href="/">All Work Items</a>
-      </nav>
-      <h1>New Work Item</h1>
-      {offered.status === 'loading' && <p role="status">Loading the repositories…</p>}
-      {offered.status === 'failed' && (
-        <LoadingFailed title="The repositories could not be loaded" reason={offered.reason} />
-      )}
-      {offered.status === 'loaded' &&
-        !created &&
-        offered.data.repositories.length === 0 &&
-        (offered.data.unknown ? (
-          <LoadingFailed
-            title="The repositories are not known yet"
-            reason="Omnigrex could not read from the code host yet where it is installed. It keeps trying."
-          />
-        ) : (
-          <Notice
-            title="There is no repository to work in"
-            text="Omnigrex is not installed on any repository yet. Whoever runs it can install its app on the code host."
-          />
-        ))}
-      {offered.status === 'loaded' && !created && offered.data.repositories.length > 0 && (
-        <form
-          className="writing"
-          onSubmit={(event) => {
-            event.preventDefault();
-            create();
-          }}
-        >
-          <label>
-            Repository
-            <select
-              required
-              disabled={sending}
-              value={work.repository}
-              onChange={(event) => change({ repository: event.target.value, workflow: '' })}
-            >
-              <option value="">Choose a repository</option>
-              {offered.data.repositories.map(({ name }) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Title
-            <input
-              type="text"
-              required
-              readOnly={sending}
-              value={work.title}
-              onChange={(event) => {
-                notBlank(event);
-                change({ title: event.target.value });
-              }}
+    <Page title="New Work Item" name="New Work Item">
+      {/* As wide as a text can be read. */}
+      <div className="@container grid max-w-2xl min-w-0 gap-4">
+        {offered.status === 'loading' && <p role="status">Loading the repositories…</p>}
+        {offered.status === 'failed' && (
+          <LoadingFailed title="The repositories could not be loaded" reason={offered.reason} />
+        )}
+        {offered.status === 'loaded' &&
+          !created &&
+          offered.data.repositories.length === 0 &&
+          (offered.data.unknown ? (
+            <LoadingFailed
+              title="The repositories are not known yet"
+              reason="Omnigrex could not read from the code host yet where it is installed. It keeps trying."
             />
-          </label>
-          <label>
-            Description
-            <textarea
-              rows={10}
-              readOnly={sending}
-              value={work.description}
-              onChange={(event) => change({ description: event.target.value })}
+          ) : (
+            <Notice
+              title="There is no repository to work in"
+              text="Omnigrex is not installed on any repository yet. Whoever runs it can install its app on the code host."
             />
-          </label>
-          <WorkflowToStart
-            repository={work.repository}
-            workflow={work.workflow}
-            disabled={sending}
-            onChange={(workflow) => change({ workflow })}
-          />
-          {offered.data.mirror_kind && (
-            <label className="check">
-              <input
-                type="checkbox"
+          ))}
+        {offered.status === 'loaded' && !created && offered.data.repositories.length > 0 && (
+          <form
+            className="grid min-w-0 gap-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              create();
+            }}
+          >
+            <TextFields texts={work} readOnly={sending} onChange={change} />
+            <div className="grid min-w-0 gap-x-4 gap-y-3 @md:grid-cols-2 @xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] @xl:items-end">
+              <SelectField
+                label="Repository"
+                required
                 disabled={sending}
-                checked={work.mirror}
-                onChange={(event) => change({ mirror: event.target.checked })}
+                value={repository}
+                onChange={(event) => change({ repository: event.target.value, workflow: '' })}
+              >
+                <option value="">Choose a repository</option>
+                {offered.data.repositories.map(({ name }) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </SelectField>
+              {/* The Work Item can also be created without any. */}
+              <SelectField
+                label="Workflow"
+                disabled={sending}
+                value={work.workflow}
+                onChange={(event) => change({ workflow: event.target.value })}
+              >
+                <option value="">Start none now</option>
+                {workflows.status === 'loaded' &&
+                  workflows.data.workflows.map(({ name }) => <option key={name}>{name}</option>)}
+              </SelectField>
+              {offered.data.mirror_kind && (
+                <Checkbox
+                  disabled={sending}
+                  checked={work.mirror}
+                  onChange={(event) => change({ mirror: event.target.checked })}
+                >
+                  Create a new {offered.data.mirror_kind} for it
+                </Checkbox>
+              )}
+            </div>
+            {workflows.status === 'loaded' && <Unreadable reason={workflows.data.unreadable} />}
+            {workflows.status === 'failed' && (
+              <LoadingFailed
+                title="The Workflows could not be loaded"
+                reason={workflows.reason}
+                again={() => setVersion((before) => before + 1)}
               />
-              Create a new {offered.data.mirror_kind} for it
-            </label>
-          )}
-          <button type="submit">Create Work Item</button>
-          <Decided sending={sending} decision={decision} />
-          {decision?.status === 'failed' && (
-            <p>
-              The Work Item may have been created all the same. Sending the same again creates no second one. Before you
-              send something else, look for it in the overview, among the Work Items that are{' '}
-              <a href="/?state=not_started" target="_blank" rel="noopener">
-                not started
-              </a>{' '}
-              and the{' '}
-              <a href="/" target="_blank" rel="noopener">
-                active ones
-              </a>
-              .
-            </p>
-          )}
-        </form>
-      )}
-      {created && <Created result={created} mirrorKind={offered.status === 'loaded' ? offered.data.mirror_kind : ''} />}
-    </>
-  );
-}
-
-/** Offers the Workflows of the repository, once the person chose one. The Work Item can also be created without any. */
-function WorkflowToStart(props: {
-  repository: string;
-  workflow: string;
-  disabled: boolean;
-  onChange: (workflow: string) => void;
-}) {
-  const { repository, workflow, disabled, onChange } = props;
-  const [version, setVersion] = useState(0);
-  const offered = useLoaded(
-    repository,
-    async (signal) =>
-      repository
-        ? api.GET('/api/workflows', { params: { query: { repository } }, signal })
-        : { data: { workflows: [] } },
-    version,
-  );
-  return (
-    <>
-      <label>
-        Workflow
-        <select disabled={disabled} value={workflow} onChange={(event) => onChange(event.target.value)}>
-          <option value="">Start none now</option>
-          {offered.status === 'loaded' && offered.data.workflows.map(({ name }) => <option key={name}>{name}</option>)}
-        </select>
-      </label>
-      {offered.status === 'loaded' && <Unreadable reason={offered.data.unreadable} />}
-      {offered.status === 'failed' && (
-        <LoadingFailed
-          title="The Workflows could not be loaded"
-          reason={offered.reason}
-          again={() => setVersion((before) => before + 1)}
-        />
-      )}
-    </>
+            )}
+            <Button type="submit" variant="primary" className="justify-self-start">
+              Create Work Item
+            </Button>
+            <Decided sending={sending} decision={decision} />
+            {decision?.status === 'failed' && (
+              <p>
+                The Work Item may have been created all the same. Sending the same again creates no second one. Before
+                you send something else, look for it on Home, among the Work Items that are{' '}
+                <a href="/?state=not_started" target="_blank" rel="noopener" className={textLink}>
+                  not started
+                </a>{' '}
+                and the{' '}
+                <a href="/" target="_blank" rel="noopener" className={textLink}>
+                  active ones
+                </a>
+                .
+              </p>
+            )}
+          </form>
+        )}
+        {created && (
+          <Created result={created} mirrorKind={offered.status === 'loaded' ? offered.data.mirror_kind : ''} />
+        )}
+      </div>
+    </Page>
   );
 }
 
 /** Says why the default branch has no Workflow that can run, if that is so. */
 export function Unreadable({ reason }: { reason?: string }) {
-  return reason ? (
-    <div className="decision alert">
-      <p>Omnigrex cannot run the Workflows of the default branch, so none can be started:</p>
-      <p className="reason">
-        <Words text={reason} />
-      </p>
-    </div>
-  ) : null;
+  return (
+    reason && (
+      <Notice title="Omnigrex cannot run the Workflows of the default branch, so none can be started" reason={reason} />
+    )
+  );
 }
 
 /** Says what became of the creation. The page of the Work Item is on its way when everything happened. */
@@ -210,15 +177,15 @@ function Created({ result, mirrorKind }: { result: CreationResult; mirrorKind?: 
   return (
     <>
       <p ref={said} role="status" tabIndex={-1}>
-        <a href={`/work-items/${result.reference}`}>{result.reference}</a> was created.
+        <a href={`/work-items/${result.reference}`} className={textLink}>
+          {result.reference}
+        </a>{' '}
+        was created.
       </p>
       {missing.map(
         ([title, became]) =>
           became?.accepted === false && (
-            <Notice key={title} role="alert" title={title}>
-              <p className="reason">
-                <Words text={became.reason ?? ''} />
-              </p>
+            <Notice key={title} role="alert" title={title} reason={became.reason}>
               <p>You can do it on the page of the Work Item.</p>
             </Notice>
           ),

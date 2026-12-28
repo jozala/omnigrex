@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { answer, expect, type Schemas, test } from './api';
+import { openReview } from './forms';
 
 // What a person can read in the contents of a page. designSystem.spec.ts covers what is around them.
 
@@ -54,7 +55,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       actions: { 'W-1': { actions: [], review_commit: 'a'.repeat(40) } },
     });
     await page.goto('/work-items/W-1');
-    await page.getByRole('button', { name: 'Add a comment on a line' }).click();
+    await (await openReview(page)).getByRole('button', { name: 'Add a comment on a line' }).click();
     const shown = await placeholders(page);
     expect(shown.map(({ text }) => text)).toEqual(['docs/greeting.md']);
     expect(shown.filter(({ contrast }) => contrast < 4.5)).toEqual([]);

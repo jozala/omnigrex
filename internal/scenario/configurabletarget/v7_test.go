@@ -126,8 +126,7 @@ func setupScenario(t *testing.T, setup baseline.Setup, name string) scenario.Sce
 // TestV7Baseline plays closure-mid-activity and blocked-outcome-handoff on
 // every target: V7's specified transcripts, with the order of Omnigrex
 // label changes and comments within a run of them free (DIVERGENCES entry
-// 6), and the legacy goldens under the reviewed V7 scope rules of
-// v7_parity_test.go. infra-retry-limit is in v7_deployment_test.go.
+// 6). infra-retry-limit is in v7_deployment_test.go.
 func TestV7Baseline(t *testing.T) {
 	t.Parallel()
 	for name, setup := range map[string]baseline.Setup{
@@ -138,11 +137,10 @@ func TestV7Baseline(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
 				run := scenario.Play(t, setupScenario(t, setup, name), observedOn(t, target))
 				settle(run)
-				specified := v7Baselines[name].specified
-				if got, want := v3Scoped(t, "V7 replay", run.Transcript(), nil), v3Scoped(t, "V7 transcript", []byte(specified), nil); string(got) != string(want) {
+				specified := v7Baselines[name]
+				if got, want := v3Scoped(t, run.Transcript()), v3Scoped(t, []byte(specified)); string(got) != string(want) {
 					t.Errorf("transcript, Omnigrex label changes and comments canonical within each run:\n%s\nwant:\n%s", got, want)
 				}
-				compareV7WithLegacyGolden(t, name, run.Transcript())
 			})
 		})
 	}

@@ -1,11 +1,10 @@
 import { CSPProvider } from '@base-ui/react/csp-provider';
-import { type ReactNode, useReducer } from 'react';
+import { type ReactNode, useState } from 'react';
 import { api } from './api/client';
 import { AppShell } from './components/AppShell';
-import { Inbox, useMine } from './inbox/Inbox';
-import { Behind } from './live/Behind';
+import { Home } from './home/Home';
+import { useFilters } from './home/useFilters';
 import { useCurrent } from './live/useCurrent';
-import { Overview } from './overview/Overview';
 import { NewWorkItem } from './starting/NewWorkItem';
 import { UsagePage } from './usage/UsagePage';
 import { latest } from './useLoaded';
@@ -18,49 +17,33 @@ import { WorkItemPage } from './workItem/WorkItemPage';
  */
 export function App() {
   const path = window.location.pathname;
-  const [mine, setMine] = useMine();
-  const [version, readAgain] = useReducer((before: number) => before + 1, 0);
-  // The navigation counts them on every page. The inbox shows the same ones, unless it shows only those of the person.
+  const page = pageAt(path);
+  const [filters, change] = useFilters();
+  const { mine } = filters;
+  // Somebody who asks for all that waits again gets it anew, since it may be old when reading it failed meanwhile.
+  const [asked, setAsked] = useState({ mine, version: 0 });
+  if (asked.mine !== mine) {
+    setAsked({ mine, version: mine ? asked.version : asked.version + 1 });
+  }
+  // The navigation counts them on every page. Home shows the same ones, unless it shows only those of the person.
   const waiting = useCurrent('waiting', (signal) => api.GET('/api/inbox', { signal }), {
-    pause: 2000,
-    version,
-    aside: path !== '/inbox' || mine,
+    // As long as that of the active Work Items, so that a change reaches both lists of Home together.
+    pause: 3000,
+    version: asked.version,
+    aside: page !== undefined || mine,
   });
-  const showMine = (next: boolean) => {
-    setMine(next);
-    if (!next) {
-      // Somebody asked for all of them, which may be old when reading them failed meanwhile.
-      readAgain();
-    }
-  };
   return (
     // The policy blocks the style elements that Base UI would add.
     <CSPProvider disableStyleElements>
       <AppShell path={path} waiting={latest(waiting)?.entries.length ?? 0}>
-        {path === '/inbox' ? (
-          <Following>
-            <Inbox all={waiting} mine={mine} setMine={showMine} />
-          </Following>
-        ) : (
-          <View path={path} />
-        )}
+        {page ?? <Home all={waiting} filters={filters} change={change} />}
       </AppShell>
     </CSPProvider>
   );
 }
 
-/** A page whose contents follow what changes, so it says when they do not. */
-function Following({ children }: { children: ReactNode }) {
-  return (
-    <>
-      <Behind />
-      {children}
-    </>
-  );
-}
-
-/** The usage, a plan revision, a Work Item, the form for a new one, or else the overview. */
-function View({ path }: { path: string }) {
+/** The usage, a plan revision, a Work Item, or the form for a new one, or else nothing, which is Home. */
+function pageAt(path: string): ReactNode | undefined {
   const reference = path.match(/^\/work-items\/([^/]+)$/)?.[1];
   const revision = new URLSearchParams(window.location.search).get('plan');
   if (reference === 'new') {
@@ -69,9 +52,8 @@ function View({ path }: { path: string }) {
   if (reference && revision) {
     return <Plan reference={reference} revision={revision} />;
   }
-  return (
-    <Following>
-      {path === '/usage' ? <UsagePage /> : reference ? <WorkItemPage reference={reference} /> : <Overview />}
-    </Following>
-  );
+  if (reference) {
+    return <WorkItemPage reference={reference} />;
+  }
+  return path === '/usage' ? <UsagePage /> : undefined;
 }

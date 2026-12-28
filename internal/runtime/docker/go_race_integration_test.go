@@ -19,6 +19,7 @@ import (
 )
 
 func TestPiImageRunsGoRaceTests(t *testing.T) {
+	t.Parallel()
 	image := environmentOrDefault("OMNIGREX_PI_IMAGE", "omnigrex/pi:1.10.0")
 	arch := dockerCommand(t, "image", "inspect", "--format", "{{.Architecture}}", image)
 	profile, err := runtimeprofile.NewCandidatePiV2(

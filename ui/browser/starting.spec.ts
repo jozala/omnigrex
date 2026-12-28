@@ -40,7 +40,7 @@ async function click(control: Locator): Promise<void> {
 /** Opens the form as a person does. */
 async function openForm(page: Page): Promise<void> {
   await page.goto('/');
-  await click(page.getByRole('main').getByRole('link', { name: 'New Work Item' }));
+  await click(page.getByRole('link', { name: 'New Work Item', exact: true }));
   await expect(page).toHaveURL('/work-items/new');
 }
 
@@ -79,7 +79,7 @@ test('work-item-started-without-issue', async ({ page }) => {
   await createWorkItem(page).click();
 
   await expect(page).toHaveURL('/work-items/W-5');
-  await expect(page.getByRole('heading', { name: 'W-5 Add a greeting', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Add a greeting', level: 1 })).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]?.key).toBeTruthy();
   expect(writes[0]?.body).toMatchObject({
@@ -197,8 +197,9 @@ test('work-item-created-not-started is started from its page', async ({ page }) 
   // Carl was faster, and the page now tells what the Work Item does.
   await expect(page.getByText(/Carl Berg/)).toBeVisible();
   await expect(page.getByRole('main')).toContainText('Running');
-  await expect(page.getByText('The Attempt of planning is active.')).toBeVisible();
-  await expect(start).toBeDisabled();
+  // None can start while that one goes on, so there is nothing to choose.
+  await expect(start).toHaveCount(0);
+  await expect(choice(page, 'Workflow')).toHaveCount(0);
   expect(writes).toEqual([
     { path: '/api/work-items/W-5/start', key: 'start:planning', body: { workflow: 'planning' } },
   ]);
@@ -256,7 +257,7 @@ test('the title and the description are edited on the page', async ({ page }) =>
   await expect(field(page, 'Description')).toHaveValue('Say it in *Polish*.');
 
   await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByRole('heading', { name: 'W-5 Say hello', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Say hello', level: 1 })).toBeVisible();
   await expect(page.getByText('Say it in Polish.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   expect(writes.at(-1)?.body).toEqual({ title: 'Say hello', description: 'Say it in *Polish*.' });
@@ -304,6 +305,7 @@ test('ui-born-work-item-gets-issue, an existing one', async ({ page }) => {
   await number.fill('7');
   await link.click();
   await expect(page.getByRole('alert')).toContainText('Ticket #7 belongs to another Work Item.');
+  await expect(number, 'what the person wrote is still there').toHaveValue('7');
   await number.fill('12');
   await link.click();
 

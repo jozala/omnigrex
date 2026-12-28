@@ -15,6 +15,7 @@ import (
 )
 
 func TestPiRepositoryEnvironmentRejectsUnqualifiedResolution(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, "docker", "image", "inspect", "omnigrex/pi:1.10.0", "--format", "{{.Id}} {{.Architecture}}").Output()

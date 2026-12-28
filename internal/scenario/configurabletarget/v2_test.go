@@ -158,7 +158,7 @@ const (
 
 // v2Setup is review-approve's setup for the configurable coordinator. Its
 // Definition declares the COMPLETED label omnigrex:pr-ready, the legacy
-// one, so the transcript compares with the legacy golden exactly.
+// one.
 var v2Setup = baseline.Setup{
 	StartLabel:  bindingLabelX,
 	ResumeLabel: legacyStartLabel,
@@ -188,14 +188,12 @@ var reviewCalls = []scriptedagent.Call{
 
 // TestV2Baseline plays review-approve with V2's Workflow on every target:
 // V2's specified transcript, with the order of label changes within a run
-// of label changes free (DIVERGENCES entry 6). Its comparison with the
-// legacy golden is V4's (TestV4Baseline), whose CI gate reproduces the
-// legacy CI ordering.
+// of label changes free (DIVERGENCES entry 6).
 func TestV2Baseline(t *testing.T) {
 	t.Parallel()
 	onTargets(t, func(t *testing.T, target newTarget) {
 		run := scenario.Play(t, v2BaselineScenario(t, "review-approve"), observedOn(t, target))
-		if got, want := v2Scoped(t, "V2 replay", run.Transcript(), nil), v2Scoped(t, "V2 transcript", []byte(v2ReviewApprove), nil); string(got) != string(want) {
+		if got, want := v2Scoped(t, run.Transcript()), v2Scoped(t, []byte(v2ReviewApprove)); string(got) != string(want) {
 			t.Errorf("transcript, label changes canonical:\n%s\nwant:\n%s", got, want)
 		}
 		wantCalls(t, run, append(slices.Clone(proposalCalls), reviewCalls...)...)

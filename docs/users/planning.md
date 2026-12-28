@@ -13,7 +13,7 @@ Create a Work Item as in [your first Work Item](first-work-item.md#1-create-the-
 The Planner investigates the description and the repository, and may [ask you questions](clarification.md).
 
 When the plan is ready, it replaces the description, and the state becomes **Idle**: nothing runs until you choose the next step.
-The inbox lists the Work Item.
+Home lists the Work Item under **Needs you**.
 Your own description is not lost: Omnigrex keeps every revision, and the Issue, if there is one, shows it in its edit history.
 
 Every plan is also kept under **Plan revisions**, as P1, P2, and so on.
@@ -21,7 +21,7 @@ Every plan is also kept under **Plan revisions**, as P1, P2, and so on.
 ## Give feedback and replan
 
 1. Read the plan in the description.
-2. Write your feedback into **Text for replan**, or change the plan yourself with **Edit**.
+2. Choose **Add a note** beside **replan** and write your feedback there, or change the plan yourself with **Edit**.
    Comments that you wrote on the Work Item count, too.
 3. Choose **replan**.
 
@@ -67,7 +67,7 @@ Start it in the UI, or with the label `omnigrex:workflow:planning` on an Issue.
 When the plan is ready, Omnigrex creates a new Work Item with your title and the plan as its description.
 If yours has an Issue, the new one gets an Issue, too, below yours.
 
-1. Find the new Work Item in the overview, with the state **Not started**.
+1. Find the new Work Item on Home: open **Other Work Items**, and choose the state **Not started**.
 2. Read the plan, and edit the description if it needs a change.
 3. Start `development` on it, in the UI or with the label `omnigrex:workflow:development` on its Issue.
 

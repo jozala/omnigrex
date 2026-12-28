@@ -27,7 +27,10 @@ mise run test-ui-browser
 
 This builds the UI and drives it with Playwright, in two suites, in the Chromium that the pinned Playwright version names.
 The task downloads that browser into `ui/node_modules` and needs no Docker and no deployment; the second suite needs Go.
-On Linux, Chromium also needs system libraries, which `cd ui && sudo env "PATH=$PATH" npx playwright install-deps chromium` installs on Debian and Ubuntu.
+The [development image](development-image.md) supplies Chromium's system libraries, so the non-root agent does not need `playwright install-deps`, root access, or an `LD_LIBRARY_PATH` override.
+On other Linux machines, install the system libraries once; on Debian and Ubuntu use `cd ui && sudo env "PATH=$PATH" npx playwright install-deps chromium`.
+`mise run test-ui-browser-launch` checks only that the pinned headless Chromium launches, executes page JavaScript, and renders a screenshot without root privileges.
+Image qualification runs that smoke check rather than installing system packages at test time.
 The pages have the Content Security Policy that Omnigrex sends, from `internal/ui/content-security-policy.txt`, and a page that breaks it fails its test.
 
 ### The pages alone
@@ -35,12 +38,14 @@ The pages have the Content Security Policy that Omnigrex sends, from `internal/u
 The tests in `ui/browser/` answer the API themselves, with fixtures that have the types of the generated client.
 `ui/browser/api.ts` holds the shared `test`, which fails when the page raises an error or asks the API for something that the test does not answer.
 `ui/browser/events.ts` extends it with an event stream that the test plays, for the pages that update by themselves; the other tests leave the stream without an answer on purpose, so they show that a page works without it.
+With that stream, the test controls the clock of the page, so it does not wait for the pauses that the page makes between two reads.
+`events.changed` lets such a pause go by before it tells of a change, and `readsOf(page).passes` lets time go by while the page gets its answers; use it to show that nothing more is read, and not `waitForTimeout`.
 What the orchestrator answers is not their subject: the second suite, the scenarios, and the deployment smoke cover it.
 Put here what one page does, such as a refusal, an empty list, or a text that is too long.
 
 ### The program behind the pages
 
-The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty overview to a merged Change Proposal.
+The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty Home page to a merged Change Proposal.
 Its configuration, `ui/playwright.program.config.ts`, starts the Go test `TestServesTheUIToABrowser` of `internal/scenario/configurabletarget`, which serves the UI over a fake Code Host and scripted agents at `127.0.0.1:4197`.
 That test has the build tag `browser`, so `go test ./...` leaves it out.
 Put here only what a person does across several pages, because a run takes longer and its failures say less.
@@ -98,7 +103,7 @@ Golden transcripts live in each scenario package's `testdata/baseline/`; after r
 
 ## Investigate test duration
 
-The PR `check` job captures the host-side unit, general Docker integration, and Pi protocol test commands with `go test -json -count=1`.
+The PR `docker-check` job captures the database, container, and Pi protocol test commands with `go test -json -count=1`.
 It preserves readable test progress and test failures, publishes a job summary, and uploads the `check-test-timings` artifact for seven days, including available evidence after failure.
 The two `postgres-scenarios` jobs do the same for the scenarios, in the `scenario-test-timings-first` and `scenario-test-timings-rest` artifacts.
 An interrupted or unstarted command is reported as incomplete, not as zero time.
@@ -157,6 +162,9 @@ On that host, obtain the group with `stat -c '%g' /dev/kvm`.
 From macOS, use an existing authorized remote `DOCKER_HOST=ssh://USER@HOST` and that host's numeric KVM group.
 Most source gates transfer fixtures over stdin rather than mounting client-side files.
 Image-only deployment smoke must run on the daemon host because Compose secrets are host files.
+The Microsandbox gate has two parts that run one after the other, and the test groups of a part run side by side.
+In CI trials each part left 12 GB of a 16 GB machine free.
+On a smaller host, `MISE_JOBS=1 mise run test-microsandbox` runs the groups one after another too.
 
 | Focus | Docker task | Microsandbox task |
 | --- | --- | --- |
@@ -197,15 +205,22 @@ Never substitute real credentials into ordinary fixture gates.
 
 ## Release evidence
 
-CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
+CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM jobs `microsandbox` and `microsandbox-pi` independently.
+The last two run one part of `mise run test-microsandbox` each, because one machine is too slow for both ([decision 0126](../decisions/0126-run-the-microvm-tests-on-two-machines.md)).
 Pull Requests reuse the Go packages and the `agentd` that `main` compiled, while runs on `main` build everything from scratch ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
-`docker-check` also runs the checks and the browser suite of the UI.
+The unit tests run once, in the development image of `development-qualification` ([decision 0124](../decisions/0124-run-the-unit-tests-once-in-the-development-image.md)).
+A test that skips there, for example because a tool is missing or too old, must also run by name in `docker-check`.
+`docker-check` runs three groups side by side: Go checks, the database tests, and the tests that start containers.
+The last group runs one command after another, because Omnigrex recovers every Runtime Process on its Docker host.
+A new store test that starts a Runtime Process belongs in `STORE_CONTAINER_TESTS` in `ci.yaml`.
+The checks and the browser suite of the UI run in `development-qualification` after the unit tests.
+Nothing else may run beside the browser suite, because tests that open many pages can then run out of time.
 The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
-It succeeds only when all four pass, except as described next.
-A Pull Request that changes only documentation or website sources skips those four jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
+It succeeds only when all five pass, except as described next.
+A Pull Request that changes only documentation or website sources skips those five jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
 Such a Pull Request runs `non-code-qualification` instead, and `check` requires that job to pass.
 A new integration test that reads `docs/` or `website/` must run in `non-code-qualification` or the Website workflow.
-The development job pulls the exact selected golden digest, verifies the cold/offline module source, and runs the real development-container unit suite with its resource limits.
+The development job pulls the exact selected golden digest, verifies the cold/offline module source, checks Chromium launch and rendering as the non-root agent without network access, and runs the real development-container unit suite with its resource limits.
 To check the dependency contract locally, run `mise exec -- go test -race ./.github/workflows`.
 CI runs these tests explicitly because `go test ./...` excludes hidden directories.
 They execute the aggregate shell against success, failure, cancellation, skipped, and missing results, and check isolated development-build ordering and failure propagation with disposable stubs.

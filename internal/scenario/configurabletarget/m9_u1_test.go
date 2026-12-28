@@ -34,6 +34,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -118,15 +119,21 @@ func (run *uiRun) wantRefused(identity ui.Identity, path string, headers map[str
 	}
 }
 
-// apiContract is api/openapi.yaml.
-func apiContract(t *testing.T) map[string]any {
-	t.Helper()
+// readContract reads api/openapi.yaml only once, because the scenarios check every response of the API against it.
+var readContract = sync.OnceValues(func() (map[string]any, error) {
 	content, err := os.ReadFile(filepath.Join("..", "..", "..", "api", "openapi.yaml"))
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	contract := map[string]any{}
-	if err := yaml.Unmarshal(content, &contract); err != nil {
+	return contract, yaml.Unmarshal(content, &contract)
+})
+
+// apiContract is api/openapi.yaml. The tests share it, so none may change it.
+func apiContract(t *testing.T) map[string]any {
+	t.Helper()
+	contract, err := readContract()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return contract

@@ -1,5 +1,7 @@
 import type { Page } from '@playwright/test';
 import { answer, expect, type Schemas, test, withoutScrollAnchoring } from './api';
+import { contrasts } from './contrast';
+import { lookOf } from './look';
 
 // What a person meets on the way to starting work when something is missing (M9 slice U5).
 
@@ -148,6 +150,48 @@ test('a creation that is on its way cannot be changed, and can again when it fai
   await expect(title).toHaveValue('Add a greeting in Polish');
 });
 
+test('what cannot be chosen while a creation is on its way looks like that, and can be read', async ({ page }) => {
+  await answer(page, {
+    repositories: { repositories: [{ name: 'acme/widgets' }], mirror_kind: 'Ticket' },
+    workflows: { 'acme/widgets': ['delivery'] },
+    writes: { '/api/work-items': () => ({ error: 'Omnigrex could not do this. Try again.' }) },
+  });
+  const letGo = await hold(page, '/api/work-items');
+  await page.goto('/work-items/new');
+  await page.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
+  await page.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
+  const select = page.getByRole('combobox', { name: 'Workflow' });
+  const box = page.getByRole('checkbox', { name: 'Create a new Ticket for it' });
+  const label = page.locator('label').filter({ has: box });
+  const look = async () => {
+    const [selected, labelled] = [await lookOf(select), await lookOf(label)];
+    return { surface: selected.background, text: selected.colour, label: labelled.colour };
+  };
+  const looks = [];
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    looks.push({ colorScheme, before: await look() });
+  }
+  await page.getByRole('button', { name: 'Create Work Item' }).click();
+  await expect(select).toBeDisabled();
+  await expect(box).toBeDisabled();
+  await expect(select).toHaveCSS('cursor', 'not-allowed');
+  await expect(label).toHaveCSS('cursor', 'not-allowed');
+  for (const { colorScheme, before } of looks) {
+    await page.emulateMedia({ colorScheme });
+    await page.mouse.move(0, 0);
+    const now = await look();
+    for (const part of ['surface', 'text', 'label'] as const) {
+      expect(now[part], `${part}, ${colorScheme}`).not.toBe(before[part]);
+    }
+    await select.hover({ force: true });
+    expect(await look(), `with the pointer over it, ${colorScheme}`).toEqual(now);
+    const { texts } = await contrasts(page, 'form select, form label');
+    expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
+  }
+  letGo();
+});
+
 test('a Work Item that may have been created is in one of the lists to look at, whether it was started or not', async ({
   page,
 }) => {
@@ -234,7 +278,8 @@ test('a button keeps the focus when what it sent failed, and sends nothing twice
       ]),
     ),
   });
-  const fails = async (region: string, name: string, path: string) => {
+  // What became of a start stays when the form goes, so it stands outside of the region of the form.
+  const fails = async (region: string, name: string, path: string, told = region) => {
     const letGo = await hold(page, path);
     const section = page.getByRole('region', { name: region, exact: true });
     const button = (region ? section : page).getByRole('button', { name, exact: true });
@@ -242,12 +287,13 @@ test('a button keeps the focus when what it sent failed, and sends nothing twice
     await expect(page.getByText('Sending')).toBeVisible();
     await expect(button).toBeFocused();
     letGo();
-    await expect((region ? section : page).getByRole('alert')).toContainText('Omnigrex could not do this.');
+    const alert = (told ? section : page).getByRole('alert');
+    await expect(alert).toContainText('Omnigrex could not do this.');
     await expect(button).toBeFocused();
   };
   await page.goto('/work-items/W-5');
   await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
-  await fails('Start a Workflow', 'Start', `${below}/start`);
+  await fails('Start a Workflow', 'Start', `${below}/start`, '');
   await fails('Ticket', 'Create a new Ticket', `${below}/mirror`);
   await page.getByLabel('Ticket number').fill('12');
   await fails('Ticket', 'Link this Ticket', `${below}/mirror/link`);
@@ -531,6 +577,7 @@ test('what a person began anywhere on the page stays when something else moves t
   await workflow.selectOption('delivery');
   await note.fill('Call it greeting.md.');
   await number.fill('7');
+  await page.getByRole('region', { name: 'Description' }).locator('summary').click();
   await page.getByRole('button', { name: 'Edit' }).click();
   await title.fill('Greet everybody');
   await comment.fill('We decided.');

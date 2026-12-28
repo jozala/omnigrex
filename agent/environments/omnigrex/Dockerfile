@@ -57,6 +57,19 @@ RUN chmod -R a-w /opt/omnigrex/go-proxy && \
 USER 10001:10001
 WORKDIR /workspace
 
+# Disposable browser fixture: install only npm packages and the pinned browser,
+# never install-deps. A missing system library must fail qualification.
+FROM ${OMNIGREX_DEVELOPMENT_IMAGE} AS browser-qualification
+USER 0:0
+RUN mkdir -p /opt/qualification/browser && chown 10001:10001 /opt/qualification/browser
+WORKDIR /opt/qualification/browser
+COPY --chown=10001:10001 ui/package.json ui/package-lock.json ui/.npmrc ./
+COPY --chown=10001:10001 ui/scripts/check-chromium.mjs ./check-chromium.mjs
+USER 10001:10001
+ENV HOME=/home/omnigrex PLAYWRIGHT_BROWSERS_PATH=0
+RUN npm ci --no-audit --no-fund && npx playwright install --only-shell chromium
+ENTRYPOINT ["node", "check-chromium.mjs"]
+
 # Disposable cache tests also carry Go, but the published development image does not.
 FROM downloads AS cache-test-build
 COPY agent/environments/omnigrex/*_test.go ./agent/environments/omnigrex/
@@ -79,5 +92,5 @@ COPY --from=development-docs / /workspace/docs/
 ENV PATH=/opt/qualification/go/bin:/usr/local/bin:/usr/bin:/bin \
     HOME=/tmp GOPATH=/var/tmp/go-modules GOCACHE=/var/tmp/go-build \
     GOPROXY=file:///opt/omnigrex/go-proxy,https://proxy.golang.org,direct \
-    GOFLAGS="-p=1 -modcacherw" GOMAXPROCS=2
+    GOFLAGS="-p=2 -modcacherw" GOMAXPROCS=4
 ENTRYPOINT ["/bin/sh", "scripts/go-test.sh", "-race", "./..."]

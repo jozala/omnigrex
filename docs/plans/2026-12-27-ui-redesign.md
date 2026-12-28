@@ -2,7 +2,13 @@
 
 ## Document status
 
-**Status: plan written on 2026-12-27; Mariusz authorized the implementation on 2026-12-28.**
+**Status: delivered on `main` through slices D1 to D6 and qualified there at 36ddf987 on 2026-12-28.**
+Mariusz authorized the implementation on 2026-12-28.
+The slices were merged as D1 (#394), D2 (#389), D3 (#402), D4 (#403), D5 (#413), and D6 (#415).
+CI passed on every pull request and on `main` at 36ddf987, with the browser suites, the scenarios on PostgreSQL, the tests on microVMs, and the deployment smoke tests for Docker and microVMs.
+On macOS, `mise run test-ui-browser`, `mise run docs-check`, the scenarios on PostgreSQL, and the builds of both orchestrator images passed at 36ddf987.
+`mise run check` and `mise run test-integration` failed there only in tests of `internal/runtime`, `internal/workspace`, and `internal/store` that do not pass on that host at 06861405 either, before the redesign.
+Mariusz reviews New Work Item and Usage in the running application (RD-13).
 Mariusz settled the design on 2026-12-27 in a conversation and in comments on a design canvas, and amended it on 2026-12-28 with RD-14 to RD-16; section 2 records what he said, and this document cites it as "(RD-3)".
 The [design record of the UI](native-work-items-and-ui-design-record.md) stays in force, cited as "(UI-Q12)", except where section 2 changes it.
 Releases and deployments are not authorized.
@@ -61,12 +67,12 @@ It has three layers, and a page uses the highest one that fits.
 | Component | Shows |
 | --- | --- |
 | `AppShell` | Sidebar with Home and its count, Usage, New Work Item, and the person; a top bar with a menu on a phone |
-| `StateMark` | A state of a Work Item or the outcome of a Stage, always as an icon with words |
+| `StateMark` | A state of a Work Item, always as an icon with words |
+| `OutcomeMark` | The outcome of a Stage, always as an icon with words |
 | `StageStrip` | The Stages so far (RD-8, RD-13) |
 | `NeedsYou` | What a person has to do, as a row on Home and as the panel of a Work Item |
-| `Report` | Markdown of an agent, shortened until a person opens it |
+| `Disclosure` | A name with the beginning of its contents, such as the report of an agent, until a person opens it |
 | `ExternalLink` | A link that leaves Omnigrex, with its icon (RD-10) |
-| `Facts` | Names and values of the side column |
 
 A filled blue button does something, such as "Send answer", and a form has at most one; a white button leads somewhere or does something of less weight.
 A colour never tells something alone, text has a contrast of at least 4.5 to 1 in both modes, and a control on a phone is at least 44 pixels high.
@@ -94,7 +100,7 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
 ### 3.3 Page of a Work Item
 
 - **Header**: title, state, one sentence that says what goes on, such as "Waiting for CI, 4 min", and the Stage strip.
-  It names no Pull Request, because the API does not tell whose checks a Stage waits for: those of the Change Proposal, of the Side Pull Request with a plan, or of the default branch after a merge.
+  It names no Pull Request, because the API does not tell whose checks a Stage waits for: those of the Change Proposal, of the Side Pull Request with a plan, or of the default branch.
   The sentence ends with "Nothing needs you now." while the Work Item is running, whether an agent works or a Stage waits, and while an answered question round waits for its agent (RD-14).
 - **Needs you**, only when a person has to act: the open question round with its form, or the Human Handoff with the whole report, the note, and Resume.
   Its heading says what to do, such as "Answer the developer", "Choose how to go on", or "Merge Pull Request #382".
@@ -139,6 +145,7 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
 
 A Human Handoff entry repeats the report of the agent in its text.
 The timeline leaves that text out when it ends with the report of the outcome before it, and shows it otherwise, such as for a failure that no agent reported.
+Omnigrex cuts that text after 4,000 characters and ends it with "...", so it may end within the report; it repeats the report then, too, and is left out.
 
 ### 3.4 What a Stage waits for
 
@@ -198,8 +205,8 @@ A plan revision keeps its own page, in the new layout.
 | D6 Other pages and guides | New Work Item, Usage, plan revision, user guides, removal of the old stylesheet | RD-2, RD-13 | D3, D5 | `work-item-created-from-new-form`, `usage-shows-total-first`, `no-old-stylesheet-left` | M |
 
 `working-agent-needs-nothing` of D4 covers the header, and `actions-stay-closed-while-an-agent-works` of D5 the actions.
-"Choose", "Answer", and "Resume" on Home lead to `#actions` on the page of the Work Item, which D5 keeps as the address of the panel.
-Until D5, "Answer" leads to the round itself, such as `#R1`, because its form is still in the timeline.
+"Choose", "Answer", and "Resume" on Home lead to `#actions` on the page of the Work Item, which is the address of the panel.
+The address of a question round, such as `#R1`, leads to the round in the timeline.
 
 D1 begins with a check of the risks before anything is built on them: the dialog, the sheet, and the select under the Content Security Policy, and the build in both images without install scripts.
 If Base UI fails there, the native `<dialog>` that the UI uses today takes its place, and the rest of the plan stands.

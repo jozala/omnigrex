@@ -6,6 +6,8 @@ decision-makers: [OpenCode implementation agent, delegated by Mariusz]
 # Aggregate independent CI qualification behind the existing required check
 
 Its rule that `check` fails when a qualification is skipped is amended by [decision 0105](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md): a Pull Request that changes only documentation or website sources skips the three qualifications and passes `check` through `non-code-qualification`; pushes to `main` and manual runs still require all three.
+Its unit suite is amended by [decision 0124](0124-run-the-unit-tests-once-in-the-development-image.md): only the development job runs the unit tests, with four CPUs instead of two.
+Its jobs are amended by [decision 0126](0126-run-the-microvm-tests-on-two-machines.md): the microVM tests run in `microsandbox` and `microsandbox-pi`, and `check` requires both.
 
 ## Context
 

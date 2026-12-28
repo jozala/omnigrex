@@ -176,7 +176,7 @@ Try a larger change in a repository for tests first, which the operator connects
 
 ## 4. Try it
 
-Start the Workflow on a small Work Item, and watch its page: the timeline names each Stage as it starts and ends.
+Start the Workflow on a small Work Item, and watch its page: the timeline names each Stage as it starts, and then its outcome.
 When a Stage does not start, or work stops, see [Troubleshoot repository setup](troubleshooting.md) and [Human handoffs](../users/human-handoffs.md).
 
 ## When a change counts

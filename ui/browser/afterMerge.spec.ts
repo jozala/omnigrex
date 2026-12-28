@@ -18,18 +18,21 @@ const page6 = (after_merge?: Schemas['WorkItemPage']['after_merge']): Schemas['W
 
 test('a completed Work Item says that a person merges its Change Proposal, and what follows', async ({ page }) => {
   const line = page.getByText('The Workflow ended with its result.');
+  const merge = page.getByRole('region', { name: 'Merge Pull Request #7' });
   for (const [after, then] of [
     ['closes', 'Omnigrex then closes the Work Item.'],
     ['stays_open', 'The Work Item then stays open.'],
   ] as const) {
     await answer(page, { pages: [page6(after)] });
     await page.goto('/work-items/W-6');
-    await expect(line).toContainText(`A person now merges Pull Request #7 on the Code Host. ${then}`);
-    await expect(line.getByRole('link')).toHaveAttribute('href', 'https://code.example/acme/widgets/pull/7');
+    await expect(merge).toContainText(`A person merges Pull Request #7 on the Code Host. ${then}`);
+    await expect(merge.getByRole('link')).toHaveAttribute('href', 'https://code.example/acme/widgets/pull/7');
+    await expect(line).toHaveText('The Workflow ended with its result.');
   }
   await answer(page, { pages: [page6()] });
   await page.goto('/work-items/W-6');
   await expect(line).toHaveText('The Workflow ended with its result.');
+  await expect(merge).toHaveCount(0);
 });
 
 test('after the merge no page promises that an agent starts, goes on, or reads anything', async ({ page }) => {
@@ -70,15 +73,15 @@ test('after the merge no page promises that an agent starts, goes on, or reads a
   }
 });
 
-test('the inbox says what a completed Work Item waits for', async ({ page }) => {
+test('Home says what a completed Work Item waits for', async ({ page }) => {
   await answer(page, { inbox: [banner, { ...banner, reference: 'W-7', state: 'idle' as const }].map(waits) });
-  await page.goto('/inbox');
-  const merges = page.getByText('A person now merges the Change Proposal on the Code Host.');
+  await page.goto('/');
+  const merges = page.getByText('A person now merges Pull Request #7.');
   await expect(page.getByRole('listitem').filter({ hasText: 'W-6' }).filter({ has: merges })).toBeVisible();
   await expect(merges).toHaveCount(1);
 });
 
-test('after the merge the inbox asks no question, and tells to close the Work Item', async ({ page }) => {
+test('after the merge Home asks no question, and tells to close the Work Item', async ({ page }) => {
   const at = '2026-12-24T10:00:00Z';
   const asks = (merged: boolean): Schemas['InboxEntry'] => ({
     work_item: { ...banner, state: 'waiting_for_input', merged },
@@ -94,11 +97,11 @@ test('after the merge the inbox asks no question, and tells to close the Work It
   });
   const [main, link] = [page.getByRole('main'), page.getByRole('link', { name: 'Add a banner' })];
   await answer(page, { inbox: [asks(false)] });
-  await page.goto('/inbox');
+  await page.goto('/');
   await expect(main).toContainText('Which colour?');
-  await expect(link).toHaveAttribute('href', '/work-items/W-6#R1');
+  await expect(link).toHaveAttribute('href', '/work-items/W-6#actions');
   await answer(page, { inbox: [asks(true)] });
-  await page.goto('/inbox');
+  await page.goto('/');
   await expect(main).toContainText('When nothing is left to do, close this Work Item.');
   await expect(main).not.toContainText(/Which colour|Waiting for input/);
   await expect(link).toHaveAttribute('href', '/work-items/W-6');

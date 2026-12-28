@@ -8,11 +8,11 @@ You do both on the page of the Work Item, or through its Linked Issue with the t
 ## Answer a question
 
 An agent publishes its questions together, as a round with a name such as `R7`, and then waits.
-The Work Item is **Waiting for input**, and the inbox lists it.
+The Work Item is **Waiting for input**, and Home lists it under **Needs you**.
 
-Follow **Answer R7** at the top of the page.
+Choose **Answer** there, or follow **Answer R7** at the top of the page.
 Each question takes an option, words of your own, or both.
-"(recommended)" marks the option that the agent would choose; it is a suggestion and chooses nothing for you.
+**Recommended** marks the option that the agent would choose; it is a suggestion and chooses nothing for you.
 Options never limit you: write something else when none fits.
 A second click on an option takes your choice back.
 
@@ -41,7 +41,7 @@ An instruction is for the agent that works or waits now.
 It reaches a working agent when its current Turn can end, not in the middle of a step, and the agent takes it into account before it finishes its Stage.
 Use **Close** when work has to stop at once.
 
-When no agent would read an instruction, the button is disabled and the page says why.
+When no agent would read an instruction, there is no button for it, and the page says why.
 Write a comment instead, except after the merge, when no agent reads that either.
 
 ## Correct what you said

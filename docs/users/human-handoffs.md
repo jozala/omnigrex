@@ -5,12 +5,13 @@
 A Human Handoff means that the work stopped and a person has to remove a cause.
 It is not a [question](clarification.md): an agent that only waits for your answer goes on by itself when it has it.
 
-The state of the Work Item is **Human Handoff**, and the inbox lists it.
+The state of the Work Item is **Human Handoff**, and Home lists it under **Needs you**.
 With a Linked Issue, the shipped Workflows also show `omnigrex:needs-human` there, and Omnigrex explains the cause in a comment.
 
 ## Read the cause
 
-Open the Work Item: under **What you can do** you find why it stopped, in one sentence, and the details, such as the agent's own reason.
+Open the Work Item: under **Resume the work** you find why it stopped, in one sentence, and the details, such as the agent's own reason.
+After the Pull Request was merged, nothing resumes the work any more, and the cause stands in the **Timeline** alone.
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 
 | What the page says | Cause in the log | What to do |
