@@ -10,8 +10,6 @@ package configurabletarget_test
 // Human Handoff omnigrex:needs-human (legacyStates, V12), and ci's status
 // label is the legacy wait label omnigrex:waiting-for-ci.
 
-import ()
-
 // v4ReviewApprove is the transcript V4 specifies for review-approve after
 // baseline.Normalize.
 const v4ReviewApprove = `mutations:
