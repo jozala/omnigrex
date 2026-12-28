@@ -208,10 +208,7 @@ mise run test-pi-deployment
 
 [tasks.test-microsandbox]
 description = "Run the same release gates plus nested-container qualification on Linux/KVM"
-run = '''
-mise run test-microsandbox-backend
-mise run test-microsandbox-pi
-'''
+run = "mise run --continue-on-error --jobs 1 test-microsandbox-backend ::: test-microsandbox-pi"
 
 # CI runs these two parts on two machines. The groups of a part run side by side.
 # A failure doesn't stop the other groups, because a stopped cleanup could leave a deployment running.

@@ -24,7 +24,7 @@ Nothing else runs beside the browser suite, because tests that open many pages c
 
 ## Rationale
 
-In eight trial jobs each part took 9 to 12 minutes, also when it compiled `agentd` itself as runs on `main` do.
+In eight trial jobs each part took 9 to 11 minutes with a reused `agentd`, and 9 to 14 minutes when it compiled `agentd` as runs on `main` do.
 A split into the backend and everything about Pi was uneven: the Pi part alone took 10 to 17 minutes.
 A seventh large job would have kept `ui`, but it breaks the limit that leaves room for other runs.
 
@@ -35,7 +35,7 @@ A failing unit test hides the results of the UI checks until it is fixed.
 On `main` both jobs compile `agentd`, because runs on `main` build everything themselves ([decision 0123](0123-let-only-pull-requests-reuse-what-main-compiled.md)).
 The evidence of a release names `microsandbox` and `check`, and `check` of the same run and attempt requires `microsandbox-pi`.
 A longer list would make the evidence of the published alphas incomplete, and they could no longer become stable releases.
-`mise run test-microsandbox` runs both parts one after the other.
+`mise run test-microsandbox` runs both parts one after the other, also when the first one fails.
 
 ## Links
 

@@ -926,7 +926,7 @@ func TestCIWaitsForEveryBackgroundStep(t *testing.T) {
 }
 
 // The gate for a host with KVM is too slow for one machine, so CI runs its two parts in two jobs.
-func TestCIRunsTheWholeMicrosandboxGate(t *testing.T) {
+func TestCIRunsBothPartsOfTheMicrosandboxGate(t *testing.T) {
 	mise, err := os.ReadFile(filepath.Join(repositoryRoot(t), "mise.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -936,13 +936,13 @@ func TestCIRunsTheWholeMicrosandboxGate(t *testing.T) {
 		t.Fatal("mise.toml has no task test-microsandbox")
 	}
 	gate, _, _ = strings.Cut(gate, "\n[")
-	parts := regexp.MustCompile(`(?m)^mise run .*$`).FindAllString(gate, -1)
+	parts := regexp.MustCompile(`test-microsandbox-[a-z]+`).FindAllString(gate, -1)
 	var jobs []string
 	for _, name := range []string{"microsandbox", "microsandbox-pi"} {
 		for _, step := range readCIJobs(t)[name].Steps {
 			for line := range strings.Lines(step.Run) {
-				if strings.HasPrefix(line, "mise run ") {
-					jobs = append(jobs, strings.TrimSpace(line))
+				if task, found := strings.CutPrefix(line, "mise run "); found {
+					jobs = append(jobs, strings.TrimSpace(task))
 				}
 			}
 		}
