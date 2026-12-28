@@ -100,7 +100,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
 /**
  * Counts up when what a person can do may have changed, which asks the Code Host: once page was read after a write, after
  * the tab was hidden, or with another standing. A message, new texts, or a tool of the agent change nothing of it.
- * In a hidden tab it stays due until the page is read for somebody who sees it.
+ * In a hidden tab, and while the page cannot be read, it stays due until the page is read for somebody who sees it.
  */
 function usePossible(page: Loaded<Page>, version: number): number {
   const [possible, changed] = useReducer((before: number) => before + 1, 0);
@@ -117,7 +117,8 @@ function usePossible(page: Loaded<Page>, version: number): number {
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a write counts only once the page was read after it, which makes another page.
   useEffect(() => {
-    if (page.status === 'loading') {
+    // What could not be read anew tells nothing, and what a person can do can hardly be read then, too.
+    if (page.status === 'loading' || (page.status === 'loaded' && page.outdated)) {
       return;
     }
     const stands = standing(latest(page));

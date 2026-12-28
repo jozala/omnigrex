@@ -483,6 +483,35 @@ for (const { place, path, api } of [
   });
 }
 
+// A laptop that wakes up shows the tab before its network is there.
+test('what a person can do is read once the page could be read again after the tab was shown', async ({
+  page,
+  events,
+}) => {
+  await showsPage(page, farewell, [], [close]);
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  // The answer to the read at the opening of the stream would come after the tab is shown.
+  await reads.forget();
+  await tabIs(page, 'hidden');
+  await expect.poll(events.open).toBe(0);
+
+  await showsPage(page, farewell, [], [close, polish]);
+  let away = true;
+  await page.route('**/api/work-items/**', (route) =>
+    away ? route.fulfill({ status: 500, json: { error: 'It could not be read.' } }) : route.fallback(),
+  );
+  const asked = events.asked();
+  await tabIs(page, 'visible');
+  // Once for the tab, and again after the read that failed.
+  await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked + 1);
+  away = false;
+  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 for (const { place, path, api } of [
   { place: 'what runs', path: '/', api: '/api/work-items' },
   { place: 'what needs a person', path: '/', api: '/api/inbox' },
