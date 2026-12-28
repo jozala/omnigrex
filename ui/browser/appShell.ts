@@ -30,6 +30,9 @@ export async function expectWaiting(page: Page, count: number, options?: { timeo
   // A number alone does not tell what it counts to somebody who hears it.
   const words = new RegExp(`\\b${count}\\b.*(wait|need)|(wait|need).*\\b${count}\\b`, 'i');
   await expect
-    .poll(async () => (await navigation(page).ariaSnapshot()).split('link "Inbox')[0], options)
-    .toMatch(count === 0 ? /^\D*$/ : words);
+    .poll(
+      async () => (await navigation(page).ariaSnapshot()).match(/link "Home.*?(?=link "Inbox)/s)?.[0] ?? '',
+      options,
+    )
+    .toMatch(count === 0 ? /^link "Home\D*$/ : words);
 }

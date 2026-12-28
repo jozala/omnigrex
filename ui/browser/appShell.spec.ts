@@ -31,23 +31,27 @@ const farewellPage: Schemas['WorkItemPage'] = {
 const main = (page: Page) => page.getByRole('main');
 const linkTo = (page: Page, name: string) => navigation(page).getByRole('link', { name });
 
+/** Checks that the navigation has a link to each page in this order, with the one that starts something new at the top. */
+const expectPlaces = (page: Page) =>
+  expect(navigation(page).getByRole('link').filter({ hasNotText: 'Omnigrex' })).toHaveText([
+    'New Work Item',
+    'Home',
+    'Inbox',
+    'Usage',
+  ]);
+
 test('the sidebar leads to each page, marks the one that a person is on, and says who they are', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await answer(page, { pages: [farewellPage] });
   await page.goto('/');
-  await expect(navigation(page).getByRole('link').filter({ hasNotText: 'Omnigrex' })).toHaveText([
-    'Home',
-    'Inbox',
-    'Usage',
-    'New Work Item',
-  ]);
+  await expectPlaces(page);
   await expect(menuButton(page)).toHaveCount(0);
 
   // The person stands at the end, with the first letter of the name.
   const person = seen(page, ann);
   await expect(person).toBeVisible();
   await expect(seen(page, 'A')).toBeVisible();
-  const [last, name] = [await linkTo(page, 'New Work Item').boundingBox(), await person.boundingBox()];
+  const [last, name] = [await linkTo(page, 'Usage').boundingBox(), await person.boundingBox()];
   expect(name?.y).toBeGreaterThan(last?.y ?? Number.POSITIVE_INFINITY);
 
   const marked = navigation(page).locator('[aria-current="page"]');
@@ -115,6 +119,26 @@ test.describe('navigation-works-on-a-phone', () => {
     await expect(navigation(page)).toHaveCount(0);
     await openMenu(page);
     await expect(linkTo(page, 'Usage')).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('with New Work Item in the bar beside the menu, and at the top of the menu', async ({ page }) => {
+    await answer(page, {});
+    await page.goto('/');
+    await expect(menuButton(page)).toBeVisible();
+    // The overview has a link of the same name.
+    const start = page.getByRole('link', { name: 'New Work Item', exact: true }).and(page.locator(':not(main *)'));
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await expect(navigation(page)).toHaveCount(0);
+    expect(Math.round((await start.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    await expectFits(page);
+
+    await start.tap();
+    await expect(page).toHaveURL('/work-items/new');
+    await expect(page.getByRole('heading', { name: 'New Work Item', level: 1 })).toBeVisible();
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await expect(navigation(page)).toHaveCount(0);
+    await openMenu(page);
+    await expectPlaces(page);
   });
 
   test('by keyboard', async ({ page }) => {
