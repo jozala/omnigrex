@@ -63,7 +63,8 @@ Agent Events of a running Turn -----------------+
 The stream names the Work Items that changed, and says for each running Turn its Stage, its last tool, and its steps.
 It carries no text of a Work Item, and nothing in it is stored: a page that lost it connects again and reads everything anew.
 So a page works without the stream, too, but does not update by itself.
-The API tells what the active Stage of a running Work Item waits for (`stage_waits`): the checks of the Code Host, by the kind of the Stage in the Attempt's Definition, or a free agent, while the Stage's Turn request is queued on the execution platform (`TurnRequests.Queued`).
+The API tells what the active Stage of a running Work Item waits for (`stage_waits`): checks of the Code Host, or a free agent, while the Stage's Turn request is queued on the execution platform (`TurnRequests.Queued`).
+The Stage in the Attempt's Definition tells whether it waits for checks (`Stage.WaitsForChecks`): a `github_checks` Stage does, and a `repository_publish` Stage with `merge`, for as long as it is active, while a `github_merge` Stage and a `repository_publish` Stage without `merge` do not.
 An agent that takes a queued Turn writes nothing to the Work Item, so `Coordinator.BindTurn` tells the stream of it, before the Runtime Process is launched.
 [Live updates](../reference/omnigrex-ui.md#live-updates) has the times and limits, and `ui/src/live/` the application's side.
 
@@ -79,7 +80,7 @@ Intake writes the Issue's existing comments with the Work Item, webhooks add, ed
 An entry has one identity, its comment or its kind and operation, so a redelivered or reordered webhook changes nothing that a newer one wrote.
 A comment by an Omnigrex App with the Work Item's marker is never ingested, so whatever posts such a comment records its entry itself (`recordPosted`, `recordRefusal`).
 Every write to a Work Item goes through the ports of `internal/coordinator/repository`, and `repository.Announcing` tells each one after its commit, whoever made it; a new method of a port joins it or the list of silent ones in `TestEveryWriteIsAnnounced` ([decision 0111](../decisions/0111-serve-the-ui-behind-an-authentication-proxy.md)).
-`Coordinator.Listen` gives the event stream of the UI these changes, and what the agent of each running Turn does, which the coordinator keeps in memory from the Turn's Agent Events until its execution or its activation ends.
+`Coordinator.Listen` gives the event stream of the UI these changes, the claims of queued Turns, and what the agent of each running Turn does, which the coordinator keeps in memory from the Turn's Agent Events until its execution or its activation ends.
 Mirroring to the Linked Issue is a worker of its own beside the effect worker (`Coordinator.Mirror`), so a failure of the Code Host never holds up a Workflow.
 Its lanes are in `coordinator_mirroring`, apart from the aggregate, and fail and are retried apart from each other: one posts the entries of the conversation on the Linked Issue in their order, one creates the Issue and writes the title, description, and state, and one posts the Reviews that people give in Omnigrex on the pull request.
 A Work Item has the lane of the Reviews from its creation, because it needs no Linked Issue, and the other two once it has a Linked Issue or gets one.
