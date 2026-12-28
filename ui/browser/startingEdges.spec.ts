@@ -179,11 +179,13 @@ test('what cannot be chosen while a creation is on its way looks like that, and 
   await expect(label).toHaveCSS('cursor', 'not-allowed');
   for (const { colorScheme, before } of looks) {
     await page.emulateMedia({ colorScheme });
-    await select.hover({ force: true });
+    await page.mouse.move(0, 0);
     const now = await look();
     for (const part of ['surface', 'text', 'label'] as const) {
       expect(now[part], `${part}, ${colorScheme}`).not.toBe(before[part]);
     }
+    await select.hover({ force: true });
+    expect(await look(), `with the pointer over it, ${colorScheme}`).toEqual(now);
     const { texts } = await contrasts(page, 'form select, form label');
     expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
   }
