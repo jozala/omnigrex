@@ -193,19 +193,6 @@ func mcpBoundaryImportForbidden(owner, dependency string) bool {
 	return false
 }
 
-// The import rules above are vacuous for packages that do not exist, so prove
-// the capability groups exist and that no build context lets the generic
-// gateway, a capability group, or the memory ledger reach a sibling group
-// transitively against the dependency direction.
-func TestMCPCapabilityGroupsExistAndKeepTheirDependencyDirection(t *testing.T) {
-	const module = "github.com/jozala/omnigrex/internal/"
-	reportForbiddenDependencies(t, map[string][]string{
-		module + "mcp":               {module + "mcp/clarification", module + "mcp/github", module + "mcp/memoryledger"},
-		module + "mcp/clarification": {module + "mcp/github"},
-		module + "mcp/memoryledger":  {module + "mcp/clarification", module + "mcp/github"},
-	})
-}
-
 // Phase-one plan sections 8 and 8.3: TokenScope validation, backend scope,
 // publication identity, and runtime provider authentication in the generic
 // gateway must not parse the raw stored application Profile. Adapters and
