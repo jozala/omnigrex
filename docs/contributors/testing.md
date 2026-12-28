@@ -157,6 +157,9 @@ On that host, obtain the group with `stat -c '%g' /dev/kvm`.
 From macOS, use an existing authorized remote `DOCKER_HOST=ssh://USER@HOST` and that host's numeric KVM group.
 Most source gates transfer fixtures over stdin rather than mounting client-side files.
 Image-only deployment smoke must run on the daemon host because Compose secrets are host files.
+The Microsandbox gate runs its test groups side by side.
+The memory limits of their containers add up to more than 16 GB, but in CI they left 11 GB of a 16 GB machine free.
+On a smaller host, `MISE_JOBS=1 mise run test-microsandbox` runs them one after another.
 
 | Focus | Docker task | Microsandbox task |
 | --- | --- | --- |

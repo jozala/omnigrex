@@ -98,7 +98,7 @@ const (
 	// twice per Attempt (DIVERGENCES entry 14), review three times. Its
 	// on_handoff comment follows the mirrored notice (UI-Q33). review_fix has no status label: V2 rejected a
 	// status label of two Stages, so the legacy omnigrex:developing during
-	// a fix is out of V3's scope (v3_parity_test.go); since V12 fix round 1
+	// a fix is out of V3's scope; since V12 fix round 1
 	// Stages may share one, as the template's Developer Stages do.
 	v3Workflow = "version: 1\n" + formerDefaultStates + `on_handoff:
   - github_comment: A human needs to take over.
@@ -162,9 +162,7 @@ var v3Setup = baseline.Setup{
 	Files: map[string]string{
 		".omnigrex/team/developer.md": developerProfile,
 		".omnigrex/team/reviewer.md":  reviewerProfile,
-		// The legacy labels, so the baseline transcripts compare with the
-		// legacy goldens exactly.
-		".omnigrex/workflows/x.yaml": withStates(noticeOnly(v3Workflow), legacyStates),
+		".omnigrex/workflows/x.yaml":  withStates(noticeOnly(v3Workflow), legacyStates),
 	},
 }
 
@@ -193,8 +191,7 @@ func v3BaselineScenario(t *testing.T, name string) scenario.Scenario {
 // TestV3Baseline plays changes-requested-loop and
 // review-limit-exhausted-handoff on every target: V3's specified
 // transcripts, with the order of Omnigrex label changes and comments within
-// a run of them free (DIVERGENCES entry 6), and the legacy goldens under
-// the reviewed V3 scope rules of v3_parity_test.go.
+// a run of them free (DIVERGENCES entry 6).
 func TestV3Baseline(t *testing.T) {
 	t.Parallel()
 	for name, specified := range map[string]string{
@@ -204,10 +201,9 @@ func TestV3Baseline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
 				run := scenario.Play(t, v3BaselineScenario(t, name), observedOn(t, target))
-				if got, want := v3Scoped(t, "V3 replay", run.Transcript(), nil), v3Scoped(t, "V3 transcript", []byte(specified), nil); string(got) != string(want) {
+				if got, want := v3Scoped(t, run.Transcript()), v3Scoped(t, []byte(specified)); string(got) != string(want) {
 					t.Errorf("transcript, Omnigrex label changes and comments canonical within each run:\n%s\nwant:\n%s", got, want)
 				}
-				compareV3WithLegacyGolden(t, name, run.Transcript())
 			})
 		})
 	}

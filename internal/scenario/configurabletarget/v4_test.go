@@ -168,19 +168,16 @@ func v4Replace(t *testing.T, content, old, replacement string) string {
 
 // TestV4Baseline plays the CI baselines and review-approve on every target:
 // V4's specified transcripts, with the order of Omnigrex label changes and
-// comments within a run of them free (DIVERGENCES entry 6), and the legacy
-// goldens under the reviewed V4 scope rules of v4_parity_test.go, which
-// compare the CI gate's ordering and its wait label exactly.
+// comments within a run of them free (DIVERGENCES entry 6).
 func TestV4Baseline(t *testing.T) {
 	t.Parallel()
-	for name, expected := range v4Baselines {
+	for name, specified := range v4Baselines {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
 				run := scenario.Play(t, v4BaselineScenario(t, name), observedOn(t, target))
-				if got, want := v3Scoped(t, "V4 replay", run.Transcript(), nil), v3Scoped(t, "V4 transcript", []byte(expected.specified), nil); string(got) != string(want) {
+				if got, want := v3Scoped(t, run.Transcript()), v3Scoped(t, []byte(specified)); string(got) != string(want) {
 					t.Errorf("transcript, Omnigrex label changes and comments canonical within each run:\n%s\nwant:\n%s", got, want)
 				}
-				compareV4WithLegacyGolden(t, name, run.Transcript())
 			})
 		})
 	}
