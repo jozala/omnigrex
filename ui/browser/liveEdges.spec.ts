@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { answer, decides, expect, expectTables, type Schemas } from './api';
 import { readsOf, test } from './events';
+import { openReview, openText } from './forms';
 
 // What the page does when the event stream or a read does not work (M9 slice U6), and what an update leaves alone, beyond
 // live.spec.ts.
@@ -26,6 +27,7 @@ for (const { what, answered } of [
   { what: 'the sign-in page', answered: { status: 200, contentType: 'text/html', body: '<h1>Sign in</h1>' } },
 ]) {
   test(`${what} in place of the stream causes few requests, and alarms nobody`, async ({ page }) => {
+    await page.clock.install();
     await answer(page, { pages: [pageOf(greeting)] });
     let asked = 0;
     await page.route('**/api/events', (route) => {
@@ -36,9 +38,12 @@ for (const { what, answered } of [
     await page.goto('/work-items/W-3');
     await expect(page.getByRole('main')).toContainText('Add a farewell');
     await reads.forget();
-    await page.waitForTimeout(6000);
-    expect(asked).toBeGreaterThan(1);
-    expect(asked).toBeLessThanOrEqual(6);
+    const before = asked;
+    expect(before).toBeLessThanOrEqual(6);
+    await reads.passes(60_000);
+    expect(asked).toBeGreaterThan(before + 1);
+    // The pauses grow, from about a second to about a minute.
+    expect(asked).toBeLessThanOrEqual(8);
     expect(reads.all()).toEqual([]);
     await expect(page.getByRole('alert')).toHaveCount(0);
   });
@@ -46,7 +51,6 @@ for (const { what, answered } of [
 
 for (const path of ['/', '/usage', '/work-items/W-3']) {
   test(`a page that is not current for long says so quietly, until it is, on ${path}`, async ({ page, events }) => {
-    await page.clock.install();
     events.answers('with an error');
     const usage = used(100);
     await answer(page, {
@@ -70,13 +74,11 @@ for (const path of ['/', '/usage', '/work-items/W-3']) {
 }
 
 test('a connection that died without a word is replaced', async ({ page, events }) => {
-  await page.clock.install();
   await answer(page, { workItems: [greeting] });
+  const reads = readsOf(page);
   await page.goto('/');
   await expect.poll(events.open).toBe(1);
-  await page.clock.runFor(35_000);
-  // A request would need a moment to arrive.
-  await page.waitForTimeout(500);
+  await reads.passes(35_000);
   expect(events.asked()).toBe(1);
   // Omnigrex sends a line at least every 15 seconds, so nothing in 40 seconds is no quiet time.
   await page.clock.runFor(10_000);
@@ -101,6 +103,7 @@ test('what an agent did last is not shown while nobody tells what it does', asyn
 
 test('an update that fails leaves what there is, and comes later', async ({ page, events }) => {
   await answer(page, { inbox: [{ work_item: greeting, needed: [] }] });
+  const reads = readsOf(page);
   await page.goto('/');
   await expect(page.getByText('Add a farewell')).toBeVisible();
   await expect.poll(events.open).toBe(1);
@@ -109,14 +112,15 @@ test('an update that fails leaves what there is, and comes later', async ({ page
     failed++;
     return route.fulfill({ status: 500, json: { error: 'Omnigrex could not read the inbox.' } });
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect.poll(() => failed).toBeGreaterThan(0);
-  await page.waitForTimeout(1500);
+  await reads.passes(1500);
   expect(failed).toBeLessThanOrEqual(4);
   await expect(page.getByText('Add a farewell')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await answer(page, { inbox: [{ work_item: { ...greeting, title: 'Add a goodbye' }, needed: [] }] });
-  await expect(page.getByText('Add a goodbye')).toBeVisible({ timeout: 15_000 });
+  await reads.passes(15_000);
+  await expect(page.getByText('Add a goodbye')).toBeVisible();
   // The page began its stream again after each read that failed, and left none open.
   await expect.poll(events.open).toBe(1);
 });
@@ -143,7 +147,12 @@ const showTab = (page: Page, state: 'hidden' | 'visible') =>
   }, state);
 
 for (const { what, path, prepare, button } of [
-  { what: 'a declared action', path: 'actions/polish', button: 'polish' },
+  {
+    what: 'a declared action',
+    path: 'actions/polish',
+    button: 'polish',
+    prepare: (page: Page) => openText(page, 'polish'),
+  },
   { what: 'a resume', path: 'resume', button: 'Resume' },
   { what: 'closing', path: 'close', button: 'Close' },
   { what: 'reopening', path: 'reopen', button: 'Reopen' },
@@ -195,11 +204,11 @@ for (const { what, path, prepare, button } of [
     await expect(page.getByText('Omnigrex did not answer.')).toBeVisible();
 
     await shows(2);
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Round 2');
     await expect.poll(() => reads.of('/api/work-items/W-3/actions')).toBe(1);
     await expect.poll(() => reads.of('/api/work-items/W-3/workflows')).toBe(1);
-    await page.waitForTimeout(300);
+    await reads.passes(300);
     await act.click();
     await expect(page.getByRole('status')).toContainText('You did this before');
     expect(writes.map(({ key }) => key)).toEqual(['key-1', 'key-1']);
@@ -255,7 +264,7 @@ test('a Review stays of the commit that the person saw until they send it of ano
   });
   await page.goto('/work-items/W-3');
   await expect.poll(events.open).toBe(1);
-  const form = page.getByRole('form', { name: 'Give a Review' });
+  const form = await openReview(page);
   await form.getByRole('radio', { name: 'Approve' }).check();
   await form.getByRole('button', { name: /Add a comment/ }).click();
   await form.getByRole('textbox', { name: 'File' }).fill('docs/greeting.md');
@@ -264,7 +273,7 @@ test('a Review stays of the commit that the person saw until they send it of ano
   const submit = form.getByRole('button', { name: 'Submit the Review', exact: true });
 
   await showsCommit(page, second, 'review');
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(form).toContainText('Of the commit aaaaaaaaaaaa, the one that you saw.');
   await expect(form).toContainText('at bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
   await submit.click();
@@ -277,7 +286,7 @@ test('a Review stays of the commit that the person saw until they send it of ano
 
   // It is of the one that they chose, also when its answer was lost.
   await showsCommit(page, third, 'polish');
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(form).toContainText('at cccccccccccc, which is newer than bbbbbbbbbbbb');
   await submit.click();
   await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
@@ -299,13 +308,14 @@ for (const { when, knows } of [
       await showsCommit(page, second, 'review');
       return { accepted: false, reason: refusal };
     });
+    const reads = readsOf(page);
     await page.goto('/work-items/W-3');
     await expect.poll(events.open).toBe(1);
-    const form = page.getByRole('form', { name: 'Give a Review' });
+    const form = await openReview(page);
     await form.getByRole('radio', { name: 'Request changes' }).check();
     if (knows) {
       await showsCommit(page, second, 'review');
-      events.changed('W-3');
+      await events.changed('W-3');
       await expect(form).toContainText('at bbbbbbbbbbbb');
     }
     // A screen reader tells what comes into a region that is there already.
@@ -322,9 +332,9 @@ for (const { when, knows } of [
 
     // What comes while the person looks at the new commit does not take its place.
     await showsCommit(page, third, 'polish');
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('main')).toContainText('polish');
-    await page.waitForTimeout(500);
+    await reads.passes(500);
     await form.getByRole('textbox', { name: 'Text' }).fill('Greet them by name.');
     // A double click is one Review, after which the form is empty.
     await offered.evaluate((button: HTMLElement) => {
@@ -332,6 +342,8 @@ for (const { when, knows } of [
       button.click();
     });
     await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+    await expect(form).toHaveCount(0);
+    await openReview(page);
     await expect(form.getByRole('textbox', { name: 'Text' })).toHaveValue('');
     expect(commitsOf(writes)).toEqual([first, second]);
   });
@@ -356,7 +368,7 @@ test('a Review that is accepted leaves the form, also when the page learns of a 
     return { accepted: false, reason: 'Omnigrex is busy.' };
   });
   await page.goto('/work-items/W-3');
-  const form = page.getByRole('form', { name: 'Give a Review' });
+  const form = await openReview(page);
   await form.getByRole('radio', { name: 'Approve' }).check();
   await form.getByRole('textbox', { name: 'Text' }).fill('Well done.');
   const submit = form.getByRole('button', { name: 'Submit the Review', exact: true });
@@ -368,6 +380,8 @@ test('a Review that is accepted leaves the form, also when the page learns of a 
   await expect(form).toContainText('at bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
   accepted.resolve();
   await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+  await expect(form).toHaveCount(0);
+  await openReview(page);
   await expect(form.getByRole('textbox', { name: 'Text' })).toHaveValue('');
   await expect(form.getByRole('radio', { name: 'Approve' })).not.toBeChecked();
 });
@@ -381,14 +395,14 @@ test('a Review is offered for no other commit while nobody can tell the commit',
   });
   await page.goto('/work-items/W-3');
   await expect.poll(events.open).toBe(1);
-  const form = page.getByRole('form', { name: 'Give a Review' });
+  const form = await openReview(page);
   await form.getByRole('radio', { name: 'Approve' }).check();
   await form.getByRole('button', { name: 'Submit the Review' }).click();
-  await expect(form.locator('.meaning.reason')).toContainText(unknown.review_unavailable);
+  await expect(form).toContainText(unknown.review_unavailable);
   await expect(form.getByRole('button', { name: 'Submit the Review', exact: true })).toBeVisible();
 
   await showsCommit(page, second, 'review');
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(form.getByRole('button', { name: 'Submit the Review of bbbbbbbbbbbb' })).toBeVisible();
 });
 
@@ -402,7 +416,7 @@ test('a Review of a Change Proposal that is gone stands alone only when the pers
     return { accepted: false, reason: 'the Work Item has no Change Proposal now.' };
   });
   await page.goto('/work-items/W-3');
-  const form = page.getByRole('form', { name: 'Give a Review' });
+  const form = await openReview(page);
   await form.getByRole('radio', { name: 'Approve' }).check();
   await form.getByRole('button', { name: 'Submit the Review', exact: true }).click();
   await expect(form).toContainText('There is no Change Proposal now.');
@@ -437,7 +451,7 @@ test('a tab that was opened in the background shows what is possible now', async
   await showTab(page, 'visible');
   await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
   await expect.poll(events.open).toBe(1);
-  await page.waitForTimeout(1500);
+  await reads.passes(1500);
   expect(reads.of(actionsPath)).toBe(1);
 });
 
@@ -458,20 +472,23 @@ test('an answer that comes after the tab was hidden asks the Code Host once it i
     await hidden;
     await route.fallback();
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect.poll(() => reads.of('/api/work-items/W-3')).toBe(1);
   // This one makes another read due.
-  events.changed('W-3');
-  await page.waitForTimeout(300);
+  await events.changed('W-3');
+  events.runs({ work_item: 'W-3', stage: 'develop', tool: { name: 'bash', status: 'running' } });
+  await expect(page.getByRole('main')).toContainText('bash');
+  await page.clock.runFor(1000);
+  expect(reads.of('/api/work-items/W-3')).toBe(1);
   await showTab(page, 'hidden');
   release();
   await expect(page.getByRole('main')).toContainText('review');
-  await page.waitForTimeout(3000);
+  await reads.passes(3000);
   expect(reads.of('/api/work-items/W-3')).toBe(1);
   expect(reads.of(actionsPath)).toBe(0);
   await showTab(page, 'visible');
   await expect(page.getByRole('button', { name: 'leave review' })).toBeVisible();
-  await page.waitForTimeout(1500);
+  await reads.passes(1500);
   expect(reads.of(actionsPath)).toBe(1);
   expect(reads.of('/api/work-items/W-3/workflows')).toBe(1);
 });
@@ -490,8 +507,9 @@ test('the line about a question leads to it', async ({ page }) => {
   });
   await page.goto('/work-items/W-3');
   await page.getByRole('link', { name: 'Answer R2' }).click();
-  await expect(page).toHaveURL(/#R2$/);
-  await expect(page.locator('#R2')).toBeInViewport();
+  await expect(page).toHaveURL(/#actions$/);
+  await expect(page.locator(':target')).toContainText('What about R2?');
+  await expect(page.locator(':target')).toBeInViewport();
 });
 
 test('a person writes on when somebody else takes the action away', async ({ page, events }) => {
@@ -502,20 +520,54 @@ test('a person writes on when somebody else takes the action away', async ({ pag
   await answer(page, { pages: [pageOf(greeting)], actions: { 'W-3': { actions } } });
   await page.goto('/work-items/W-3');
   await expect.poll(events.open).toBe(1);
-  const text = page.getByRole('textbox', { name: /polish/ });
+  const text = await openText(page, 'polish');
   await text.fill('Mind the commas.');
   await text.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 7));
   await answer(page, {
     pages: [pageOf({ ...greeting, state: 'closed', active_stage: undefined })],
     actions: { 'W-3': { actions: [{ kind: 'reopen', admissible: true, key: 'reopen-1' }] } },
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible();
   await expect(text).toBeFocused();
   await expect(text).toHaveValue('Mind the commas.');
   expect(await text.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([
     2, 7,
   ]);
+});
+
+test('a person writes on when their field goes from the panel to the side column and back', async ({
+  page,
+  events,
+}) => {
+  const polish: Schemas['Action'] = {
+    kind: 'declared',
+    name: 'polish',
+    input: 'optional',
+    admissible: true,
+    key: 'p-1',
+  };
+  const shows = (state: Schemas['WorkItem']['state']) =>
+    answer(page, { pages: [pageOf({ ...greeting, state })], actions: { 'W-3': { actions: [polish] } } });
+  await shows('idle');
+  await page.goto('/work-items/W-3');
+  await expect.poll(events.open).toBe(1);
+  const text = await openText(page, 'polish');
+  await text.fill('Mind the commas.');
+  await text.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 7));
+  for (const [state, region] of [
+    ['running', 'Actions'],
+    ['idle', 'Choose how to go on'],
+  ] as const) {
+    await shows(state);
+    await events.changed('W-3');
+    const moved = page.getByRole('region', { name: region }).getByRole('textbox', { name: /polish/ });
+    await expect(moved).toHaveValue('Mind the commas.');
+    await expect(moved).toBeFocused();
+    expect(await moved.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([
+      2, 7,
+    ]);
+  }
 });
 
 const used = (input: number): Schemas['Usage'] => {
@@ -534,10 +586,10 @@ test('the usage follows many calls with one read in 30 seconds, and at once when
   page,
   events,
 }) => {
-  await page.clock.install();
   await answer(page, { usage: usageOf(100) });
   const reads = readsOf(page);
   await page.goto('/usage');
+  await page.getByRole('button', { name: 'Show token counts' }).click();
   const row = page.getByRole('row').filter({ hasText: 'W-3' });
   await expect(row).toContainText('100');
   await expect.poll(events.open).toBe(1);
@@ -546,7 +598,7 @@ test('the usage follows many calls with one read in 30 seconds, and at once when
 
   for (let second = 1; second <= 60; second++) {
     await answer(page, { usage: usageOf(1000 + second) });
-    events.changed('W-3');
+    events.changedAtOnce('W-3');
     await page.clock.runFor(1000);
   }
   await page.clock.runFor(31_000);
@@ -694,25 +746,45 @@ test('no page scrolls sideways with a wide font and long names, on either side o
       { repository: long.repository, usage, work_items: [{ reference: long.reference, title: long.title, usage }] },
     ],
   });
-  for (const path of ['/', '/usage', '/work-items/W-3']) {
+  for (const { path, tokens = false } of [
+    { path: '/' },
+    { path: '/usage' },
+    { path: '/usage', tokens: true },
+    { path: '/work-items/W-3' },
+  ]) {
     await page.goto(path);
     await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
     if (path.startsWith('/work-items')) {
-      await expect(page.getByText('starts once the Stage')).toHaveCount(2);
       await page.getByRole('region', { name: 'Usage' }).locator('summary').click();
+      await openReview(page);
+      await expect(page.getByText('starts once the Stage')).toHaveCount(2);
     }
-    await wide('120%');
-    // With the larger font, the tables begin at 1652.
-    for (const width of [320, 390, 1023, 1024, 1375, 1376, 1440, 1650, 1652, 1800]) {
+    if (tokens) {
+      await page.getByRole('button', { name: 'Show token counts' }).click();
+    }
+    // With the larger font, the tables begin at 1596. The last one is the font of a person who needs a very large one.
+    for (const [width, size = '120%'] of [
+      ...[320, 390, 1023, 1024, 1375, 1376, 1440, 1595, 1596, 1800].map((width): [number] => [width]),
+      [320, '24px'],
+    ] as [number, string?][]) {
       await page.setViewportSize({ width, height: 900 });
+      await wide(size);
       if (path === '/') {
         await expect(page.getByRole('table')).toHaveCount(width < 1024 ? 0 : 1);
       } else {
-        // The side column of a Work Item is narrow on every screen.
-        await expectTables(page, width < 1652 || path.startsWith('/work-items') ? 'cards' : 'tables');
+        // The cost alone needs no columns, and the side column of a Work Item is narrow on every screen.
+        await expectTables(page, tokens && width >= 1596 ? 'tables' : 'cards');
       }
       const needed = await page.evaluate(() => document.documentElement.scrollWidth);
-      expect(needed, `${path} at ${width}`).toBeLessThanOrEqual(width);
+      expect(needed, `${path} at ${width} with a font of ${size}`).toBeLessThanOrEqual(width);
+      // What is too long for its card goes over the edge of that first.
+      const over = (tables: Element[]) => tables.filter((table) => table.scrollWidth > table.clientWidth).length;
+      expect(await page.locator('main table').evaluateAll(over), `tables that are too narrow at ${width}`).toBe(0);
+      // The dialog of the Review would scroll by itself.
+      const beyond = (dialog: HTMLElement) => dialog.scrollWidth - dialog.clientWidth;
+      for (const dialog of await page.getByRole('dialog').all()) {
+        expect(await dialog.evaluate(beyond), `the dialog at ${width}`).toBeLessThanOrEqual(0);
+      }
     }
   }
 });

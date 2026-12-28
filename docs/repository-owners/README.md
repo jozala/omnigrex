@@ -36,7 +36,7 @@ People work with your Workflow in the [Omnigrex UI](../users/omnigrex-ui.md), on
 A Work Item needs no Issue, so write a Definition that works without one:
 
 - **Actions are buttons.**
-  Each [`omnigrex_action`](../reference/workflow-triggers.md#declared-actions) of the Workflow is a button on the page of the Work Item, with its name on the button and its `description` above it.
+  Each [`omnigrex_action`](../reference/workflow-triggers.md#declared-actions) of the Workflow is a button on the page of the Work Item, with its name on the button and its `description` beside it.
   Write the description for the person who decides, in one sentence that says what happens then.
   With `input: required` the button needs a text, and with `input: none` it takes none.
 - **Labels and comments need an Issue.**

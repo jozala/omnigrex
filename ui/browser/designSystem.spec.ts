@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { answer, expect, type Schemas, test } from './api';
 import { expectWaiting, navigation, openMenu, phone, seen } from './appShell';
 import { contrasts } from './contrast';
+import { openReview } from './forms';
 
 // Slice D1 of the redesign, what the design system gives every page (RD-1, RD-6, RD-10, RD-13; redesign plan section
 // 3.1). How it looks is reviewed on screenshots.
@@ -87,7 +88,7 @@ const pages: { page: Schemas['WorkItemPage']; shown: string }[] = [
   { page: pageOf(farewell, { timeline: [remark, round] }), shown: 'Which tone?' },
   { page: pageOf(licence, { timeline: [handoff] }), shown: 'Resume' },
   { page: pageOf(names, { stage_usage: [{ stage: 'develop', usage }] }), shown: '$4.20' },
-  { page: pageOf(banner, { after_merge: 'closes' }), shown: 'Submit the Review' },
+  { page: pageOf(banner, { after_merge: 'closes' }), shown: 'Ask for changes' },
   { page: pageOf(workItem({ reference: 'W-7', title: 'Add a map', state: 'closed' })), shown: 'Reopen' },
 ];
 
@@ -163,6 +164,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       ]) {
         await visit(path, shown);
       }
+      await page.goto('/work-items/W-6');
+      await expect(await openReview(page)).toContainText('Submit the Review');
       await page.route('**/api/usage', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
       await visit('/usage', 'It failed.');
       expect([...new Set(fonts)], 'where the fonts came from').toEqual([new URL(page.url()).origin]);

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { answer, decides, expect, type Schemas } from './api';
 import { readsOf, test } from './events';
+import { openText } from './forms';
 
 // M9 slice U6 "Live activity" (UI-Q23, Q36, Q42, Q45; decisions 0039 and 0111; M9 plan section 2.3).
 // internal/scenario/configurabletarget/m9_u6_test.go covers what the stream tells, and this what the page makes of it.
@@ -83,6 +84,8 @@ const works = (more: Partial<Schemas['RunningTurn']> = {}): Schemas['RunningTurn
   ...more,
 });
 
+/** Longer than the page waits before it asks for the stream again, after the few failures of a test. */
+const longestRetry = 15_000;
 const pagePath = '/api/work-items/W-3';
 const actionsPath = `${pagePath}/actions`;
 const main = (page: Page) => page.getByRole('main');
@@ -164,7 +167,7 @@ test('state-change-updates-open-page among what runs on Home', async ({ page, ev
   const running: Schemas['WorkItem'] = { ...docs, state: 'running' };
   // Somebody answered its question, and its agent did not go on yet.
   await answer(page, { workItems: [{ ...waits, title: 'Add a goodbye', active_stage: 'review' }, running] });
-  events.changed('W-3', 'W-2');
+  await events.changed('W-3', 'W-2');
   await expect(row(page, 'W-3')).toContainText('Question answered');
   await expect(row(page, 'W-3')).toContainText('Add a goodbye');
   await expect(row(page, 'W-3')).toContainText('review');
@@ -192,7 +195,7 @@ for (const width of [1280, 390]) {
     const link = page.getByRole('link', { name: 'Look at the docs' });
     await link.focus();
     await answer(page, { inbox: [noted, handoff] });
-    events.changed('W-3', 'W-4');
+    await events.changed('W-3', 'W-4');
     await expect(page.getByText('The licence needs a decision.')).toBeVisible();
     await expect(page.getByText('Which tone?')).toHaveCount(0);
     await expect(link).toBeFocused();
@@ -223,7 +226,7 @@ test('state-change-updates-open-page on the page of the Work Item', async ({ pag
   };
   const reopen: Schemas['Action'] = { kind: 'reopen', admissible: true, key: 'reopen-1' };
   await showsPage(page, ended, [{ ...round, open: undefined }, answered, said('Not needed now.')], [reopen]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Add a goodbye');
   await expect(page.getByRole('article').filter({ hasText: 'farewell.txt' })).toBeVisible();
   await expect(page.getByText('Not needed now.')).toBeVisible();
@@ -241,7 +244,7 @@ test('an update leaves what a person writes, chose, and looks at', async ({ page
   const tone = page.getByRole('group', { name: 'Which tone?' });
   await tone.getByRole('button', { name: 'Warm' }).click();
   await tone.getByRole('textbox').fill('But short.');
-  await page.getByRole('textbox', { name: /polish/ }).fill('Mind the commas.');
+  await (await openText(page, 'polish')).fill('Mind the commas.');
   await comment(page).fill('I began this.');
   await comment(page).evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 7));
   const place = () => comment(page).evaluate((field) => Math.round(field.getBoundingClientRect().top));
@@ -256,7 +259,7 @@ test('an update leaves what a person writes, chose, and looks at', async ({ page
     round,
     said('Too.'),
   ]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByText('Said by Carl.')).toBeVisible();
   await expect(comment(page)).toHaveValue('I began this.');
   await expect(comment(page)).toBeFocused();
@@ -273,14 +276,15 @@ test('an update leaves what a person writes, chose, and looks at', async ({ page
 test('an update does not go to the place of the address again', async ({ page, events }) => {
   const long = Array.from({ length: 20 }, (_, index) => said(`Remark ${index + 1}.\n\nWith a second paragraph.`));
   await showsPage(page, waits, [...long, round]);
+  const reads = readsOf(page);
   await page.goto('/work-items/W-3#R1');
-  await expect(page.getByRole('group', { name: 'Which tone?' })).toBeInViewport();
+  await expect(page.getByRole('article').filter({ hasText: 'Which tone?' })).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeAttached();
   await page.evaluate(() => window.scrollTo(0, 0));
   await showsPage(page, { ...waits, title: 'Add a goodbye' }, [...long, round], [close]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Add a goodbye');
-  await page.waitForTimeout(500);
+  await reads.passes(500);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
@@ -293,7 +297,7 @@ test('an update leaves an open question open', async ({ page, events }) => {
   const dialog = page.getByRole('dialog').or(page.getByRole('alertdialog'));
   await expect(dialog).toBeVisible();
   await showsPage(page, waits, [round, said('Said by Carl.')]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByText('Said by Carl.')).toBeAttached();
   await expect(dialog).toBeVisible();
 });
@@ -303,7 +307,7 @@ test('an update keeps the filters of Home', async ({ page, events }) => {
   await page.goto('/');
   await page.getByLabel('Repository').selectOption('acme/gadgets');
   await answer(page, { workItems: [farewell, { ...docs, title: 'Read the docs' }] });
-  events.changed('W-2');
+  await events.changed('W-2');
   await expect(row(page, 'W-2')).toContainText('Read the docs');
   await expect(page.getByLabel('Repository')).toHaveValue('acme/gadgets');
   await expect(row(page, 'W-3')).toHaveCount(0);
@@ -326,26 +330,27 @@ for (const { place, path, api, most } of [
     // Several at once are one read, and one more at most for what may have changed during it.
     await shows('Add a goodbye');
     for (let count = 0; count < 20; count++) {
-      events.changed('W-3');
+      events.changedAtOnce('W-3');
     }
     await expect(main(page)).toContainText('Add a goodbye');
-    await page.waitForTimeout(3000);
+    await reads.passes(3000);
     expect(reads.of(api)).toBeLessThanOrEqual(2);
     await reads.forget();
     // Without a pause between them, the page still follows, and reads far less often than something changes.
     await shows('Say goodbye');
-    const steady = setInterval(() => events.changed('W-3'), 100);
+    const steady = setInterval(() => events.changedAtOnce('W-3'), 100);
     try {
       await expect(main(page)).toContainText('Say goodbye');
-      await page.waitForTimeout(7000);
-      expect(reads.of(api)).toBeLessThanOrEqual(most);
-      await shows('Say farewell');
     } finally {
       clearInterval(steady);
     }
+    await reads.passes(10_000, () => events.changedAtOnce('W-3'));
+    expect(reads.of(api)).toBeLessThanOrEqual(most);
+    await shows('Say farewell');
     // The last change is not lost.
-    events.changed('W-3');
-    await expect(main(page)).toContainText('Say farewell', { timeout: 10_000 });
+    events.changedAtOnce('W-3');
+    await reads.passes(3000);
+    await expect(main(page)).toContainText('Say farewell');
   });
 }
 
@@ -357,10 +362,10 @@ test('several events at once read what a person can do once', async ({ page, eve
   await reads.forget();
   await showsPage(page, { ...waits, title: 'Add a goodbye' });
   for (let count = 0; count < 20; count++) {
-    events.changed('W-3', 'W-2');
+    events.changedAtOnce('W-3', 'W-2');
   }
   await expect(main(page)).toContainText('Add a goodbye');
-  await page.waitForTimeout(3000);
+  await reads.passes(3000);
   expect(reads.of(actionsPath)).toBe(1);
 });
 
@@ -371,9 +376,10 @@ test('a page reads nothing when another Work Item changes', async ({ page, event
   await expect(main(page)).toContainText('Add a farewell');
   await expect.poll(events.open).toBe(1);
   await reads.forget();
-  events.changed('W-2');
-  await page.waitForTimeout(3000);
+  await events.changed('W-2');
   // The navigation counts all that wait.
+  await expect.poll(() => reads.of('/api/inbox')).toBe(1);
+  await reads.passes(3000);
   expect(reads.all().filter((path) => path !== '/api/inbox')).toEqual([]);
 });
 
@@ -387,9 +393,9 @@ test('what a person can do is read again only after what can change it', async (
   // Each read of the actions asks the Code Host about nine times, so a message and new texts cause none.
   const goodbye = { ...farewell, title: 'Add a goodbye' };
   await showsPage(page, goodbye, [said('Said by Carl.')], [close]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByText('Said by Carl.')).toBeVisible();
-  await page.waitForTimeout(3000);
+  await reads.passes(3000);
   expect(reads.of(actionsPath)).toBe(0);
 
   let timeline = [said('Said by Carl.')];
@@ -400,9 +406,9 @@ test('what a person can do is read again only after what can change it', async (
     const name = `polish ${index + 1}`;
     timeline = [...timeline, said(`Remark ${index + 1}.`)];
     await showsPage(page, item, timeline, [close, { ...polish, name }]);
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
-    await page.waitForTimeout(1500);
+    await reads.passes(1500);
     expect(reads.of(actionsPath)).toBeLessThanOrEqual(2 * (index + 1));
   }
 });
@@ -421,14 +427,14 @@ test('what a person can do is as new as the timeline', async ({ page, events }) 
   await reads.forget();
 
   await showsPage(page, waits, [...runs(1), said('Said by Carl.')], [again]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByText('Said by Carl.')).toBeVisible();
-  await page.waitForTimeout(500);
+  await reads.passes(500);
   expect(reads.of(actionsPath)).toBe(0);
 
   const warning = 'the Stage planning used up its runs in this Attempt.';
   await showsPage(page, waits, [...runs(2), said('Said by Carl.')], [{ ...again, warning }]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(button).toHaveAccessibleDescription(warning);
   expect(reads.of(actionsPath)).toBe(1);
 });
@@ -448,7 +454,7 @@ test('what a person can do is read again once the change can be merged, and once
     { work_item: { ...done, merged: true } },
   ].entries()) {
     await shows(changed);
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect.poll(() => reads.of(actionsPath)).toBe(index + 1);
   }
 });
@@ -471,14 +477,14 @@ for (const { place, path, api } of [
     // A browser has six connections to a host over HTTP/1.1, which many tabs would use up.
     await expect.poll(events.open).toBe(0);
     await shows('Add a goodbye');
-    events.changed('W-3');
-    await page.waitForTimeout(3000);
+    await events.changed('W-3');
+    await reads.passes(3000);
     expect(reads.all()).toEqual([]);
 
     await tabIs(page, 'visible');
     await expect(main(page)).toContainText('Add a goodbye');
     await expect.poll(events.open).toBe(1);
-    await page.waitForTimeout(3000);
+    await reads.passes(3000);
     expect(reads.of(api)).toBe(1);
   });
 }
@@ -505,10 +511,12 @@ test('what a person can do is read once the page could be read again after the t
   );
   const asked = events.asked();
   await tabIs(page, 'visible');
+  await reads.passes(3000);
   // Once for the tab, and again after the read that failed.
-  await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked + 1);
+  expect(events.asked()).toBeGreaterThan(asked + 1);
   away = false;
-  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
+  await reads.passes(longestRetry);
+  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
@@ -533,10 +541,12 @@ test('what a person can do is read once the page could be read again after a wri
   const asked = events.asked();
   await page.getByRole('button', { name: 'Send comment' }).click();
   await expect(page.getByRole('heading', { name: 'The page may be out of date' })).toBeVisible();
-  await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked);
+  await reads.passes(3000);
+  expect(events.asked()).toBeGreaterThan(asked);
   expect(reads.of(actionsPath)).toBe(0);
   away = false;
-  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
+  await reads.passes(longestRetry);
+  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
@@ -546,9 +556,9 @@ for (const { place, path, api } of [
   { place: 'the page of a Work Item', path: '/work-items/W-3', api: pagePath },
 ]) {
   test(`${place} misses nothing when the stream breaks`, async ({ page, events }) => {
-    test.setTimeout(60_000);
     const shows = (title: string) => showsIn(page, api, title);
     await shows('Add a farewell');
+    const reads = readsOf(page);
     events.runs(works({ tool: { name: 'bash', status: 'running' } }));
     await page.goto(path);
     await expect(main(page)).toContainText('Add a farewell');
@@ -559,16 +569,18 @@ for (const { place, path, api } of [
     events.answers('with an error');
     const asked = events.asked();
     events.breakOff();
-    await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked);
+    await expect(main(page)).not.toContainText('bash');
     await shows('Add a goodbye');
     events.runs();
-    await page.waitForTimeout(4000);
+    await reads.passes(4000);
+    expect(events.asked()).toBeGreaterThan(asked);
     // What the page has stays, and it does not ask without a pause.
     await expect(main(page)).toContainText(/Add a (farewell|goodbye)/);
     expect(events.asked() - asked).toBeLessThanOrEqual(10);
 
     events.answers('at once');
-    await expect(main(page)).toContainText('Add a goodbye', { timeout: 20_000 });
+    await reads.passes(longestRetry);
+    await expect(main(page)).toContainText('Add a goodbye');
     await expect.poll(events.open).toBe(1);
     await expect(main(page)).not.toContainText('bash');
     expect(await same()).toBe(true);
@@ -588,11 +600,12 @@ test('nothing is missed while the stream opens, and nothing waits for it', async
 
 test('what a person sends is there although the stream tells it, too', async ({ page, events }) => {
   await showsPage(page, farewell);
+  const reads = readsOf(page);
   await page.route('**/api/work-items/W-3/comments', async (route) => {
     await showsPage(page, farewell, [{ ...said('Go on.'), author: ann }]);
     // The stream can be faster than the answer.
-    events.changed('W-3');
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await events.changed('W-3');
+    await reads.passes(300);
     return route.fulfill({ json: { accepted: true, by: ann } satisfies Schemas['ActionResult'] });
   });
   await page.goto('/work-items/W-3');

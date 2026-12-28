@@ -95,8 +95,7 @@ const needed: Needed[] = [
     says: [/question|input/i, 'Which file should it be in?'],
     waits: '2 h 10 min',
     button: 'Answer',
-    // Until D5 the form is in the timeline.
-    leads: '/work-items/W-3#R1',
+    leads: '/work-items/W-3#actions',
   },
   {
     entry: { work_item: names, needed: [reported(48, 'Two names are too long.')] },
@@ -396,7 +395,7 @@ for (const viewport of sizes) {
       await expect.poll(events.open).toBe(1);
       await answer(page, { workItems: [greeting, review, { ...backup, stage_waits: undefined }, unknown, undated] });
       events.runs({ work_item: 'W-23', stage: 'develop', tool: { name: 'read', status: 'running' } });
-      events.changed('W-23');
+      await events.changed('W-23');
       await expect(one(running, backup)).toContainText('read');
       await expect(one(running, backup)).not.toContainText(/waiting for/i, { timeout: 10_000 });
     });
@@ -616,7 +615,7 @@ test('filter-does-not-hide-the-count', async ({ page, events }) => {
   // One more waits, which the filters hide.
   await expect.poll(events.open).toBe(1);
   await answer(page, { ...everything, inbox: [...inbox, { work_item: greeting, needed: [asks(1, 'Hello or hi?')] }] });
-  events.changed('W-21');
+  await events.changed('W-21');
   await expectWaiting(page, 6, { timeout: 10_000 });
   await expectListed(needs, [licence]);
 });
@@ -651,7 +650,7 @@ test.describe('work-item-stands-in-one-list', () => {
 
     // Its agent asks, which leaves nothing that runs.
     await answer(page, { workItems: [waits, names], inbox: [chosen, asked] });
-    events.changed('W-21');
+    await events.changed('W-21');
     await expectListed(needs, [names, greeting], slow);
     await expect(needs).toContainText('Hello or hi?');
     await expectAll(running, [], slow);
@@ -660,14 +659,14 @@ test.describe('work-item-stands-in-one-list', () => {
     // Somebody answers, and somebody chooses how the other one goes on.
     const goesOn: Schemas['WorkItem'] = { ...names, state: 'running', active_stage: 'implement' };
     await answer(page, { workItems: [greeting, goesOn] });
-    events.changed('W-21', 'W-5');
+    await events.changed('W-21', 'W-5');
     await expectListed(needs, [], slow);
     await expectAll(running, [greeting, names], slow);
     await expect(one(running, names)).toContainText('implement', slow);
 
     // It is not active any more, but waits.
     await answer(page, { workItems: [greeting, stopped], inbox: [{ work_item: stopped, needed: [] }] });
-    events.changed('W-5');
+    await events.changed('W-5');
     await expectListed(needs, [names], slow);
     await expectAll(running, [greeting], slow);
 
@@ -732,14 +731,13 @@ test('choice-leads-to-its-page, as every button does, and none sends anything', 
 
   await buttonOf(one(needs, names), names.title).click();
   await expect(page).toHaveURL('/work-items/W-5#actions');
-  await expect(page.getByRole('button', { name: 'implement' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'implement', exact: true })).toBeInViewport();
   await page.goBack();
   await expectListed(needs, [farewell, names]);
 
   await buttonOf(one(needs, farewell), farewell.title).click();
-  await expect(page).toHaveURL('/work-items/W-3#R1');
-  await expect(page.locator(':target')).toContainText('Which file should it be in?');
-  await expect(page.locator(':target')).toBeInViewport();
+  await expect(page).toHaveURL('/work-items/W-3#actions');
+  await expect(page.getByRole('group', { name: 'Which file should it be in?' })).toBeInViewport();
 
   await page.goto('/');
   await buttonOf(one(needs, licence), licence.title).click();

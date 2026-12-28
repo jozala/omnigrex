@@ -5,7 +5,7 @@ import { useNow } from '../facts';
 export function At({ time }: { time: string }) {
   const at = new Date(time);
   return (
-    <time dateTime={time} title={at.toLocaleString()}>
+    <time dateTime={time} className="whitespace-nowrap" title={at.toLocaleString()}>
       {at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
     </time>
   );

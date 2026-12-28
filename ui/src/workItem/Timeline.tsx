@@ -1,13 +1,13 @@
-import { type ReactNode, useId, useState } from 'react';
+import { memo, type ReactNode, useId, useState } from 'react';
 import { api, type TimelineEntry, type TimelineEntryKind, type WorkItem } from '../api/client';
 import { aloneLink } from '../components/links';
+import { Button } from '../components/ui/button';
 import { Decided } from '../Decided';
 import { HeadingsUnder, Words } from '../Markdown';
 import type { Decision } from '../writes';
-import { AnswerForm } from './AnswerForm';
 import { At } from './At';
 import { ConversationEntry } from './ConversationEntry';
-import { MessageForm } from './MessageForm';
+import { MessageForm, type Sending } from './MessageForm';
 import { progressOf } from './progress';
 import { RunEntry } from './RunEntry';
 import { type AttemptItems, type Item, latestOf, runsOf } from './runs';
@@ -27,8 +27,9 @@ type Props = {
 /**
  * What people and agents said, each run of a Stage, and how the state changed, by Attempt and the oldest first (RD-5), and
  * what a person can write to it. Only one form for a text is there at a time, so that the page stays readable on a phone.
+ * It can be long, and changes nothing while a person writes elsewhere on the page.
  */
-export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent }: Props) {
+export const Timeline = memo(function Timeline({ entries, attempts, workItem, steeringRefusal, onSent }: Props) {
   const { reference: name, merged = false } = workItem;
   const [amended, setAmended] = useState<string>();
   // The entry whose form went, and what became of the amendment, if one was sent.
@@ -46,15 +47,9 @@ export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent 
   const progress = progressOf(workItem, entries, runsOf(attempts));
   const latest = latestOf(entries, attempts);
 
-  /** What a person can do with an entry: answer it, or amend it. */
-  function writing({ kind, open = false, reference, questions, amendment_refusal }: TimelineEntry): ReactNode {
-    if (reference === undefined) {
-      return null;
-    }
-    if (questions) {
-      return <AnswerForm workItem={name} round={reference} questions={questions} open={open} onSent={onSent} />;
-    }
-    if (!amendable.includes(kind)) {
+  /** The amendment of an entry, if a person can write one. */
+  function writing({ kind, reference, amendment_refusal }: TimelineEntry): ReactNode {
+    if (reference === undefined || !amendable.includes(kind)) {
       return null;
     }
     if (amended === undefined) {
@@ -153,19 +148,19 @@ export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent 
       </section>
     </>
   );
-}
+});
 
 /** What a person gave an agent, which they can correct. */
 const amendable: TimelineEntryKind[] = ['answer', 'amendment', 'steering'];
 
 /** Focuses the button that opened a form when it is there again. */
-function focus(button: HTMLButtonElement | null) {
+function focus(button: HTMLElement | null) {
   button?.focus();
 }
 
 function NoAmendment({ id, refusal }: { id: string; refusal: string }) {
   return (
-    <p id={id} className="meaning">
+    <p id={id} className="text-sm text-muted-foreground wrap-anywhere">
       No amendment now: <Words text={refusal} />
     </p>
   );
@@ -185,18 +180,18 @@ function AmendButton(props: {
   const { target, refusal, told, focused, decision, onClick } = props;
   const id = useId();
   return (
-    <div className="amend">
-      <button
+    <div className="grid justify-items-start gap-1">
+      <Button
         ref={focused ? focus : undefined}
-        type="button"
-        className="quiet"
+        variant="ghost"
+        className="-ms-3.5 text-primary"
         disabled={!!refusal}
         aria-label={`Amend ${target}`}
         aria-describedby={refusal && (told ?? id)}
         onClick={onClick}
       >
         Amend
-      </button>
+      </Button>
       {refusal && !told && <NoAmendment id={id} refusal={refusal} />}
       <Decided sending={false} decision={decision} />
     </div>
@@ -206,27 +201,30 @@ function AmendButton(props: {
 function CommentForm(props: { workItem: string; steeringRefusal?: string; merged: boolean; onSent: () => void }) {
   const { workItem, steeringRefusal, merged, onSent } = props;
   const params = (key: string) => ({ path: { reference: workItem }, header: { 'Idempotency-Key': key } });
+  const comment: Sending = {
+    name: 'comment',
+    send: (text, key) => api.POST('/api/work-items/{reference}/comments', { params: params(key), body: { text } }),
+  };
+  const instruction: Sending = {
+    name: 'instruction',
+    send: (text, key) => api.POST('/api/work-items/{reference}/steering', { params: params(key), body: { text } }),
+  };
   return (
     <MessageForm
       label="Comment or instruction"
       hint={
-        merged
-          ? 'No agent reads a comment any more.'
-          : 'An agent reads a comment when its next work starts. An instruction reaches the agent that works or waits now.'
+        <>
+          {merged ? 'No agent reads a comment any more.' : 'An agent reads a comment when its next work starts.'}{' '}
+          {steeringRefusal ? (
+            <>
+              No instruction now: <Words text={steeringRefusal} />
+            </>
+          ) : (
+            !merged && 'An instruction reaches the agent that works or waits now.'
+          )}
+        </>
       }
-      sendings={[
-        {
-          name: 'comment',
-          send: (text, key) =>
-            api.POST('/api/work-items/{reference}/comments', { params: params(key), body: { text } }),
-        },
-        {
-          name: 'instruction',
-          refusal: steeringRefusal,
-          send: (text, key) =>
-            api.POST('/api/work-items/{reference}/steering', { params: params(key), body: { text } }),
-        },
-      ]}
+      sendings={steeringRefusal ? [comment] : [comment, instruction]}
       onSent={onSent}
     />
   );
@@ -268,9 +266,9 @@ function AmendmentForm(props: {
       }}
       asked
     >
-      <button type="button" className="quiet" onClick={() => onClose()}>
+      <Button variant="ghost" onClick={() => onClose()}>
         Cancel
-      </button>
+      </Button>
     </MessageForm>
   );
 }

@@ -1,13 +1,15 @@
 import { Fragment } from 'react';
 import type { InboxEntry, TimelineEntry, WorkItem, WorkItemState } from '../api/client';
+import { Checkbox } from '../components/Checkbox';
 import { ExternalLink } from '../components/ExternalLink';
 import { StateMark } from '../components/StateMark';
+import { Title } from '../components/Title';
 import { buttonVariants } from '../components/ui/button';
 import { elapsed } from '../elapsed';
 import { Words } from '../Markdown';
 import type { Loaded } from '../useLoaded';
 import type { Filters } from './filters';
-import { box, Listed, PartHeading, Title, whyEmpty } from './Part';
+import { box, Listed, PartHeading, whyEmpty } from './Part';
 
 type Props = {
   needs: Loaded<unknown>;
@@ -29,15 +31,13 @@ export function NeedsYou({ needs, entries, shown, mine, change, now }: Props) {
         <PartHeading id="needs-you" count={shown.length}>
           Needs you
         </PartHeading>
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-muted-foreground md:pointer-fine:min-h-9">
-          <input
-            type="checkbox"
-            className="size-4 accent-primary"
-            checked={mine}
-            onChange={(event) => change({ mine: event.target.checked })}
-          />
+        <Checkbox
+          className="text-muted-foreground"
+          checked={mine}
+          onChange={(event) => change({ mine: event.target.checked })}
+        >
           Only involving me
-        </label>
+        </Checkbox>
       </div>
       <Listed of={needs} what="What needs you" empty={whyEmpty(shown, entries.length, without)}>
         <ul className={box}>
@@ -53,7 +53,7 @@ export function NeedsYou({ needs, entries, shown, mine, change, now }: Props) {
 function Waiting({ entry: { work_item: item, needed }, now }: { entry: InboxEntry; now: number }) {
   // As the order of the inbox has it (`InboxItem.since`).
   const since = needed[0]?.at ?? item.started_at;
-  const { page, button } = leadsTo(item, needed);
+  const { page, button } = leadsTo(item);
   const toMerge = item.state === 'completed' && !item.merged && item.change_proposal;
   return (
     <li className="flex flex-col gap-3 border-b border-border p-4 last:border-b-0 md:flex-row md:items-center md:gap-6 md:px-5">
@@ -64,7 +64,7 @@ function Waiting({ entry: { work_item: item, needed }, now }: { entry: InboxEntr
           {since && (
             <span className="max-md:ms-auto">
               <span className="max-md:sr-only">waits </span>
-              <time dateTime={since} title={new Date(since).toLocaleString()}>
+              <time dateTime={since} className="whitespace-nowrap" title={new Date(since).toLocaleString()}>
                 {elapsed(Date.parse(since), now)}
               </time>
             </span>
@@ -91,16 +91,17 @@ function Waiting({ entry: { work_item: item, needed }, now }: { entry: InboxEntr
 }
 
 /** The place on its page where a person does what the Work Item needs, and the button that leads there. */
-function leadsTo({ reference, state, merged }: WorkItem, needed: TimelineEntry[]) {
+function leadsTo({ reference, state, merged }: WorkItem) {
   const page = `/work-items/${reference}`;
+  const actions = `${page}#actions`;
   // After the merge no agent goes on, so only closing is left.
   switch (merged ? undefined : state) {
     case 'waiting_for_input':
-      return { page: `${page}#${needed[0]?.reference ?? 'actions'}`, button: 'Answer' };
+      return { page: actions, button: 'Answer' };
     case 'idle':
-      return { page: `${page}#actions`, button: 'Choose' };
+      return { page: actions, button: 'Choose' };
     case 'human_handoff':
-      return { page: `${page}#actions`, button: 'Resume' };
+      return { page: actions, button: 'Resume' };
     default:
       return { page, button: 'Open' };
   }
