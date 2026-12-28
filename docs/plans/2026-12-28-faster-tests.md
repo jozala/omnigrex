@@ -1,6 +1,6 @@
 # Faster and better tests
 
-Status: proposed, waiting for the approval of Mariusz.
+Status: approved by Mariusz on 2026-12-28.
 
 ## Goal
 
@@ -30,7 +30,7 @@ Round 2 was answered on 2026-12-28.
 | Question | Recommendation | Answer of Mariusz |
 | --- | --- | --- |
 | Q9 Run the unit suite once per PR, in `development-qualification` | Yes; raise its CPU limit from 2 to 4, and keep its memory and process limits | "yes" |
-| Q10 Copy a migrated database in `store` tests, which changes decision 0037 | Yes; the real migrations create the template, and tests of migrations and startup keep fresh databases | Open: "why the decision forbids that? Is there a good reason?" |
+| Q10 Copy a migrated database in `store` tests, which changes decision 0037 | Yes; the real migrations create the template, and tests of migrations and startup keep fresh databases | "yes, you can change decision 0037", after the explanation that the default stays an empty database and that tests ask for a migrated copy by name |
 | Q11 Small production refactors for testability without asking each time | Yes, if behavior stays identical and both reviewers confirm it | "yes, you should also add to AGENTS.md instruction that waiting fixed time in the tests is a bad design and should be avoided" |
 
 Reviews: "When there are findings in the reviews you should fix important ones and ask for another review. You should repeat that up to 8 rounds. If there is still no agreement - you should ask me."
@@ -72,7 +72,7 @@ Other facts that the plan uses:
 Each slice is one Pull Request, and each records its time before and after.
 
 1. **Development smoke on `main`.** Replace the two full suites with the checks of Q2, build the qualification image from the published runtime image, and run the smoke beside the deployment smokes. `release-candidate` still needs all of them.
-2. **Store and integration tests.** Run `internal/store` with 4 tests in parallel, with its conformance subtests, enforce it with a test as the scenarios do, and stop running the 274 unit tests twice. Measure the other packages before changing `-parallel 8` in `mise.toml`.
+2. **Store and integration tests.** Run `internal/store` with 4 tests in parallel, with its conformance subtests, copy a migrated template where a test asks for one (Q10), enforce it with a test as the scenarios do, and stop running the 274 unit tests twice. Measure the other packages before changing `-parallel 8` in `mise.toml`.
 3. **Pi cases.** Run the microVM cases 4 at once. On Docker, run in parallel only the cases that no reconciler can disturb, and keep the recovery cases alone on the daemon.
 4. **Slow and flaky tests.** Share one `go list` result between the dependency tests, replace fixed waits, use 4 browser workers, and fix the tests that failed without a cause in the change under test.
 5. **Caches and outdated runs.** Add the caches of Q6 and cancel outdated runs of Pull Requests.
