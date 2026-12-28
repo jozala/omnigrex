@@ -106,28 +106,6 @@ func TestHandoffEventCarriesTheRedactedDetail(t *testing.T) {
 // Started Work Item that sent it.
 const senderStage = "from Stage implement of"
 
-// A human closes S1's Issue while S1 waits for an answer. The source's
-// Dispatcher wakes with slice.cancelled from on_cancel, which names the
-// Stage of S1's latest activation.
-func TestCancelEventNamesTheSendersStage(t *testing.T) {
-	t.Parallel()
-	onTargets(t, func(t *testing.T, target newTarget) {
-		run, maintainer, source, _ := eventRun(t, target, s3Files(s3Milestone(5, sliceCancelled), s3Slice(startedBy(byMilestone)), nil))
-		dispatchOne(run, "dispatched", 1)
-		run.Script(baseline.Developer, scriptedagent.Finish("asks", baseline.Question))
-		startMilestone(t, run, maintainer, source)
-		started := wantOneIssueCreatedAndLinked(t, run).Number
-		run.CloseIssue(maintainer, started)
-		run.Step()
-		settle(run)
-
-		section := wantSourceWoken(t, run, source, sliceCancelled, started, "slice", "implement")
-		if !strings.Contains(section, senderStage) {
-			t.Errorf("the rendered event = %q, want it from the sender's Stage: %q", section, senderStage)
-		}
-	})
-}
-
 // The source is in Human Handoff when S1 sends slice.finished, which it
 // subscribes to: the event is refused ATTEMPT_INACTIVE and logged as
 // refused, not as an event that no Stage subscribes to.

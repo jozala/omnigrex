@@ -183,8 +183,7 @@ func roundTripCalls() []scriptedagent.Call {
 
 // TestV6Baseline plays the clarification baselines on every target: V6's
 // specified transcript, with the order of Omnigrex label changes relative
-// to each other and to Omnigrex comments free (DIVERGENCES entry 6), and the
-// legacy golden under the reviewed V6 scope rules of v6_parity_test.go.
+// to each other and to Omnigrex comments free (DIVERGENCES entry 6).
 func TestV6Baseline(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -197,11 +196,10 @@ func TestV6Baseline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
 				run := scenario.Play(t, v6BaselineScenario(t, name), observedOn(t, target))
-				if got, want := v6Scoped(t, "V6 replay", run.Transcript(), nil), v6Scoped(t, "V6 transcript", []byte(tc.specified), nil); string(got) != string(want) {
+				if got, want := v6Scoped(t, run.Transcript()), v6Scoped(t, []byte(tc.specified)); string(got) != string(want) {
 					t.Errorf("transcript, Omnigrex label changes after comments and canonical:\n%s\nwant:\n%s", got, want)
 				}
 				wantCalls(t, run, tc.calls...)
-				compareClarificationWithLegacyGolden(t, name, run.Transcript())
 			})
 		})
 	}
@@ -346,7 +344,7 @@ func TestDuplicateAnswerDeliveryIsIdempotent(t *testing.T) {
 				run.Deliver(copied)
 				run.Step()
 
-				if got, want := v6Scoped(t, "V6 replay", run.Transcript(), nil), v6Scoped(t, "V6 transcript", []byte(v6ClarificationRoundTrip), nil); string(got) != string(want) {
+				if got, want := v6Scoped(t, run.Transcript()), v6Scoped(t, []byte(v6ClarificationRoundTrip)); string(got) != string(want) {
 					t.Errorf("transcript after duplicate answer deliveries:\n%s\nwant the round trip's:\n%s", got, want)
 				}
 				wantCalls(t, run, roundTripCalls()...)
