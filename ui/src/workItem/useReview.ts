@@ -50,6 +50,7 @@ export function useReview(
   const [decision, setDecision] = useState<Decision>();
   const list = latest(actions);
   const { review_commit: commit, review_unavailable: unavailable } = list ?? {};
+  const against = reasonAgainst(actions);
   const setDraft = (changed: (before: Draft) => Draft) =>
     setShown((before) => ({ ...before, draft: changed(before.draft) }));
   if (draft.refused && draft.refused !== actions && actions.status === 'loaded' && !unavailable) {
@@ -62,7 +63,7 @@ export function useReview(
   async function give() {
     const { verdict, text, comments } = draft;
     const { commit: judged } = draft.offered ?? (draft.begun ? draft : { commit });
-    if (workItem === undefined || verdict === undefined) {
+    if (workItem === undefined || verdict === undefined || old) {
       return;
     }
     const body: ReviewSubmission = {
@@ -96,7 +97,6 @@ export function useReview(
   }
 
   const { begun } = draft;
-  const against = reasonAgainst(actions);
   return {
     sending,
     decision: sending ? undefined : decision,
@@ -108,11 +108,15 @@ export function useReview(
     /** Whether the page shows how to give one: not while nobody works on what it says, unless the person began it. */
     offered: begun || (workItem?.state !== 'closed' && (commit !== undefined || unavailable !== undefined)),
     /** Whether a Review would do something now. */
-    starts: !old && commit !== undefined && !!list?.review_starts?.some(({ reason }) => !reason),
+    starts: commit !== undefined && !!list?.review_starts?.some(({ reason }) => !reason),
     /** Whether nobody can tell that now, though the Workflow can be read. */
-    unknown: !old && unavailable !== undefined && !list?.unavailable,
+    unknown: unavailable !== undefined && !list?.unavailable,
     /** Why none can be given now. */
-    hindered: against && old ? loading : against,
+    hindered: against && old && actions.status === 'failed' ? notKnown : against,
+    /** Whether what a Review would do is from before the Work Item changed. None is submitted then. */
+    old,
+    /** Whether that is read again, and nothing went wrong with it. */
+    reading: old && actions.status !== 'failed',
     show: (from: Place, verdict?: Review['verdict']) => {
       setPlace(from);
       setDecision(undefined);
@@ -130,15 +134,15 @@ export function useReview(
   };
 }
 
-const loading = 'What you can do is still loading.';
+const notKnown = 'What you can do now is not known, and so is the commit that a Review judges.';
 
 function reasonAgainst(actions: Loaded<ActionList>): string | undefined {
   if (actions.status === 'loading') {
-    return loading;
+    return 'What you can do is still loading.';
   }
   const list = latest(actions);
   if (list === undefined) {
-    return 'What you can do now is not known, and so is the commit that a Review judges.';
+    return notKnown;
   }
   return (
     list.review_unavailable ?? (list.review_commit === undefined ? 'There is no commit to review now.' : undefined)

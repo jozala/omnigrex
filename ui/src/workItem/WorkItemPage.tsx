@@ -57,12 +57,8 @@ export function WorkItemPage({ reference }: { reference: string }) {
   // The first read goes beside that of the page.
   const isOld = (last?: { stands?: string }) => last !== undefined && (last.stands ?? first) !== stands;
   const old = isOld(latest(listed));
-  // What a person could do before the Work Item changed says nothing about now, so it is as if it was not there yet.
-  const actions: typeof listed = !old
-    ? listed
-    : listed.status === 'failed'
-      ? { ...listed, last: undefined }
-      : { status: 'loading' };
+  // While it is read again, all keeps its place, and nobody sees what was so before. When that fails, it goes.
+  const actions = old && listed.status === 'failed' ? { ...listed, last: undefined } : listed;
   const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
   const parts = shown === undefined ? 0 : 1 + [listed, starts].filter(({ status }) => status !== 'loading').length;
@@ -124,7 +120,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
           again={shown && readAgain}
         />
       )}
-      {shown && <ReviewDialog workItem={shown.work_item} actions={listed} review={review} />}
+      {shown && <ReviewDialog workItem={shown.work_item} actions={listed} review={review} readAgain={readAgain} />}
       {shown && (
         <div className="grid min-w-0 gap-x-12 gap-y-8 @4xl/page:grid-cols-[minmax(0,1fr)_16rem]">
           <div className="grid min-w-0 content-start gap-8">

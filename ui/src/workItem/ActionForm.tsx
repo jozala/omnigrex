@@ -57,10 +57,12 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
       className={cn('grid min-w-0 gap-1 wrap-anywhere empty:hidden', !toldFirst && 'text-sm text-muted-foreground')}
     >
       {description && <p>{description}</p>}
-      {stage && <p>Starts a new Attempt at the Stage {stage}.</p>}
       {cancels && <p>Closing cancels the active Attempt, and an agent that works on it stops.</p>}
-      <Before {...action} />
-      {reason && !told && <Reason text={reason} />}
+      <div className={cn('contents', acting.old && 'invisible')}>
+        {stage && <p>Starts a new Attempt at the Stage {stage}.</p>}
+        <Before {...action} />
+        {reason && !told && <Reason text={reason} />}
+      </div>
     </div>
   );
   return (
@@ -86,7 +88,6 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
             required={required}
             value={text}
             onChange={(next) => acting.write(action, next)}
-            onFocus={() => open || acting.open(action)}
           />
         )}
         {admissible && !takesText && written && (
@@ -99,7 +100,7 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
             disabled={!admissible || acting.old}
             // It is soon back, so it keeps the focus.
             focusableWhenDisabled={acting.old}
-            aria-describedby={told ? `${id} ${told}` : id}
+            aria-describedby={told && !acting.old ? `${id} ${told}` : id}
           >
             {name}
           </Button>

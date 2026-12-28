@@ -1,11 +1,13 @@
 import { useId } from 'react';
 import { doAgain } from '../again';
 import type { ActionList, WorkItemPage } from '../api/client';
+import { cn } from '../components/cn';
 import { type Loaded, latest } from '../useLoaded';
 import { ActionForm } from './ActionForm';
 import { AnswerForm } from './AnswerForm';
-import { ActionsRead, actionsFor, asksFor, reviewMovesOn } from './NeedsYou';
+import { actionsFor, reviewMovesOn } from './NeedsYou';
 import { handoffOf, type Need } from './needs';
+import { ActionsRead, ReadAgain } from './ReadAgain';
 import { Reason } from './Reason';
 import { GiveReview } from './ReviewDialog';
 import { roundOf } from './runs';
@@ -33,8 +35,9 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
   const { work_item: workItem } = page;
   const list = latest(actions);
   const inPanel = actionsFor(need, acting);
-  // The panel may get the others that it asks for once they are known.
-  const rest = acting.offered.filter((action) => !inPanel.includes(action) && !(acting.old && asksFor(need, action)));
+  const rest = acting.offered.filter((action) => !inPanel.includes(action));
+  // What was so before the Work Item changed says nothing about now.
+  const past = acting.old && 'invisible';
   const written = (action: (typeof rest)[number]) => acting.draftOf(action).text !== '';
   const moves = [
     ...rest.filter(
@@ -49,10 +52,9 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
     ...rest.filter(({ kind, admissible }) => (kind === 'close' || kind === 'reopen') && admissible),
   ];
   // The panel tells it where it needs the actions.
-  const told = need === 'resume' || need === 'choose';
+  const told = need === 'resume' || need === 'choose' || need === 'close';
   const unavailable = need === 'choose' ? undefined : list?.unavailable;
-  const reviews =
-    review.offered && !reviewMovesOn(need, acting, review) && !(acting.old && need === 'choose' && !review.begun);
+  const reviews = review.offered && !reviewMovesOn(need, acting, review);
   const unread = !told && actions.status !== 'loaded';
   const nothing = shown.length === 0 && !unavailable && !reviews && !unread;
   if (need && nothing) {
@@ -65,14 +67,16 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
       aria-labelledby="side-actions"
       className="grid min-w-0 gap-4 border-t border-border pt-5"
     >
-      <h2 id="side-actions" className="text-base font-semibold">
-        Actions
-      </h2>
+      <ReadAgain reading={!told && acting.reading}>
+        <h2 id="side-actions" className="text-base font-semibold">
+          Actions
+        </h2>
+      </ReadAgain>
       {!told && <ActionsRead actions={actions} readAgain={readAgain} />}
       {nothing && <p className="text-sm text-muted-foreground">Nothing can be done now.</p>}
       {/* What several actions share stands once. */}
       {moves.some(({ merged }) => merged) && (
-        <p id={mergedId} className="text-sm text-muted-foreground">
+        <p id={mergedId} className={cn('text-sm text-muted-foreground', past)}>
           The Change Proposal was merged, so the disabled actions that give no other reason do not start any more.
         </p>
       )}
@@ -86,8 +90,10 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
           told={action.merged ? mergedId : undefined}
         />
       ))}
-      {moves.some(({ note }) => note) && <p className="text-sm text-muted-foreground">{doAgain(workItem.merged)}</p>}
-      {unavailable && <Reason text={unavailable} />}
+      {moves.some(({ note }) => note) && (
+        <p className={cn('text-sm text-muted-foreground', past)}>{doAgain(workItem.merged)}</p>
+      )}
+      {unavailable && <Reason text={unavailable} className={cn(past)} />}
       {reviews && <GiveReview review={review} place="column" />}
     </section>
   );

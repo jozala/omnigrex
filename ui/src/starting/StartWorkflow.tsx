@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { api, type WorkflowStartList, type WorkItem } from '../api/client';
+import { cn } from '../components/cn';
 import { labelLook } from '../components/TextField';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
@@ -127,7 +128,9 @@ function Starts({
       <Button type="submit" disabled={!start?.admissible || old} focusableWhenDisabled={old}>
         Start
       </Button>
-      {!old && [...reasons].map((reason) => reason && <Reason key={reason} text={reason} className="col-span-full" />)}
+      {[...reasons].map(
+        (reason) => reason && <Reason key={reason} text={reason} className={cn('col-span-full', old && 'invisible')} />,
+      )}
     </form>
   );
 }

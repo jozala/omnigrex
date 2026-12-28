@@ -21,7 +21,8 @@ export const idOf = ({ kind, name }: Action) => `${kind} ${name ?? ''}`;
  * The actions on a Work Item, with what a person wrote for them. An action can go from the panel to the side column or
  * back whenever the page updates, so both get it from here.
  *
- * While `actions` is `old`, from before the Work Item changed, none can be done, and what was so of them then is left out.
+ * While `actions` is `old`, from before the Work Item changed, each action keeps its place, but none can be done, and nobody
+ * sees what was so of it then: that is invisible until it is read again, and gone when that fails.
  */
 export function useActing(
   page: WorkItemPage | undefined,
@@ -33,7 +34,7 @@ export function useActing(
   const [place, setPlace] = useState<Place>('main');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const listed = latest(actions)?.actions ?? [];
-  const offered = old ? listed.map((action) => ({ ...action, ...unknown })) : listed;
+  const offered = old && actions.status === 'failed' ? listed.map((action) => ({ ...action, ...unknown })) : listed;
   const draftOf = (action: Action): Draft => drafts[idOf(action)] ?? { action, text: '', open: false };
   const change = (action: Action, changed: Partial<Draft>) =>
     setDrafts((before) => ({
@@ -69,6 +70,8 @@ export function useActing(
     decision,
     place,
     old,
+    /** Whether they are read again, and nothing went wrong with it. */
+    reading: old && actions.status !== 'failed',
     offered,
     /** The actions that are not offered any more, but for which a person wrote something. */
     gone: Object.values(drafts)

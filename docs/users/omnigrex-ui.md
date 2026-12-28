@@ -140,7 +140,7 @@ What you began to write stays when the work moves on: it goes to the right side,
 
 ### Actions
 
-While the page reads again what you can do, because the Work Item changed, the buttons wait.
+While the page reads again what you can do, because the Work Item changed, the buttons of the actions wait, and so does **Submit the Review**.
 
 - An action of the Workflow that takes a text opens its field first; a second click sends it.
   One that is not possible now says why.

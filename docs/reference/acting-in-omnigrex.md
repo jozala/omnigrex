@@ -28,7 +28,9 @@ With GitHub collaboration [off](../operators/github-collaboration.md), the UI of
 
 While the Work Item needs a person, a panel at the top of its page holds the next step: the answers to a question round, a resume, the choice of a declared action, the merge, or the closing.
 Everything else that a person can do stands in the side column.
-When the Work Item changes, the page reads again what a person can do, and until it has that, nothing of before can be chosen.
+When the Work Item changes, the page reads again what a person can do.
+Until it has that, the actions keep their place but are disabled, without what the page said before about their reasons, warnings, and Stages.
+A Review can be opened and written meanwhile, but not submitted.
 
 Each declared action has a button with its name and its description.
 In the panel, a required text has its field beside the button, and **Add a note** opens the field for an optional one; in the side column, the button opens the field first, and a second click sends the text.

@@ -6,7 +6,6 @@ import { ExternalLink } from '../components/ExternalLink';
 import { textLink } from '../components/links';
 import { Button, buttonVariants } from '../components/ui/button';
 import { Markdown } from '../Markdown';
-import { LoadingFailed } from '../Notice';
 import { type Loaded, latest } from '../useLoaded';
 import { ActionForm } from './ActionForm';
 import { AnswerForm } from './AnswerForm';
@@ -14,6 +13,7 @@ import { By } from './ConversationEntry';
 import { onceMergedAdvice } from './Facts';
 import { handoffOf, type Need } from './needs';
 import { progressOf } from './progress';
+import { ActionsRead, ReadAgain } from './ReadAgain';
 import { Reason } from './Reason';
 import { GiveReview } from './ReviewDialog';
 import { RunReport } from './RunEntry';
@@ -51,21 +51,16 @@ export function NeedsYou({ need, ...props }: Props & { need: Need }) {
 
 /** The actions that the panel has, which are not in the side column. */
 export function actionsFor(need: Need | undefined, acting: Acting): Action[] {
-  const asked = acting.offered.filter((action) => asksFor(need, action));
-  if (acting.old) {
-    // Only what the person uses stays until it is known again.
-    return asked.filter((action) => acting.draftOf(action).open || acting.draftOf(action).text !== '');
-  }
+  const asked = acting.offered.filter(
+    ({ kind }) =>
+      (need === 'resume' && kind === 'resume') ||
+      (need === 'choose' && kind === 'declared') ||
+      (need === 'close' && kind === 'close'),
+  );
   const possible = asked.filter(({ admissible }) => admissible);
   // When none is possible, the panel tells why.
   return need === 'close' || (need === 'choose' && possible.length > 0) ? possible : asked;
 }
-
-/** Whether action is one of those that the panel has for need. */
-export const asksFor = (need: Need | undefined, { kind }: Action): boolean =>
-  (need === 'resume' && kind === 'resume') ||
-  (need === 'choose' && kind === 'declared') ||
-  (need === 'close' && kind === 'close');
 
 /** Whether the panel offers a Review, since it is the only thing that moves the work on, or nobody can tell whether it is. */
 export const reviewMovesOn = (need: Need | undefined, acting: Acting, review: Reviewing): boolean =>
@@ -73,7 +68,7 @@ export const reviewMovesOn = (need: Need | undefined, acting: Acting, review: Re
   (review.starts || review.unknown) &&
   !actionsFor(need, acting).some(({ admissible }) => admissible);
 
-function Panel({ title, children }: { title: string; children: ReactNode }) {
+function Panel({ title, reading = false, children }: { title: string; reading?: boolean; children: ReactNode }) {
   return (
     <section
       id="actions"
@@ -81,9 +76,11 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
       aria-labelledby="needs-you"
       className="grid min-w-0 gap-4 rounded-lg border border-attention-border bg-attention-surface p-4 md:p-5"
     >
-      <h2 id="needs-you" className="text-base font-semibold wrap-anywhere">
-        {title}
-      </h2>
+      <ReadAgain reading={reading}>
+        <h2 id="needs-you" className="min-w-0 text-base font-semibold wrap-anywhere">
+          {title}
+        </h2>
+      </ReadAgain>
       {children}
     </section>
   );
@@ -114,7 +111,7 @@ function Resume(props: Props) {
   const reported = report && reportOf(report.said);
   const text = repeats(handoff?.text, reported) ? reported : handoff?.text;
   return (
-    <Panel title="Resume the work">
+    <Panel title="Resume the work" reading={props.acting.reading}>
       {handoff?.cause && <p className="wrap-anywhere">{handoff.cause}</p>}
       {text && <Markdown text={text} />}
       <ActionsRead {...props} />
@@ -127,23 +124,25 @@ function Choose(props: Props) {
   const { actions, acting, review } = props;
   const list = latest(actions);
   const declared = actionsFor('choose', acting);
-  const known = actions.status === 'loaded' && !list?.unavailable;
+  const told = actions.status === 'loaded' && !list?.unavailable;
+  // What was so before the Work Item changed says nothing about now.
+  const past = acting.old && 'invisible';
   const reviews = reviewMovesOn('choose', acting, review);
   let title = 'No action is possible now';
-  if (known && declared.some(({ admissible }) => admissible)) {
+  if (told && declared.some(({ admissible }) => admissible)) {
     title = 'Choose how to go on';
-  } else if (!known || (declared.length === 0 && review.unknown)) {
+  } else if (!told || acting.old || (declared.length === 0 && review.unknown)) {
     title = 'What can be done next is not known';
   } else if (declared.length === 0 && !reviews) {
     title = 'Nothing is left to choose';
   }
   return (
-    <Panel title={title}>
+    <Panel title={title} reading={acting.reading}>
       <LastRun {...props} />
       <ActionsRead {...props} />
-      {list?.unavailable && <Reason text={list.unavailable} />}
-      {known && declared.length === 0 && !reviews && (
-        <p>
+      {list?.unavailable && <Reason text={list.unavailable} className={cn(past)} />}
+      {told && declared.length === 0 && !reviews && (
+        <p className={cn(past)}>
           The Workflow declares no action, and a Review would start nothing. When nothing is left to do, close this Work
           Item.
         </p>
@@ -151,7 +150,7 @@ function Choose(props: Props) {
       <PanelActions {...props} need="choose" />
       {reviews && (
         <>
-          {review.starts && <p>A Review of the Change Proposal can still move the work on.</p>}
+          {review.starts && <p className={cn(past)}>A Review of the Change Proposal can still move the work on.</p>}
           <GiveReview review={review} place="main" />
         </>
       )}
@@ -180,21 +179,22 @@ function Merge(props: Props) {
         )}
         <Button
           disabled={!!review.hindered}
-          aria-describedby={review.hindered && id}
+          aria-describedby={review.hindered && !review.reading ? id : undefined}
           onClick={() => review.show('main', 'changes_requested')}
         >
           Ask for changes
         </Button>
       </div>
-      {review.hindered && <Reason id={id} text={review.hindered} />}
+      {review.hindered && <Reason id={id} text={review.hindered} className={cn(review.reading && 'invisible')} />}
     </Panel>
   );
 }
 
 function Close(props: Props) {
   return (
-    <Panel title="Close the Work Item">
+    <Panel title="Close the Work Item" reading={props.acting.reading}>
       <p>{onceMergedAdvice(props.page.work_item.state)}</p>
+      <ActionsRead {...props} />
       <PanelActions {...props} need="close" />
     </Panel>
   );
@@ -228,18 +228,6 @@ function LastRun({ page: { work_item: workItem, timeline }, runs }: Props) {
   );
 }
 
-/** That the actions are not there yet, or why they could not be read. */
-export function ActionsRead({ actions, readAgain }: Pick<Props, 'actions' | 'readAgain'>) {
-  switch (actions.status) {
-    case 'loading':
-      return <p role="status">Loading what you can do…</p>;
-    case 'failed':
-      return <LoadingFailed title="What you can do now is not known" reason={actions.reason} again={readAgain} />;
-    default:
-      return null;
-  }
-}
-
 function PanelActions({ page: { work_item: workItem }, acting, need }: Props & { need: Need }) {
   const shown = actionsFor(need, acting);
   return (
@@ -247,7 +235,9 @@ function PanelActions({ page: { work_item: workItem }, acting, need }: Props & {
       {shown.map((action) => (
         <ActionForm key={idOf(action)} action={action} acting={acting} workItem={workItem} place="main" />
       ))}
-      {shown.some(({ note }) => note) && <p className="text-sm text-muted-foreground">{doAgain(workItem.merged)}</p>}
+      {shown.some(({ note }) => note) && (
+        <p className={cn('text-sm text-muted-foreground', acting.old && 'invisible')}>{doAgain(workItem.merged)}</p>
+      )}
     </>
   );
 }

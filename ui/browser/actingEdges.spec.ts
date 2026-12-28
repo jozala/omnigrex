@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   accepted,
   buttonOf,
@@ -62,6 +62,10 @@ const dialog = (page: Page) => page.getByRole('dialog');
 const heading = (page: Page) => page.locator('h1');
 const body = (page: Page) => page.evaluate(() => document.activeElement === document.body);
 
+/** Submits the form of button in a way that a disabled button does not stop. */
+const submitAnyway = (button: Locator) =>
+  button.evaluate((element: HTMLButtonElement) => element.form?.requestSubmit());
+
 /** Shows W-3 from now on, but holds back every read of path until it is let go, and tells an open page of it. */
 async function showsLate(page: Page, shown: Shown, path: 'actions' | 'workflows', tell?: (id: string) => void) {
   await shows(page, shown);
@@ -79,24 +83,33 @@ test.describe('until the page read what a person can do after the Work Item chan
   const implement = declared('implement', { key: 'implement-2' });
   const replan = (key: string) => declared('replan', { input: 'optional', key, note: `This is the note of ${key}.` });
 
-  for (const { title, action } of [
-    { title: 'Choose how to go on', action: implement },
+  for (const { title, action, before, meanwhile } of [
+    {
+      title: 'Choose how to go on',
+      action: implement,
+      before: declared('polish'),
+      meanwhile: 'Choose how to go on',
+    },
     {
       title: 'No action is possible now',
       action: { ...implement, admissible: false, reason: 'the plan has to be approved first.' },
+      before: declared('polish', { admissible: false, reason: early }),
+      meanwhile: 'What can be done next is not known',
     },
   ]) {
     test(`the panel says and offers nothing of before: ${title}`, async ({ page, events }) => {
-      const before = [{ ...implement, admissible: false, reason: early }, declared('polish'), close];
-      await shows(page, running({ actions: before }));
+      await shows(page, running({ actions: [{ ...implement, admissible: false, reason: early }, before, close] }));
       await page.goto('/work-items/W-3');
-      await expect(column(page).getByText(early)).toBeVisible();
+      await expect(column(page).getByText(early).first()).toBeVisible();
       await expect.poll(events.open).toBe(1);
       const letGo = await showsLate(page, idle({ actions: [action, close] }), 'actions', events.changed);
-      await expectPanel(page, 'What can be done next is not known');
-      await expect(panel(page)).toContainText('Loading what you can do');
-      await expect(main(page)).not.toContainText(early);
-      await expect(main(page).getByRole('button', { name: /implement|polish/ })).toHaveCount(0);
+      await expectPanel(page, meanwhile);
+      await expect(panel(page)).toContainText('Loading…');
+      await expect(main(page)).not.toContainText(early, { useInnerText: true });
+      for (const name of ['implement', 'polish']) {
+        await expect(buttonOf(main(page), name)).toBeDisabled();
+        await expect(buttonOf(main(page), name)).not.toHaveAccessibleDescription(/a Stage runs/i);
+      }
       letGo();
       await expectPanel(page, title);
       await expect(panel(page)).not.toContainText('Loading');
@@ -114,10 +127,10 @@ test.describe('until the page read what a person can do after the Work Item chan
     const letGo = await showsLate(page, later, 'actions', events.changed);
     await expect(panel(page)).toContainText('It is too short.');
     await expect(field, 'though nothing is in it').toBeFocused();
-    await expect(page.getByText('Loading what you can do')).toHaveCount(1);
+    await expect(page.getByText('Loading…')).toHaveCount(1);
     await page.keyboard.type('Leave the licence out.');
-    await expect(panel(page)).not.toContainText('This is the note');
-    await expect(buttonOf(panel(page), 'implement')).toHaveCount(0);
+    await expect(panel(page)).not.toContainText('This is the note', { useInnerText: true });
+    await expect(buttonOf(panel(page), 'implement')).toBeDisabled();
     const writes = await answerWrites(page, accepted);
     await expect(buttonOf(panel(page), 'replan')).toBeDisabled();
     await buttonOf(panel(page), 'replan').click({ force: true });
@@ -133,18 +146,22 @@ test.describe('until the page read what a person can do after the Work Item chan
 
   test('a button of the side column keeps its place and the focus, and sends nothing', async ({ page, events }) => {
     const polish = (key: string) => declared('polish', { key });
-    await shows(page, running({ actions: [polish('polish-1'), noResume, close] }));
+    const redraft = declared('redraft', { admissible: false, merged: true, reason: 'it was merged.' });
+    await shows(page, running({ actions: [polish('polish-1'), redraft, noResume, close] }));
     await page.goto('/work-items/W-3');
     await expect.poll(events.open).toBe(1);
     const writes = await answerWrites(page, accepted);
     const button = buttonOf(column(page), 'polish');
+    await expect(buttonOf(column(page), 'redraft')).toHaveAccessibleDescription(/was merged/);
     await button.focus();
-    const later = running({ actions: [polish('polish-2'), noResume, close] }, 'checking');
+    const later = running({ actions: [polish('polish-2'), redraft, noResume, close] }, 'checking');
     const letGo = await showsLate(page, later, 'actions', events.changed);
     await expect(button).toBeDisabled();
     await expect(button).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(column(page)).toContainText('Loading what you can do');
+    await submitAnyway(button);
+    await expect(column(page)).toContainText('Loading…');
+    await expect(buttonOf(column(page), 'redraft')).not.toHaveAccessibleDescription(/was merged/);
     // An impossible resume says nothing that helps while the work goes on.
     await expect(buttonOf(main(page), 'Resume')).toHaveCount(0);
     letGo();
@@ -156,23 +173,250 @@ test.describe('until the page read what a person can do after the Work Item chan
     await expect.poll(() => writes.map(({ key }) => key)).toEqual(['polish-2']);
   });
 
-  test('the question whether to close stays, and closes nothing', async ({ page, events }) => {
-    await shows(page, running({ actions: [noResume, close] }));
+  const said = (from: number): Schemas['TimelineEntry'] => ({
+    kind: 'review',
+    at: minute(from),
+    author: writer,
+    text: 'It reads well.',
+  });
+  const merged = (list: Schemas['ActionList'], ...more: Schemas['TimelineEntry'][]) =>
+    idle(list, {
+      item: { state: 'idle', merged: true, change_proposal: proposal },
+      timeline: [...drafted, ...more],
+    });
+  const handedOver = (list: Schemas['ActionList'], ...more: Schemas['TimelineEntry'][]): Shown => ({
+    item: { state: 'human_handoff' },
+    timeline: [...drafted, handoff(10, 'The agent is blocked and needs a person.'), ...more],
+    list,
+  });
+
+  for (const { name, shown } of [
+    {
+      name: 'implement',
+      shown: (key: string, ...more: Schemas['TimelineEntry'][]) => {
+        const actions = [declared('implement', { key, note: 'It waits for CI.' }), declared('polish'), close];
+        return idle({ actions }, { timeline: [...drafted, ...more] });
+      },
+    },
+    {
+      name: 'Resume',
+      shown: (key: string, ...more: Schemas['TimelineEntry'][]) =>
+        handedOver({ actions: [{ ...resume, key }, close] }, ...more),
+    },
+    {
+      name: 'Close',
+      shown: (key: string, ...more: Schemas['TimelineEntry'][]) => merged({ actions: [{ ...close, key }] }, ...more),
+    },
+  ]) {
+    test(`a button of the panel keeps its place and the focus, and sends nothing: ${name}`, async ({
+      page,
+      events,
+    }) => {
+      await shows(page, shown('early'));
+      await page.goto('/work-items/W-3');
+      await expect.poll(events.open).toBe(1);
+      const writes = await answerWrites(page, accepted);
+      const button = buttonOf(panel(page), name);
+      await expect(button).toBeEnabled();
+      await button.focus();
+      const title = await panel(page).getByRole('heading', { level: 2 }).first().innerText();
+      const before = await panel(page).boundingBox();
+      const place = await button.boundingBox();
+      const letGo = await showsLate(page, shown('late', said(20)), 'actions', events.changed);
+      await expect(panel(page)).toContainText('Loading…');
+      await expect(button).toBeDisabled();
+      await expect(button).toBeFocused();
+      // It is no news, and moves nothing.
+      await expect(main(page).getByRole('status')).toHaveCount(0);
+      await expectPanel(page, title);
+      expect(await panel(page).boundingBox()).toEqual(before);
+      expect(await button.boundingBox()).toEqual(place);
+      await expect(panel(page)).not.toContainText('It waits for CI', { useInnerText: true });
+      await page.keyboard.press('Enter');
+      await expect(dialog(page)).toHaveCount(0);
+      letGo();
+      await expect(button).toBeEnabled();
+      await expect(button).toBeFocused();
+      await expect(panel(page)).not.toContainText('Loading');
+      expect(writes).toEqual([]);
+      await page.keyboard.press('Enter');
+      if (name === 'Close') {
+        await dialog(page).getByRole('button', { name: 'Close Work Item' }).click();
+      }
+      await expect.poll(() => writes.map(({ key }) => key)).toEqual(['late']);
+    });
+  }
+
+  for (const { what, place, shown } of [
+    {
+      what: 'in the side column',
+      place: column,
+      shown: (key: string, again?: boolean) =>
+        running({ actions: [noResume, { ...close, key }] }, again ? 'checking' : undefined),
+    },
+    {
+      what: 'in the panel',
+      place: panel,
+      shown: (key: string, again?: boolean) => merged({ actions: [{ ...close, key }] }, ...(again ? [said(20)] : [])),
+    },
+  ]) {
+    test(`the question whether to close stays, and closes nothing, ${what}`, async ({ page, events }) => {
+      await shows(page, shown('close-1'));
+      await page.goto('/work-items/W-3');
+      await expect.poll(events.open).toBe(1);
+      await buttonOf(place(page), 'Close').click();
+      const confirm = dialog(page).getByRole('button', { name: 'Close Work Item' });
+      const writes = await answerWrites(page, accepted);
+      const letGo = await showsLate(page, shown('close-2', true), 'actions', events.changed);
+      await expect(confirm).toBeDisabled();
+      await confirm.click({ force: true });
+      letGo();
+      await expect(confirm).toBeEnabled();
+      expect(writes).toEqual([]);
+      await confirm.click();
+      await expect.poll(() => writes.map(({ key }) => key)).toEqual(['close-2']);
+    });
+  }
+
+  test('only what became of an action is announced', async ({ page }) => {
+    await shows(page, handedOver({ actions: [resume, close] }));
+    await page.goto('/work-items/W-3');
+    let letGo = () => {};
+    await decides(page, 'W-3/resume', async () => {
+      letGo = await showsLate(page, running({ actions: [noResume, close] }), 'actions');
+      return accepted;
+    });
+    await buttonOf(panel(page), 'Resume').click();
+    await expect(heading(page)).toContainText('It runs');
+    await expect(column(page)).toContainText('Loading…');
+    await expect(page.getByRole('status')).toHaveCount(1);
+    await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+    letGo();
+    await expect(column(page)).not.toContainText('Loading');
+    await expect(page.getByRole('status')).toHaveCount(1);
+  });
+
+  const warning = 'the budget of the Stage respond is used up, so this Review hands the work over.';
+  const reviewable = (start: Partial<Schemas['ReviewStart']> = {}, more: Partial<Schemas['ActionList']> = {}) => ({
+    actions: [resume, close],
+    review_commit: commit,
+    review_starts: [{ ...starts[0], verdict: 'changes_requested', ...start } satisfies Schemas['ReviewStart']],
+    ...more,
+  });
+  const later = (list: Shown['list']): Shown => ({
+    ...completed(list),
+    timeline: [...completed().timeline, said(20)],
+  });
+
+  test('an open Review stays, and is not submitted', async ({ page, events }) => {
+    await shows(page, completed(reviewable()));
     await page.goto('/work-items/W-3');
     await expect.poll(events.open).toBe(1);
-    await buttonOf(column(page), 'Close').click();
-    const confirm = dialog(page).getByRole('button', { name: 'Close Work Item' });
+    await buttonOf(panel(page), 'Ask for changes').click();
+    const text = dialog(page).getByRole('textbox', { name: 'Text' });
+    await text.fill('Greet them by name.');
+    await text.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(6, 10));
+    await expect(dialog(page)).toContainText('Starts the Stage respond.');
+    const submit = dialog(page).getByRole('button', { name: 'Submit the Review' });
+    const place = await submit.boundingBox();
+    const letGo = await showsLate(page, later(reviewable({ warning })), 'actions', events.changed);
     const writes = await answerWrites(page, accepted);
-    const later = running({ actions: [noResume, { ...close, key: 'close-2' }] }, 'checking');
-    const letGo = await showsLate(page, later, 'actions', events.changed);
-    await expect(confirm).toBeDisabled();
-    await confirm.click({ force: true });
+    await expect(submit).toBeDisabled();
+    await expect(dialog(page)).toContainText('Loading what each starts');
+    await expect(dialog(page)).not.toContainText('Starts the Stage', { useInnerText: true });
+    const verdict = dialog(page).getByRole('radio', { name: 'Request changes' });
+    await expect(verdict).toBeChecked();
+    await expect(verdict).toHaveAccessibleDescription('');
+    await expect(dialog(page)).toContainText(commit.slice(0, 12));
+    await expect(text).toBeFocused();
+    expect(await text.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([
+      6, 10,
+    ]);
+    expect(await submit.boundingBox()).toEqual(place);
+    await submit.focus();
+    await page.keyboard.press('Enter');
+    await submitAnyway(submit);
+    await expect(submit).toBeFocused();
     letGo();
-    await expect(confirm).toBeEnabled();
+    await expect(submit).toBeEnabled();
+    await expect(submit).toBeFocused();
+    await expect(dialog(page)).toContainText(warning.slice(1));
+    await expect(dialog(page)).not.toContainText('Loading');
     expect(writes).toEqual([]);
-    await confirm.click();
-    await expect.poll(() => writes.map(({ key }) => key)).toEqual(['close-2']);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => writes.map(({ body }) => body)).toMatchObject([{ commit, text: 'Greet them by name.' }]);
   });
+
+  test('"Ask for changes" opens the Review, which waits', async ({ page, events }) => {
+    await shows(page, completed(reviewable()));
+    await page.goto('/work-items/W-3');
+    await expect.poll(events.open).toBe(1);
+    await expect(buttonOf(panel(page), 'Ask for changes')).toBeEnabled();
+    const letGo = await showsLate(page, later(reviewable({ warning })), 'actions', events.changed);
+    await expect(column(page)).toContainText('Loading…');
+    await buttonOf(panel(page), 'Ask for changes').click();
+    const submit = dialog(page).getByRole('button', { name: 'Submit the Review' });
+    await expect(submit).toBeDisabled();
+    await expect(dialog(page)).toContainText('Loading what each starts');
+    await expect(dialog(page)).not.toContainText('Starts the Stage', { useInnerText: true });
+    letGo();
+    await expect(submit).toBeEnabled();
+    await expect(dialog(page)).toContainText(warning.slice(1));
+  });
+
+  test('a Review says when that cannot be read, and waits until it is', async ({ page, events }) => {
+    await shows(page, completed(reviewable({}, { review_unread: 'no agent reads it now.' })));
+    await page.goto('/work-items/W-3');
+    await expect.poll(events.open).toBe(1);
+    await buttonOf(panel(page), 'Ask for changes').click();
+    await expect(dialog(page)).toContainText('no agent reads it now.');
+    await shows(page, later({ unreachable: failing }));
+    events.changed('W-3');
+    await expect(dialog(page).getByRole('alert')).toContainText(failing);
+    await expect(dialog(page)).not.toContainText(/Starts the Stage|no agent reads|Loading/);
+    const submit = dialog(page).getByRole('button', { name: 'Submit the Review' });
+    await expect(submit).toBeDisabled();
+    await expect(dialog(page).getByRole('radio', { name: 'Request changes' })).toBeChecked();
+    await shows(page, later(reviewable()));
+    await dialog(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(submit).toBeEnabled();
+    await expect(dialog(page)).toContainText('Starts the Stage respond.');
+    await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+  });
+
+  for (const { what, shown } of [
+    {
+      what: 'panel',
+      shown: (list: Shown['list'], ...more: Schemas['TimelineEntry'][]) => ({
+        ...idle({ actions: [] }),
+        timeline: [...drafted, ...more],
+        list,
+      }),
+    },
+    {
+      what: 'side column',
+      shown: (list: Shown['list'], ...more: Schemas['TimelineEntry'][]) => ({
+        ...completed(list),
+        timeline: [...completed().timeline, ...more],
+      }),
+    },
+  ]) {
+    test(`a reason of before does not stand beside a failure in the ${what}`, async ({ page, events }) => {
+      const unavailable = 'the Code Host cannot be reached now, so the actions of the Workflow are missing here.';
+      const publish = declared('publish', { note: 'It waits for CI.' });
+      await shows(page, shown({ actions: [publish, close], unavailable, review_unavailable: outage }));
+      await page.goto('/work-items/W-3');
+      await expect.poll(events.open).toBe(1);
+      await expect(page.getByText(unavailable)).toBeVisible();
+      await shows(page, shown({ unreachable: failing }, said(20)));
+      events.changed('W-3');
+      await expect(main(page).getByRole('alert')).toContainText(failing);
+      for (const before of [unavailable, outage, 'It waits for CI.']) {
+        await expect(page.getByText(before)).toHaveCount(0);
+      }
+      await expect(buttonOf(main(page), 'publish')).toBeDisabled();
+    });
+  }
 
   test('no Workflow starts', async ({ page, events }) => {
     const offered = (key: string) => [{ name: 'delivery', admissible: true, key }];
@@ -180,13 +424,13 @@ test.describe('until the page read what a person can do after the Work Item chan
     await page.goto('/work-items/W-3');
     await expect.poll(events.open).toBe(1);
     await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
-    const said: Schemas['TimelineEntry'] = { kind: 'review', at: minute(20), author: writer, text: 'It reads well.' };
-    const later = { ...completed(), timeline: [...completed().timeline, said], starts: offered('start-2') };
-    const letGo = await showsLate(page, later, 'workflows', events.changed);
+    const again = { ...later(completed().list), starts: offered('start-2') };
+    const letGo = await showsLate(page, again, 'workflows', events.changed);
     const writes = await answerWrites(page, accepted);
     const start = page.getByRole('button', { name: 'Start', exact: true });
     await expect(start).toBeDisabled();
     await start.click({ force: true });
+    await submitAnyway(start);
     letGo();
     await expect(start).toBeEnabled();
     expect(writes).toEqual([]);
@@ -198,6 +442,13 @@ test.describe('until the page read what a person can do after the Work Item chan
 for (const { what, shown, place, name } of [
   { what: 'while an agent works', shown: running, place: column, name: 'Close' },
   { what: 'when a person merges', shown: completed, place: column, name: 'Close' },
+  {
+    what: 'after the merge',
+    shown: (list: Schemas['ActionList']) =>
+      idle(list, { item: { state: 'idle', merged: true, change_proposal: proposal } }),
+    place: panel,
+    name: 'Close',
+  },
   {
     what: 'in a Human Handoff',
     shown: (list: Schemas['ActionList']): Shown => ({

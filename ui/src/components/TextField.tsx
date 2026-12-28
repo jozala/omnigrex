@@ -22,14 +22,13 @@ type Props = {
   name?: string;
   value: string;
   onChange: (text: string) => void;
-  onFocus?: () => void;
   rows?: number;
   required?: boolean;
   ref?: RefObject<HTMLTextAreaElement | null>;
 };
 
 /** A field for a text of several lines. A required one takes no blanks alone. */
-export function TextField({ label, name, value, onChange, onFocus, rows = 3, required = false, ref }: Props) {
+export function TextField({ label, name, value, onChange, rows = 3, required = false, ref }: Props) {
   const own = useRef<HTMLTextAreaElement>(null);
   const field = ref ?? own;
   useLayoutEffect(() => {
@@ -65,7 +64,6 @@ export function TextField({ label, name, value, onChange, onFocus, rows = 3, req
         required={required}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        onFocus={onFocus}
         className={`${fieldLook} resize-y`}
       />
     </label>
