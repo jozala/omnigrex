@@ -11,7 +11,7 @@ Everyone whom the proxy lets in may do all of it; Omnigrex checks no role on Git
 A new Work Item needs a repository [where the Developer App is installed](../operators/github-apps.md) and a title, and takes a description, a Workflow to start, and a new Issue.
 The person who creates it is its creator.
 It stays when its Workflow or its Issue is refused or GitHub cannot be reached: the page says what did not happen, and the person does it on the page of the Work Item.
-A Work Item that nobody started is only in the overview's filter "Not started".
+On Home, a Work Item that nobody started is only under "Other Work Items", with the state "Not started".
 
 The page of a Work Item starts a Workflow on it, and says why when that is not possible now, such as while an Attempt is active.
 Both pages offer only the Workflows whose [`started_by`](started-work-items.md) admits a person, and the one that a Dispatcher started the Work Item into, which a person may start over.

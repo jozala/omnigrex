@@ -10,7 +10,7 @@ Run the commands in the `deploy` directory of the installation.
 A stop interrupts the agents that work at this moment.
 Omnigrex then runs the interrupted Turn again, or moves its Work Item to [Human Handoff](../users/human-handoffs.md), from which a person resumes it.
 Either way, an agent may repeat part of its work, which costs tokens.
-So choose a time when the overview of the UI shows no Work Item as **Running**.
+So choose a time when Home in the UI shows no Work Item under **Running**.
 Work that waits for an answer, is idle, or is in Human Handoff is not affected.
 
 ## Restart the host
