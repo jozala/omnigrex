@@ -129,10 +129,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0119: Show what needs a person on Home](0119-show-what-needs-a-person-on-home.md) | Accepted | 2026-12-27 |
 | [0120: Check only the environment in the development smoke](0120-check-only-the-environment-in-the-development-smoke.md) | Accepted | 2026-12-28 |
 | [0121: Let store tests copy a migrated database](0121-let-store-tests-copy-a-migrated-database.md) | Accepted; amends [0037](0037-reuse-postgres-processes-with-isolated-test-databases.md) | 2026-12-28 |
-<<<<<<< HEAD
 | [0122: Let only pull requests reuse what main compiled](0122-let-only-pull-requests-reuse-what-main-compiled.md) | Accepted | 2026-12-28 |
-=======
->>>>>>> parallel-store-tests
 
 ## Architectural decision records
 
