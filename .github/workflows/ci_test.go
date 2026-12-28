@@ -123,6 +123,9 @@ func TestCICancelsOnlyOutdatedPullRequestRuns(t *testing.T) {
 			Group            string `yaml:"group"`
 			CancelInProgress string `yaml:"cancel-in-progress"`
 		} `yaml:"concurrency"`
+		Jobs map[string]struct {
+			Concurrency yaml.Node `yaml:"concurrency"`
+		} `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(data, &workflow); err != nil {
 		t.Fatal(err)
@@ -132,6 +135,11 @@ func TestCICancelsOnlyOutdatedPullRequestRuns(t *testing.T) {
 	}
 	if got := workflow.Concurrency.CancelInProgress; got != "true" {
 		t.Errorf("cancel-in-progress = %q, want true", got)
+	}
+	for name, job := range workflow.Jobs {
+		if !job.Concurrency.IsZero() {
+			t.Errorf("%s has a concurrency group of its own, which could cancel a run on main", name)
+		}
 	}
 }
 
@@ -186,6 +194,49 @@ func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
 	}
 	if len(saved) == 0 || !reflect.DeepEqual(saved, restored) {
 		t.Errorf("Pull Requests restore %v, but main saves %v", restored, saved)
+	}
+}
+
+// A wrong agentd would skip its compilation and its tests, so its key must cover every file that goes into it.
+func TestCIReusesAgentdOnlyFromTheSameSources(t *testing.T) {
+	const key = "agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}"
+	const reused = "${{ steps.agentd.outputs.cache-hit == 'true' && format('{0}/agentd', runner.temp) || '' }}"
+	caches, uses := 0, 0
+	for _, step := range readCIJobs(t)["microsandbox"].Steps {
+		if strings.HasPrefix(step.Uses, "actions/cache") {
+			caches++
+			if step.With["key"] != key || step.With["restore-keys"] != "" {
+				t.Errorf("step %q uses the key %q and the fallback %q, want only %q", step.Name, step.With["key"], step.With["restore-keys"], key)
+			}
+		}
+		if value, ok := step.Env["OMNIGREX_MICROSANDBOX_AGENTD"]; ok {
+			uses++
+			if value != reused {
+				t.Errorf("step %q reuses agentd when %q, want %q", step.Name, value, reused)
+			}
+		}
+	}
+	if caches != 2 || uses != 1 {
+		t.Errorf("found %d cache steps and %d uses of agentd, want 2 and 1", caches, uses)
+	}
+	dockerfile, err := os.ReadFile(filepath.Join(repositoryRoot(t), "Dockerfile.microsandbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stages, _, found := strings.Cut(string(dockerfile), "\nFROM scratch AS agentd\n")
+	if !found {
+		t.Fatal("Dockerfile.microsandbox has no agentd stage")
+	}
+	for _, line := range strings.Split(stages, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[0] != "COPY" && fields[0] != "ADD" || strings.HasPrefix(fields[1], "--from=") {
+			continue
+		}
+		for _, source := range fields[1 : len(fields)-1] {
+			if !strings.HasPrefix(source, "agent/microsandbox/") {
+				t.Errorf("agentd is built from %s, which its cache key does not cover", source)
+			}
+		}
 	}
 }
 
