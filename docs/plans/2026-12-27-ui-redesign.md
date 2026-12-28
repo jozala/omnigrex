@@ -84,6 +84,7 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
   All of these buttons are white, because each of them only leads somewhere.
   "Choose" leads to the choice on the page of an idle Work Item (RD-15).
   "Open Pull Request #377" leads to the Code Host.
+  "Open" leads to the page of a Work Item whose Change Proposal was merged, because only closing is left (section 3.3).
 - **Running** lists the active Work Items that are not under "Needs you": title, reference and repository, Stage with what the agent does or what the Stage waits for, Change Proposal, and start.
 - **Other Work Items** opens on request and shows one state at a time, such as closed, completed, or not started (UI-Q29), because the API lists one state per request.
   It can be ordered by newest, oldest, or title, which the UI does itself; the filters at the top count here, too.
@@ -105,8 +106,8 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
     A warning or note of the API stands beside the button before the click, such as that the Stage used up its runs and the action stops the work.
   - These actions are not repeated in the side column.
   - When no declared action is possible now, the panel says so with the reasons of the API.
-    It offers "Give a Review" when a Review would start a Stage, as `review_starts` tells.
-    It names Close only when the Workflow declares no action and no Review would start a Stage.
+    It offers "Give a Review" when a Review would do something, which is when `review_starts` has a verdict without a `reason`.
+    It names Close only when the Workflow declares no action and no Review would do anything.
     While the actions load, or when they could not be read, it says that instead.
   - A milestone that waits for its slices shows the panel, too, although nobody has to act (decision 0119), because the API does not tell the two apart.
 
@@ -120,6 +121,7 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
   - Resume, Close, and "Start a Workflow" are in the side column, because they are not the usual way on.
 
   Once the Change Proposal was merged, no agent goes on, so in every state that still needs a person the panel says that and names Close, in place of an answer, a choice, or Resume, and the button on Home says "Open".
+  An action that is still possible then, such as one that publishes a plan, stands in the side column.
 - **Description**, collapsed to its first line once a Workflow was started, and open before.
 - **Timeline**, grouped by Attempt, oldest first, with "Jump to latest".
   Each run of a Stage is one row with its outcome and duration, in place of an entry for its start, its end, and its outcome.
