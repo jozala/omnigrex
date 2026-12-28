@@ -95,8 +95,7 @@ const needed: Needed[] = [
     says: [/question|input/i, 'Which file should it be in?'],
     waits: '2 h 10 min',
     button: 'Answer',
-    // Until D5 the form is in the timeline.
-    leads: '/work-items/W-3#R1',
+    leads: '/work-items/W-3#actions',
   },
   {
     entry: { work_item: names, needed: [reported(48, 'Two names are too long.')] },
@@ -732,14 +731,13 @@ test('choice-leads-to-its-page, as every button does, and none sends anything', 
 
   await buttonOf(one(needs, names), names.title).click();
   await expect(page).toHaveURL('/work-items/W-5#actions');
-  await expect(page.getByRole('button', { name: 'implement' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'implement', exact: true })).toBeInViewport();
   await page.goBack();
   await expectListed(needs, [farewell, names]);
 
   await buttonOf(one(needs, farewell), farewell.title).click();
-  await expect(page).toHaveURL('/work-items/W-3#R1');
-  await expect(page.locator(':target')).toContainText('Which file should it be in?');
-  await expect(page.locator(':target')).toBeInViewport();
+  await expect(page).toHaveURL('/work-items/W-3#actions');
+  await expect(page.getByRole('group', { name: 'Which file should it be in?' })).toBeInViewport();
 
   await page.goto('/');
   await buttonOf(one(needs, licence), licence.title).click();
