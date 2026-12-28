@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { answer, decides, expect, expectTables, type Schemas } from './api';
 import { readsOf, test } from './events';
+import { openReview, openText } from './forms';
 
 // What the page does when the event stream or a read does not work (M9 slice U6), and what an update leaves alone, beyond
 // live.spec.ts.
@@ -143,7 +144,12 @@ const showTab = (page: Page, state: 'hidden' | 'visible') =>
   }, state);
 
 for (const { what, path, prepare, button } of [
-  { what: 'a declared action', path: 'actions/polish', button: 'polish' },
+  {
+    what: 'a declared action',
+    path: 'actions/polish',
+    button: 'polish',
+    prepare: (page: Page) => openText(page, 'polish'),
+  },
   { what: 'a resume', path: 'resume', button: 'Resume' },
   { what: 'closing', path: 'close', button: 'Close' },
   { what: 'reopening', path: 'reopen', button: 'Reopen' },
@@ -255,7 +261,7 @@ test('a Review stays of the commit that the person saw until they send it of ano
   });
   await page.goto('/work-items/W-3');
   await expect.poll(events.open).toBe(1);
-  const form = page.getByRole('form', { name: 'Give a Review' });
+  const form = await openReview(page);
   await form.getByRole('radio', { name: 'Approve' }).check();
   await form.getByRole('button', { name: /Add a comment/ }).click();
   await form.getByRole('textbox', { name: 'File' }).fill('docs/greeting.md');
@@ -301,7 +307,7 @@ for (const { when, knows } of [
     });
     await page.goto('/work-items/W-3');
     await expect.poll(events.open).toBe(1);
-    const form = page.getByRole('form', { name: 'Give a Review' });
+    const form = await openReview(page);
     await form.getByRole('radio', { name: 'Request changes' }).check();
     if (knows) {
       await showsCommit(page, second, 'review');
@@ -332,6 +338,8 @@ for (const { when, knows } of [
       button.click();
     });
     await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+    await expect(form).toHaveCount(0);
+    await openReview(page);
     await expect(form.getByRole('textbox', { name: 'Text' })).toHaveValue('');
     expect(commitsOf(writes)).toEqual([first, second]);
   });
@@ -356,7 +364,7 @@ test('a Review that is accepted leaves the form, also when the page learns of a 
     return { accepted: false, reason: 'Omnigrex is busy.' };
   });
   await page.goto('/work-items/W-3');
-  const form = page.getByRole('form', { name: 'Give a Review' });
+  const form = await openReview(page);
   await form.getByRole('radio', { name: 'Approve' }).check();
   await form.getByRole('textbox', { name: 'Text' }).fill('Well done.');
   const submit = form.getByRole('button', { name: 'Submit the Review', exact: true });
@@ -368,6 +376,8 @@ test('a Review that is accepted leaves the form, also when the page learns of a 
   await expect(form).toContainText('at bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
   accepted.resolve();
   await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
+  await expect(form).toHaveCount(0);
+  await openReview(page);
   await expect(form.getByRole('textbox', { name: 'Text' })).toHaveValue('');
   await expect(form.getByRole('radio', { name: 'Approve' })).not.toBeChecked();
 });
@@ -381,10 +391,10 @@ test('a Review is offered for no other commit while nobody can tell the commit',
   });
   await page.goto('/work-items/W-3');
   await expect.poll(events.open).toBe(1);
-  const form = page.getByRole('form', { name: 'Give a Review' });
+  const form = await openReview(page);
   await form.getByRole('radio', { name: 'Approve' }).check();
   await form.getByRole('button', { name: 'Submit the Review' }).click();
-  await expect(form.locator('.meaning.reason')).toContainText(unknown.review_unavailable);
+  await expect(form).toContainText(unknown.review_unavailable);
   await expect(form.getByRole('button', { name: 'Submit the Review', exact: true })).toBeVisible();
 
   await showsCommit(page, second, 'review');
@@ -402,7 +412,7 @@ test('a Review of a Change Proposal that is gone stands alone only when the pers
     return { accepted: false, reason: 'the Work Item has no Change Proposal now.' };
   });
   await page.goto('/work-items/W-3');
-  const form = page.getByRole('form', { name: 'Give a Review' });
+  const form = await openReview(page);
   await form.getByRole('radio', { name: 'Approve' }).check();
   await form.getByRole('button', { name: 'Submit the Review', exact: true }).click();
   await expect(form).toContainText('There is no Change Proposal now.');
@@ -490,8 +500,9 @@ test('the line about a question leads to it', async ({ page }) => {
   });
   await page.goto('/work-items/W-3');
   await page.getByRole('link', { name: 'Answer R2' }).click();
-  await expect(page).toHaveURL(/#R2$/);
-  await expect(page.locator('#R2')).toBeInViewport();
+  await expect(page).toHaveURL(/#actions$/);
+  await expect(page.locator(':target')).toContainText('What about R2?');
+  await expect(page.locator(':target')).toBeInViewport();
 });
 
 test('a person writes on when somebody else takes the action away', async ({ page, events }) => {
@@ -502,7 +513,7 @@ test('a person writes on when somebody else takes the action away', async ({ pag
   await answer(page, { pages: [pageOf(greeting)], actions: { 'W-3': { actions } } });
   await page.goto('/work-items/W-3');
   await expect.poll(events.open).toBe(1);
-  const text = page.getByRole('textbox', { name: /polish/ });
+  const text = await openText(page, 'polish');
   await text.fill('Mind the commas.');
   await text.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 7));
   await answer(page, {
@@ -516,6 +527,40 @@ test('a person writes on when somebody else takes the action away', async ({ pag
   expect(await text.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([
     2, 7,
   ]);
+});
+
+test('a person writes on when their field goes from the panel to the side column and back', async ({
+  page,
+  events,
+}) => {
+  const polish: Schemas['Action'] = {
+    kind: 'declared',
+    name: 'polish',
+    input: 'optional',
+    admissible: true,
+    key: 'p-1',
+  };
+  const shows = (state: Schemas['WorkItem']['state']) =>
+    answer(page, { pages: [pageOf({ ...greeting, state })], actions: { 'W-3': { actions: [polish] } } });
+  await shows('idle');
+  await page.goto('/work-items/W-3');
+  await expect.poll(events.open).toBe(1);
+  const text = await openText(page, 'polish');
+  await text.fill('Mind the commas.');
+  await text.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 7));
+  for (const [state, region] of [
+    ['running', 'Actions'],
+    ['idle', 'Choose how to go on'],
+  ] as const) {
+    await shows(state);
+    events.changed('W-3');
+    const moved = page.getByRole('region', { name: region }).getByRole('textbox', { name: /polish/ });
+    await expect(moved).toHaveValue('Mind the commas.');
+    await expect(moved).toBeFocused();
+    expect(await moved.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([
+      2, 7,
+    ]);
+  }
 });
 
 const used = (input: number): Schemas['Usage'] => {
@@ -698,8 +743,9 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     await page.goto(path);
     await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
     if (path.startsWith('/work-items')) {
-      await expect(page.getByText('starts once the Stage')).toHaveCount(2);
       await page.getByRole('region', { name: 'Usage' }).locator('summary').click();
+      await openReview(page);
+      await expect(page.getByText('starts once the Stage')).toHaveCount(2);
     }
     await wide('120%');
     // With the larger font, the tables begin at 1652.
@@ -713,6 +759,11 @@ test('no page scrolls sideways with a wide font and long names, on either side o
       }
       const needed = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(needed, `${path} at ${width}`).toBeLessThanOrEqual(width);
+      // The dialog of the Review would scroll by itself.
+      const beyond = (dialog: HTMLElement) => dialog.scrollWidth - dialog.clientWidth;
+      for (const dialog of await page.getByRole('dialog').all()) {
+        expect(await dialog.evaluate(beyond), `the dialog at ${width}`).toBeLessThanOrEqual(0);
+      }
     }
   }
 });

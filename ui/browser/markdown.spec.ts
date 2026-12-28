@@ -1,4 +1,5 @@
 import { answer, expect, type Schemas, test } from './api';
+import { leaveReview, openReview } from './forms';
 
 const logo: Schemas['WorkItem'] = {
   reference: 'W-1',
@@ -126,8 +127,9 @@ test('a link to another page of Omnigrex does not leave it, and keeps what the p
   await page.goto('/work-items/W-1');
 
   await expect(page.getByRole('link', { name: 'there' })).toHaveAccessibleDescription('Leaves Omnigrex');
-  const draft = page.getByRole('textbox', { name: 'Text', exact: true });
+  const draft = (await openReview(page)).getByRole('textbox', { name: 'Text', exact: true });
   await draft.fill('Greet them by name.');
+  await leaveReview(page);
   for (const name of [`${origin}/work-items/W-12`, 'Here']) {
     const link = page.getByRole('link', { name, exact: true });
     await expect(link).toHaveJSProperty('href', `${origin}/work-items/W-12`);
@@ -138,6 +140,8 @@ test('a link to another page of Omnigrex does not leave it, and keeps what the p
     const other = await opened;
     await expect(other).toHaveURL('/work-items/W-12');
     await other.close();
+    await openReview(page);
     await expect(draft).toHaveValue('Greet them by name.');
+    await leaveReview(page);
   }
 });

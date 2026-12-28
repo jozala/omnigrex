@@ -24,15 +24,15 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
   await expect(desktop.getByRole('heading', { name: 'Add a greeting', level: 1 })).toBeVisible();
   await expect(state(desktop, 'Waiting for input')).toBeVisible();
 
-  // On her phone Home leads her to the round, which she answers.
+  // On her phone Home leads her to the panel with the questions, which she answers.
   const mobile = await (await browser.newContext({ ...phone, baseURL: test.info().project.use.baseURL })).newPage();
   await mobile.goto('/');
   const waiting = mobile.getByRole('listitem').filter({ hasText: 'W-1' });
   await expect(waiting).toContainText('What is the file called?');
   await fitsPhone(mobile);
   await waiting.getByRole('link', { name: 'Add a greeting' }).tap();
-  await expect(mobile).toHaveURL('/work-items/W-1#R1');
-  await expect(mobile.locator(':target')).toContainText('asked R1');
+  await expect(mobile).toHaveURL('/work-items/W-1#actions');
+  await expect(mobile.locator(':target')).toContainText('What is the file called?');
   await expect(mobile.locator(':target')).toBeInViewport();
   await fitsPhone(mobile);
   await mobile
@@ -62,9 +62,12 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
   await expect(state(desktop, 'Completed')).toBeVisible();
   await expect(desktop.getByRole('article').filter({ hasText: 'CC0 it is.' })).toBeVisible();
   await expect(desktop.getByRole('link', { name: /Pull Request #1/ }).first()).toBeVisible();
-  await desktop.getByRole('radio', { name: /approve/i }).check();
-  await desktop.getByRole('textbox', { name: 'Text', exact: true }).fill('Just what I asked for.');
-  await desktop.getByRole('button', { name: 'Submit the Review' }).click();
+  await desktop.getByRole('button', { name: 'Give a Review', exact: true }).click();
+  const review = desktop.getByRole('dialog', { name: 'Give a Review' });
+  await review.getByRole('radio', { name: /approve/i }).check();
+  await review.getByRole('textbox', { name: 'Text', exact: true }).fill('Just what I asked for.');
+  await review.getByRole('button', { name: 'Submit the Review' }).click();
+  await expect(review).toHaveCount(0);
   await expect(desktop.getByRole('article').filter({ hasText: 'Just what I asked for.' })).toBeVisible();
 
   // Bob merges, which closes the Work Item, and nothing waits for a person any more.

@@ -1,0 +1,251 @@
+import { useId } from 'react';
+import { doAgain } from '../again';
+import type { ActionList, Review, WorkItem } from '../api/client';
+import { Dialog } from '../components/Dialog';
+import { fieldLook, labelLook, TextField } from '../components/TextField';
+import { Button } from '../components/ui/button';
+import { Decided } from '../Decided';
+import { notBlank } from '../notBlank';
+import { type Loaded, latest } from '../useLoaded';
+import { Before, Reason } from './Reason';
+import type { Place } from './useActing';
+import type { LineComment, Reviewing } from './useReview';
+
+const verdicts: [Review['verdict'], string][] = [
+  ['approved', 'Approve'],
+  ['changes_requested', 'Request changes'],
+  ['commented', 'Only comment'],
+];
+
+/** Opens the dialog of the Review, or says why none can be given now. */
+export function GiveReview({ review, place }: { review: Reviewing; place: Place }) {
+  const id = useId();
+  // One that the person began waits there, whatever happened since.
+  const hindered = review.begun ? undefined : review.hindered;
+  return (
+    <div className="grid justify-items-start gap-1.5">
+      <Button disabled={!!hindered} aria-describedby={hindered && id} onClick={() => review.show(place)}>
+        Give a Review
+      </Button>
+      {hindered && <Reason id={id} text={hindered} />}
+    </div>
+  );
+}
+
+type Props = {
+  workItem: WorkItem;
+  /** What is possible now, with the commit that a Review judges, if there is a Change Proposal. */
+  actions: Loaded<ActionList>;
+  review: Reviewing;
+};
+
+/** The Review in its dialog, which leaves the page as it is behind it. What the person wrote stays when they close it. */
+export function ReviewDialog({ workItem, actions, review }: Props) {
+  return (
+    <Dialog
+      title="Give a Review"
+      open={review.open}
+      onClose={() => {
+        review.close();
+        // What opened it may be gone.
+        if (document.activeElement === document.body) {
+          document.getElementById('actions')?.focus();
+        }
+      }}
+    >
+      <ReviewForm workItem={workItem} actions={actions} review={review} />
+    </Dialog>
+  );
+}
+
+/** Each verdict tells what it starts before the person sends it, and the form tells once when no agent reads any Review. */
+function ReviewForm({ workItem, actions, review }: Props) {
+  const {
+    review_commit: commit,
+    review_unavailable: unavailable,
+    review_starts: starts,
+    review_unread: unread = workItem.state === 'closed'
+      ? 'The Work Item is closed, so no agent works on this Review until it is reopened.'
+      : '',
+  } = latest(actions) ?? {};
+  const id = useId();
+  const { draft, begun, change } = review;
+  const startOf = (verdict?: Review['verdict']) => starts?.find((start) => start.verdict === verdict);
+  const chosen = startOf(draft.verdict);
+  return (
+    <form
+      className="grid min-w-0 gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        review.give();
+      }}
+    >
+      <div className="grid gap-1">
+        {unavailable ? (
+          <Reason text={unavailable} />
+        ) : (
+          <Judged
+            judged={begun ? draft.commit : commit}
+            commit={(draft.offered ?? { commit }).commit}
+            offered={draft.offered !== undefined}
+          />
+        )}
+        {unread && <Reason text={unread} />}
+      </div>
+      <fieldset className="grid min-w-0 gap-1">
+        <legend className="font-medium">Verdict</legend>
+        {verdicts.map(([verdict, label]) => {
+          const starting = startOf(verdict);
+          return (
+            <div key={verdict} className="min-w-0">
+              <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2.5 md:pointer-fine:min-h-8">
+                <input
+                  type="radio"
+                  name="verdict"
+                  required
+                  className="size-4 accent-primary"
+                  checked={draft.verdict === verdict}
+                  onChange={() => change({ verdict })}
+                  aria-describedby={starting && `${id}${verdict}`}
+                />
+                {label}
+              </label>
+              {starting && (
+                <div id={`${id}${verdict}`} className="grid gap-1 pb-1.5 pl-6.5">
+                  {starting.warning || starting.note ? (
+                    <Before {...starting} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground wrap-anywhere">
+                      {starting.stage ? `Starts the Stage ${starting.stage}.` : 'Starts nothing now.'}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </fieldset>
+      {starts?.some(({ note }) => note) && <p className="text-sm text-muted-foreground">{doAgain(workItem.merged)}</p>}
+      {chosen?.reason && !unread && <Reason text={`${chosen.reason} An agent that runs later reads the Review.`} />}
+      <TextField label="Text" rows={4} value={draft.text} onChange={(text) => change({ text })} />
+      {draft.comments.map((comment) => (
+        <OnLine
+          key={comment.id}
+          comment={comment}
+          onChange={(changed) => review.changeComment(comment.id, changed)}
+          onRemove={() => change({ comments: draft.comments.filter(({ id }) => id !== comment.id) })}
+        />
+      ))}
+      <Button
+        className="justify-self-start"
+        onClick={() =>
+          change({
+            comments: [...draft.comments, { id: (draft.comments.at(-1)?.id ?? 0) + 1, path: '', line: '', text: '' }],
+          })
+        }
+      >
+        Add a comment on a line
+      </Button>
+      <Decided sending={review.sending} decision={review.decision} workItem={workItem} />
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button onClick={review.close}>Back</Button>
+        <Button type="submit" variant="primary">
+          Submit the Review
+          {draft.offered && (draft.offered.commit ? ` of ${draft.offered.commit.slice(0, 12)}` : ' without a commit')}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+type OnLineProps = {
+  comment: LineComment;
+  onChange: (changed: Partial<LineComment>) => void;
+  onRemove: () => void;
+};
+
+function OnLine({ comment, onChange, onRemove }: OnLineProps) {
+  return (
+    <fieldset className="grid min-w-0 grid-cols-[minmax(0,1fr)_6rem] gap-3 border-t border-border pt-4">
+      <legend className="sr-only">On a line of the new file</legend>
+      <label className={labelLook}>
+        File
+        <input
+          type="text"
+          required
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="docs/greeting.md"
+          className={fieldLook}
+          value={comment.path}
+          onChange={(event) => {
+            notBlank(event);
+            onChange({ path: event.target.value });
+          }}
+        />
+      </label>
+      <label className={labelLook}>
+        Line
+        <input
+          type="number"
+          required
+          min={1}
+          className={fieldLook}
+          value={comment.line}
+          onChange={(event) => onChange({ line: event.target.value })}
+        />
+      </label>
+      <div className="col-span-full">
+        <TextField label="Comment" required value={comment.text} onChange={(text) => onChange({ text })} />
+      </div>
+      <Button className="col-span-full justify-self-start" onClick={onRemove}>
+        Remove
+      </Button>
+    </fieldset>
+  );
+}
+
+/**
+ * Which commit the Review judges, and what the Change Proposal has now, if that is something else. Once the button offers
+ * that, a screen reader says it, too.
+ */
+function Judged({ judged, commit, offered }: { judged?: string; commit?: string; offered: boolean }) {
+  const now = judged !== commit && (
+    <strong>
+      {commit === undefined ? (
+        'There is no Change Proposal now.'
+      ) : (
+        <>
+          The Change Proposal is at <Commit commit={commit} />
+          {judged && (
+            <>
+              , which is newer than <Commit commit={judged} />
+            </>
+          )}
+          .
+        </>
+      )}
+    </strong>
+  );
+  return (
+    <p className="text-sm text-muted-foreground">
+      {judged ? (
+        <>
+          Of the commit <Commit commit={judged} />
+          {now && ', the one that you saw.'}
+        </>
+      ) : now ? (
+        'Of no commit, since you saw no Change Proposal.'
+      ) : (
+        'There is no Change Proposal now, so this Review stands in the timeline alone.'
+      )}{' '}
+      {!offered && now}
+      {/* A screen reader tells what comes into a region that is there already. */}
+      <span aria-live="polite">{offered && now}</span>
+    </p>
+  );
+}
+
+function Commit({ commit }: { commit: string }) {
+  return <code title={commit}>{commit.slice(0, 12)}</code>;
+}

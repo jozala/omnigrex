@@ -1,21 +1,28 @@
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { api, type WorkItemPage as Page, type TimelineEntryKind } from '../api/client';
 import { finger } from '../components/links';
+import { Decided } from '../Decided';
 import { useCurrent } from '../live/useCurrent';
 import { LoadingFailed } from '../Notice';
 import { Description } from '../starting/Description';
 import { MirroredTo, MirrorFailures } from '../starting/Mirroring';
-import { StartWorkflow } from '../starting/StartWorkflow';
+import { StartWorkflow, useStart } from '../starting/StartWorkflow';
 import { WorkItemUsage } from '../usage/WorkItemUsage';
 import { type Loaded, latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
-import { Actions } from './Actions';
+import type { Decision } from '../writes';
 import { Facts } from './Facts';
+import { NeedsYou } from './NeedsYou';
+import { needOf } from './needs';
 import { PlanRevisions } from './PlanRevisions';
-import { ReviewForm } from './ReviewForm';
+import { ReviewDialog } from './ReviewDialog';
 import { attemptsOf, runsOf } from './runs';
+import { LateAnswers, SideActions } from './SideActions';
 import { Standing } from './Standing';
 import { Timeline } from './Timeline';
+import { type Place, useActing } from './useActing';
+import { useAnswers } from './useAnswers';
+import { useReview } from './useReview';
 
 /**
  * One Work Item with all that was said and done about it (UI-Q7), and what a person can do with it (UI-Q10), such as start
@@ -60,7 +67,29 @@ export function WorkItemPage({ reference }: { reference: string }) {
     window.location.replace(window.location.hash);
     arrived.current = { scrolled: window.scrollY, focused: document.activeElement };
   }, [parts]);
-  const attempts = attemptsOf(shown?.timeline ?? []);
+  const timeline = shown?.timeline;
+  const attempts = useMemo(() => attemptsOf(timeline ?? []), [timeline]);
+  const runs = runsOf(attempts);
+
+  // What a person can do goes from the panel to the side column and back when the page updates, so what they wrote, and
+  // what became of it, is here.
+  const acting = useActing(shown, actions, readAgain);
+  const answering = useAnswers(reference, readAgain);
+  const review = useReview(shown?.work_item, actions, readAgain);
+  const starting = useStart(reference, readAgain);
+  const need = shown && needOf(shown);
+  // One that was closed before a Workflow was started has none, whatever its state is.
+  const startsIn: Place = shown?.work_item.state === 'not_started' || !shown?.work_item.workflow ? 'main' : 'column';
+  /** What became of what the person did in place. It stays there when what they used goes. */
+  const became = (writes: { place: Place; sending: boolean; decision?: Decision }, place: Place) =>
+    writes.place === place && (
+      <Decided sending={writes.sending} decision={writes.decision} workItem={shown?.work_item} />
+    );
+  const reviewed = {
+    ...review,
+    sending: review.sending && !review.open,
+    decision: review.open ? undefined : review.decision,
+  };
   return (
     <div className="redesigned @container/page grid min-w-0 gap-8 text-base md:px-6 md:py-2 md:text-sm">
       <header className="grid min-w-0 gap-2">
@@ -72,7 +101,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
         </nav>
         <h1 className="text-xl leading-snug font-bold text-balance md:text-2xl">{title || reference}</h1>
         {page.status === 'loading' && <p role="status">Loading the Work Item…</p>}
-        {shown && <Standing page={shown} runs={runsOf(attempts)} />}
+        {shown && <Standing page={shown} runs={runs} />}
       </header>
       {page.status === 'failed' && (
         <LoadingFailed
@@ -81,12 +110,32 @@ export function WorkItemPage({ reference }: { reference: string }) {
           again={shown && readAgain}
         />
       )}
+      {shown && <ReviewDialog workItem={shown.work_item} actions={actions} review={review} />}
       {shown && (
         <div className="grid min-w-0 gap-x-12 gap-y-8 @4xl/page:grid-cols-[minmax(0,1fr)_16rem]">
           <div className="grid min-w-0 content-start gap-8">
             <MirrorFailures failures={shown.mirror_failures} />
-            <Actions workItem={shown.work_item} timeline={shown.timeline} actions={actions} readAgain={readAgain} />
-            <StartWorkflow reference={reference} starts={starts} readAgain={readAgain} />
+            <div className="grid min-w-0 gap-4 empty:hidden">
+              {need && (
+                <NeedsYou
+                  need={need}
+                  page={shown}
+                  runs={runs}
+                  actions={actions}
+                  acting={acting}
+                  answering={answering}
+                  review={review}
+                  readAgain={readAgain}
+                />
+              )}
+              {startsIn === 'main' && (
+                <StartWorkflow starts={starts} starting={starting} place="main" readAgain={readAgain} />
+              )}
+              {became(acting, 'main')}
+              {became(answering, 'main')}
+              {became(reviewed, 'main')}
+              {became(starting, 'main')}
+            </div>
             <Description page={shown} readAgain={readAgain} />
             <Timeline
               entries={shown.timeline}
@@ -95,7 +144,6 @@ export function WorkItemPage({ reference }: { reference: string }) {
               steeringRefusal={shown.steering_refusal}
               onSent={readAgain}
             />
-            <ReviewForm workItem={shown.work_item} actions={actions} readAgain={readAgain} />
           </div>
           <aside aria-labelledby="details" className="@container grid min-w-0 content-start gap-5">
             <h2 id="details" className="text-base font-semibold @4xl/page:sr-only">
@@ -105,6 +153,22 @@ export function WorkItemPage({ reference }: { reference: string }) {
             {shown.mirror && <MirroredTo reference={reference} mirror={shown.mirror} readAgain={readAgain} />}
             {shown.plan_revisions.length > 0 && <PlanRevisions revisions={shown.plan_revisions} />}
             {shown.work_item.usage && <WorkItemUsage usage={shown.work_item.usage} stages={shown.stage_usage ?? []} />}
+            <LateAnswers page={shown} need={need} answering={answering} />
+            {became(answering, 'column')}
+            <SideActions
+              page={shown}
+              need={need}
+              actions={actions}
+              acting={acting}
+              review={review}
+              readAgain={readAgain}
+            />
+            {became(acting, 'column')}
+            {became(reviewed, 'column')}
+            {startsIn === 'column' && (
+              <StartWorkflow starts={starts} starting={starting} place="column" readAgain={readAgain} />
+            )}
+            {became(starting, 'column')}
           </aside>
         </div>
       )}

@@ -1,37 +1,26 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { api, type WorkflowStartList } from '../api/client';
-import { Decided } from '../Decided';
-import { Words } from '../Markdown';
+import { labelLook } from '../components/TextField';
+import { Button } from '../components/ui/button';
+import { NativeSelect } from '../components/ui/native-select';
 import { LoadingFailed } from '../Notice';
 import { type Loaded, latest } from '../useLoaded';
+import { Reason } from '../workItem/Reason';
+import type { Place } from '../workItem/useActing';
 import { useWrites } from '../writes';
 import { Unreadable } from './NewWorkItem';
 
-type Props = {
-  reference: string;
-  starts: Loaded<WorkflowStartList>;
-  /** Reads the page again. */
-  readAgain: () => void;
-};
+export type Starting = ReturnType<typeof useStart>;
 
-/** Starts a Workflow on the Work Item (UI-Q28), or says why that is not possible now (UI-Q12). */
-export function StartWorkflow({ reference, starts, readAgain }: Props) {
+/** The start of a Workflow on a Work Item, whose form goes to the side column once one was started. */
+export function useStart(reference: string, readAgain: () => void) {
   const { sending, decision, write } = useWrites();
-  const [chosen, setChosen] = useState('');
-  if (starts.status === 'loading') {
-    return (
-      <section aria-labelledby="start" className="grid min-w-0 gap-3">
-        <h2 id="start" className="text-base font-semibold">
-          Start a Workflow
-        </h2>
-        <p role="status">Loading the Workflows…</p>
-      </section>
-    );
-  }
-  const list = latest(starts);
+  const [chosen, choose] = useState('');
+  const [place, setPlace] = useState<Place>('main');
 
-  async function start(workflow: string, key: string) {
+  async function start(workflow: string, key: string, from: Place) {
     const body = { workflow };
+    setPlace(from);
     const decided = await write(
       workflow,
       key,
@@ -44,74 +33,92 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
     );
     if (decided?.status === 'accepted') {
       // Another choice from meanwhile stays.
-      setChosen((now) => (now === workflow ? '' : now));
+      choose((now) => (now === workflow ? '' : now));
     }
     if (decided && decided.status !== 'failed') {
       readAgain();
     }
   }
 
+  return { sending, decision, place, chosen, choose, start };
+}
+
+type Props = {
+  starts: Loaded<WorkflowStartList>;
+  starting: Starting;
+  place: Place;
+  /** Reads the page again. */
+  readAgain: () => void;
+};
+
+/**
+ * Starts a Workflow on the Work Item (UI-Q28). Before the first one, it is what a person comes for, so it also says why that
+ * is not possible now (UI-Q12). Later it stands in the side column, and only while one can start (RD-14).
+ */
+export function StartWorkflow({ starts, starting, place, readAgain }: Props) {
+  const list = latest(starts);
+  const possible = list?.workflows.some(({ admissible }) => admissible);
+  if (place === 'column' && !possible && !list?.unreadable && starts.status !== 'failed') {
+    return null;
+  }
   return (
     <section aria-labelledby="start" className="grid min-w-0 gap-3">
       <h2 id="start" className="text-base font-semibold">
         Start a Workflow
       </h2>
+      {starts.status === 'loading' && <p role="status">Loading the Workflows…</p>}
       {starts.status === 'failed' && (
         <LoadingFailed title="The Workflows could not be loaded" reason={starts.reason} again={readAgain} />
       )}
-      {list && <Starts list={list} chosen={chosen} onChoose={setChosen} onStart={start} />}
-      <Decided sending={sending} decision={decision} />
+      {list?.unreadable && <Unreadable reason={list.unreadable} />}
+      {list && !list.unreadable && (place === 'main' || possible) && (
+        <Starts list={list} starting={starting} place={place} />
+      )}
     </section>
   );
 }
 
-function Starts(props: {
-  list: WorkflowStartList;
-  chosen: string;
-  onChoose: (workflow: string) => void;
-  onStart: (workflow: string, key: string) => void;
-}) {
-  const { workflows, unreadable } = props.list;
-  if (unreadable) {
-    return <Unreadable reason={unreadable} />;
-  }
+function Starts({
+  list: { workflows },
+  starting,
+  place,
+}: Pick<Props, 'starting' | 'place'> & { list: WorkflowStartList }) {
+  const id = useId();
   if (workflows.length === 0) {
-    return <p className="meaning">The repository has no Workflow that a person may start.</p>;
+    return <p className="text-muted-foreground">The repository has no Workflow that a person may start.</p>;
   }
-  const start = workflows.find(({ name }) => name === props.chosen);
+  const start = workflows.find(({ name }) => name === starting.chosen);
   // Without a choice, the page says why there is nothing to choose.
   const hindered = start ? [start] : workflows.some(({ admissible }) => admissible) ? [] : workflows;
   const reasons = new Set(hindered.map(({ reason }) => reason));
   return (
     <form
-      className="writing row"
+      className="grid max-w-md min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2 gap-y-2.5"
       onSubmit={(event) => {
         event.preventDefault();
         if (start?.admissible) {
-          props.onStart(start.name, start.key);
+          starting.start(start.name, start.key, place);
         }
       }}
     >
-      <label>
-        Workflow
-        <select value={start?.name ?? ''} onChange={(event) => props.onChoose(event.target.value)}>
+      <div className={labelLook}>
+        <label htmlFor={id}>Workflow</label>
+        <NativeSelect
+          id={id}
+          className="w-full"
+          value={start?.name ?? ''}
+          onChange={(event) => starting.choose(event.target.value)}
+        >
           <option value="">Choose a Workflow</option>
           {workflows.map(({ name }) => (
             <option key={name}>{name}</option>
           ))}
-        </select>
-      </label>
-      <button type="submit" disabled={!start?.admissible}>
+        </NativeSelect>
+      </div>
+      <Button type="submit" disabled={!start?.admissible}>
         Start
-      </button>
-      {[...reasons].map(
-        (reason) =>
-          reason && (
-            <p key={reason} className="reason meaning">
-              <Words text={reason} />
-            </p>
-          ),
-      )}
+      </Button>
+      {[...reasons].map((reason) => reason && <Reason key={reason} text={reason} className="col-span-full" />)}
     </form>
   );
 }

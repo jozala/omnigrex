@@ -53,7 +53,7 @@ export function NeedsYou({ needs, entries, shown, mine, change, now }: Props) {
 function Waiting({ entry: { work_item: item, needed }, now }: { entry: InboxEntry; now: number }) {
   // As the order of the inbox has it (`InboxItem.since`).
   const since = needed[0]?.at ?? item.started_at;
-  const { page, button } = leadsTo(item, needed);
+  const { page, button } = leadsTo(item);
   const toMerge = item.state === 'completed' && !item.merged && item.change_proposal;
   return (
     <li className="flex flex-col gap-3 border-b border-border p-4 last:border-b-0 md:flex-row md:items-center md:gap-6 md:px-5">
@@ -91,16 +91,17 @@ function Waiting({ entry: { work_item: item, needed }, now }: { entry: InboxEntr
 }
 
 /** The place on its page where a person does what the Work Item needs, and the button that leads there. */
-function leadsTo({ reference, state, merged }: WorkItem, needed: TimelineEntry[]) {
+function leadsTo({ reference, state, merged }: WorkItem) {
   const page = `/work-items/${reference}`;
+  const actions = `${page}#actions`;
   // After the merge no agent goes on, so only closing is left.
   switch (merged ? undefined : state) {
     case 'waiting_for_input':
-      return { page: `${page}#${needed[0]?.reference ?? 'actions'}`, button: 'Answer' };
+      return { page: actions, button: 'Answer' };
     case 'idle':
-      return { page: `${page}#actions`, button: 'Choose' };
+      return { page: actions, button: 'Choose' };
     case 'human_handoff':
-      return { page: `${page}#actions`, button: 'Resume' };
+      return { page: actions, button: 'Resume' };
     default:
       return { page, button: 'Open' };
   }
