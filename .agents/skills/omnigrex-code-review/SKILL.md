@@ -21,6 +21,7 @@ Perform both passes yourself; they organize attention rather than provide indepe
 2. **Correctness and maintainability:** Trace changed behavior through relevant callers and dependencies.
    Check applicable failure paths, compatibility, security boundaries, concurrency, retries, and resource cleanup.
    Assess whether tests exercise real behavior and would detect the failures they claim to cover.
+   Check whether a new test repeats an existing one or could show the same at a cheaper level.
    Apply documented standards and accepted architecture; distinguish concrete design problems from personal preferences.
 
 Run appropriate verification and inspect check results for the current head.

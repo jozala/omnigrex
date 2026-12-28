@@ -41,7 +41,9 @@ The tests in `ui/browser/` answer the API themselves, with fixtures that have th
 With that stream, the test controls the clock of the page, so it does not wait for the pauses that the page makes between two reads.
 `events.changed` lets such a pause go by before it tells of a change, and `readsOf(page).passes` lets time go by while the page gets its answers; use it to show that nothing more is read, and not `waitForTimeout`.
 What the orchestrator answers is not their subject: the second suite, the scenarios, and the deployment smoke cover it.
-Put here what one page does, such as a refusal, an empty list, or a text that is too long.
+Put here what one page does, such as a refusal, an empty list, or a text that is too long, and show each case once per page.
+Test the variants of a rule, a calculation, or a text in `ui/tests/`, which calls the functions of `ui/src` without a browser; if the logic is inside a component, move it into a function first.
+The browser suite grows with every page, and it can become the slowest part of a Pull Request's checks.
 
 ### The program behind the pages
 

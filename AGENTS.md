@@ -32,10 +32,26 @@ Read the minimum repository context needed for the change.
 - Put any implementation plans or designs you prepare in `docs/plans/`.
 - When making or reviewing a consequential product, engineering, operations, Workflow, or architectural decision, load the `omnigrex-decision-records` skill and follow its recording guidance.
 - Do not modify `docs/plans/first-iteration.md`; it is an accepted specification.
-- Do not wait a fixed time in tests: it is bad design, because the test is always slow and still fails on a slow machine.
-  Wait for the condition itself with a deadline, or control the clock or the timeout of the code under test.
 - Capture implementation failures and regression behavior in tests when possible, rather than adding incident notes or implementation details to accepted specifications.
 - When tests are insufficient to explain an operational issue, use focused documentation under a dedicated `docs/` directory with one file per area.
+
+## Test time
+
+A Pull Request should be green in less than 15 minutes, and `main` should reach `release-candidate` in less than 30.
+Every test adds time to every later run, so treat its time as part of its cost.
+
+- Prove a behavior once, at the cheapest level that can show it.
+  Unit tests are the cheapest, most scenarios run twice (in memory and on PostgreSQL), and browser, container, and microVM tests cost the most.
+- Before you add a test, look for one that already covers the behavior, and extend it when that keeps it clear.
+- Write a browser test only for what needs a real page.
+  Test the variants of a rule, a calculation, or a text in `ui/tests`.
+- Do not wait a fixed time in tests: it is bad design, because the test is always slow and still fails on a slow machine.
+  Wait for the condition itself with a deadline, or control the clock or the timeout of the code under test.
+- Use the shared fixtures of `docs/contributors/testing.md`, such as the migrated database and the controlled page clock.
+  Start the deadline of a test after its database or container is ready.
+- Do not raise a time limit, add a retry, or run fewer tests in parallel to get a green run; find the cause.
+- Do not run a suite in a second CI job or add a large job without a maintainer's approval and a decision record.
+- When you add many tests, add a slow one, or change CI, compare the job times with recent runs and give the difference in the Pull Request.
 
 ## Verification
 
