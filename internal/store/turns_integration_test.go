@@ -1605,53 +1605,65 @@ func TestAgentTurnCleanupFenceAllowsSettlingTurnButRejectsLostOwner(t *testing.T
 
 func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) {
 	t.Parallel()
-	databases, pool := openPhaseFiveStores(t, 2)
-	firstFixture := seedAgentSession(t, pool, 1)
-	secondFixture := seedAgentSession(t, pool, 2)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	firstTurn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, firstFixture.turnSpec())
-	if err != nil {
-		t.Fatalf("first PrepareAgentTurn() error = %v", err)
-	}
-	if _, err := prepareFixtureAgentTurn(t, databases[1], pool, ctx, secondFixture.turnSpec()); err != nil {
-		t.Fatalf("second PrepareAgentTurn() error = %v", err)
-	}
-	firstJob := agentTurnExecutionJob(t, pool, ctx, firstTurn)
-	firstLease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, firstJob, firstTurn.ControlRevision, "runtime-a", time.Minute, 1)
-	if err != nil {
-		t.Fatalf("first ClaimAndAcquireAgentTurn() error = %v", err)
-	}
-	// Both sides race for a lease that is about to expire.
-	passTime(t, pool, ctx, time.Minute-35*time.Millisecond)
-	start := make(chan struct{})
-	heartbeatResult := make(chan error, 1)
-	type competingAcquire struct {
-		acquired bool
-		err      error
-	}
-	acquireResult := make(chan competingAcquire, 1)
-	go func() {
-		<-start
-		_, err := databases[0].RefreshAgentTurnLease(ctx, firstLease, time.Minute)
-		heartbeatResult <- err
-	}()
-	go func() {
-		<-start
-		_, acquired, err := databases[1].ClaimAndAcquireAgentTurn(ctx, "runtime-b", time.Minute, 1)
-		acquireResult <- competingAcquire{acquired: acquired, err: err}
-	}()
-	close(start)
-	heartbeatErr := <-heartbeatResult
-	acquire := <-acquireResult
-	if heartbeatErr == nil && (acquire.err != nil || acquire.acquired) {
-		t.Errorf("heartbeat won but competing acquisition = (%t, %v), want no work", acquire.acquired, acquire.err)
-	}
-	if acquire.acquired && !errors.Is(heartbeatErr, store.ErrAgentTurnFenceLost) {
-		t.Errorf("competing acquire won but heartbeat error = %v, want lost fence", heartbeatErr)
-	}
-	if heartbeatErr == nil && acquire.acquired {
-		t.Error("heartbeat and competing acquire both succeeded with global limit 1")
+	for _, test := range []struct {
+		name          string
+		elapsed       time.Duration
+		heartbeatWins bool
+	}{
+		{"live lease", 30 * time.Second, true},
+		{"expired lease", 2 * time.Minute, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			databases, pool := openPhaseFiveStores(t, 2)
+			firstFixture := seedAgentSession(t, pool, 1)
+			secondFixture := seedAgentSession(t, pool, 2)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			firstTurn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, firstFixture.turnSpec())
+			if err != nil {
+				t.Fatalf("first PrepareAgentTurn() error = %v", err)
+			}
+			if _, err := prepareFixtureAgentTurn(t, databases[1], pool, ctx, secondFixture.turnSpec()); err != nil {
+				t.Fatalf("second PrepareAgentTurn() error = %v", err)
+			}
+			firstJob := agentTurnExecutionJob(t, pool, ctx, firstTurn)
+			firstLease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, firstJob, firstTurn.ControlRevision, "runtime-a", time.Minute, 1)
+			if err != nil {
+				t.Fatalf("first ClaimAndAcquireAgentTurn() error = %v", err)
+			}
+			passTime(t, pool, ctx, test.elapsed)
+
+			start := make(chan struct{})
+			heartbeatResult := make(chan error, 1)
+			type competingAcquire struct {
+				acquired bool
+				err      error
+			}
+			acquireResult := make(chan competingAcquire, 1)
+			go func() {
+				<-start
+				_, err := databases[0].RefreshAgentTurnLease(ctx, firstLease, time.Minute)
+				heartbeatResult <- err
+			}()
+			go func() {
+				<-start
+				_, acquired, err := databases[1].ClaimAndAcquireAgentTurn(ctx, "runtime-b", time.Minute, 1)
+				acquireResult <- competingAcquire{acquired: acquired, err: err}
+			}()
+			close(start)
+			heartbeatErr := <-heartbeatResult
+			acquire := <-acquireResult
+			if test.heartbeatWins && heartbeatErr != nil {
+				t.Errorf("heartbeat error = %v, want a renewed lease", heartbeatErr)
+			}
+			if !test.heartbeatWins && !errors.Is(heartbeatErr, store.ErrAgentTurnFenceLost) {
+				t.Errorf("heartbeat error = %v, want lost fence", heartbeatErr)
+			}
+			if acquire.err != nil || acquire.acquired == test.heartbeatWins {
+				t.Errorf("competing acquisition = (%t, %v), want %t", acquire.acquired, acquire.err, !test.heartbeatWins)
+			}
+		})
 	}
 }
 
