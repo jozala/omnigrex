@@ -119,6 +119,23 @@ func TestAppCreatedTagsCannotTriggerReleaseOrCIBuildLoops(t *testing.T) {
 	// The manual-only event check above covers both release entry points.
 }
 
+// Images are published beside the qualifications, so a successful publication does not imply a successful check.
+func TestReleaseEvidenceNamesEveryJobThatTheCandidateNeeds(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(repositoryRoot(t), "scripts/release/artifacts.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence := regexp.MustCompile(`(?m)^var requiredJobs = \[\]string\{(.*)\}$`).FindSubmatch(source)
+	if evidence == nil {
+		t.Fatal("missing the required jobs of the release evidence")
+	}
+	for _, need := range ciNeeds(t, readCIJobs(t)["release-candidate"]) {
+		if !strings.Contains(string(evidence[1]), strconv.Quote(need)) {
+			t.Errorf("the release evidence does not name %s", need)
+		}
+	}
+}
+
 func TestDeploymentGuidanceFollowsReadiness(t *testing.T) {
 	job := readCIJobs(t)["release-candidate"]
 	if job.If != afterNeedsSucceed([]string{"check", "publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}, "github.event_name == 'push' && github.ref == 'refs/heads/main'") {
