@@ -6,7 +6,7 @@ case "${1:-product}" in
   product)
     names='orchestrator orchestrator-microsandbox development'
     golden_image="$(go run ./scripts/pi-bundle image)"
-    docker pull --platform linux/amd64 "$golden_image"
+    sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$golden_image"
     ;;
   candidate)
     # Also guard direct invocation, before any Docker operation.
@@ -40,7 +40,7 @@ for name in $names; do
   docker push "$tag"
   digest="$(docker image inspect "$tag" --format '{{index .RepoDigests 0}}')"
   case "$digest" in "ghcr.io/jozala/omnigrex/$name@sha256:"*) ;; *) exit 1 ;; esac
-  docker pull "$digest"
+  sh "$(dirname "$0")/docker-pull.sh" "$digest"
   case "$name" in
     pi) candidate_image="$digest" ;;
     orchestrator) orchestrator_image="$digest" ;;

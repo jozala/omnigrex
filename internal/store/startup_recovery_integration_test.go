@@ -18,6 +18,7 @@ import (
 )
 
 func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 101)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -138,6 +139,7 @@ func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) 
 }
 
 func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 105)
@@ -248,6 +250,7 @@ WHERE turn.id = $1`, turn.ID).Scan(&admissionOpen, &admissionClosed, &ownerClear
 }
 
 func TestClassifyAgentTurnRuntimeRequiresCompleteLiveAuthorityChain(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -417,6 +420,7 @@ WHERE id = $1`, lease.JobLease.ID)
 }
 
 func TestClassifyAgentTurnRuntimeObservesConcurrentLeaseChangeAtomically(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 130)
@@ -502,6 +506,7 @@ func runtimeIdentityForFixture(fixture agentFixture, turn store.AgentTurn) store
 }
 
 func TestStartupRecoveryExactCallsAreIdempotentAcrossStores(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 4)
 	fixture := seedAgentSession(t, pool, 102)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -565,6 +570,7 @@ func assertRuntimeDisposition(t *testing.T, database *store.Store, ctx context.C
 }
 
 func TestStartupRecoveryRejectsGenericRunAgentTurnReclaim(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 103)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -584,6 +590,7 @@ func TestStartupRecoveryRejectsGenericRunAgentTurnReclaim(t *testing.T) {
 }
 
 func TestPeriodicExpiredTurnMonitorLeavesLiveOwnerThenRecoversAfterLeaseExpiry(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 104)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

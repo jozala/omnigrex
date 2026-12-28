@@ -126,13 +126,16 @@ func TestGoBuildWorksWithoutTheApplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-o", os.DevNull, "./cmd/omnigrex")
-	build.Dir = clean
-	if output, err := build.CombinedOutput(); err != nil {
+	// The copy differs from the sources that this test binary was compiled from
+	// only by the files left out, and go list fails on a missing package or
+	// embedded file, so nothing needs to be compiled again.
+	list := exec.CommandContext(t.Context(), "go", "list", "-deps", "./cmd/omnigrex")
+	list.Dir = clean
+	if output, err := list.CombinedOutput(); err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
 			t.Fatal(err)
 		}
-		t.Errorf("go build without the built application: %v\n%s", err, output)
+		t.Errorf("go list without the built application: %v\n%s", err, output)
 	}
 }

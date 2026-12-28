@@ -17,6 +17,7 @@ import (
 )
 
 func TestExecutionReservationsSurviveRestartAndFenceExactEpochs(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	ctx := context.Background()
 	passwordFile := filepath.Join(t.TempDir(), "database-password")
@@ -110,6 +111,7 @@ func TestExecutionReservationsSurviveRestartAndFenceExactEpochs(t *testing.T) {
 }
 
 func TestExecutionRevocationFencesPreviouslyUnseenKey(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 991)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -128,6 +130,7 @@ func TestExecutionRevocationFencesPreviouslyUnseenKey(t *testing.T) {
 }
 
 func TestExecutionFirstReservationRacingRevocationCannotDispatch(t *testing.T) {
+	t.Parallel()
 	databases, _ := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -157,6 +160,7 @@ func TestExecutionFirstReservationRacingRevocationCannotDispatch(t *testing.T) {
 }
 
 func TestExecutionSetupIdentityAndPhaseSurviveStoreReopen(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	password := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(password, []byte(postgresPassword), 0600); err != nil {
@@ -203,6 +207,7 @@ func TestExecutionSetupIdentityAndPhaseSurviveStoreReopen(t *testing.T) {
 }
 
 func TestExecutionAdmissionChecksLiveFenceBeforeEachPhase(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 993)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

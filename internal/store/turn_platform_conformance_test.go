@@ -1188,17 +1188,21 @@ func (applications *inertApplications) Bind(bound memory.Execution) (turnexecuti
 type inertApplication struct{ turnexecution.TurnApplication }
 
 func TestMemoryTurnRequestConformance(t *testing.T) {
+	t.Parallel()
 	runTurnRequestConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryCancellationConformance(t *testing.T) {
+	t.Parallel()
 	runCancellationConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryTurnExecutionConformance(t *testing.T) {
+	t.Parallel()
 	runTurnExecutionConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryResultDeliveryConformance(t *testing.T) {
+	t.Parallel()
 	runResultDeliveryConformance(t, newMemoryPlatformHarness)
 }

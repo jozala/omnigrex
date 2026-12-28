@@ -15,6 +15,7 @@ import (
 )
 
 func TestCoordinatorWaitsChangeOnlyOnceByTheirContinuation(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	ctx := t.Context()

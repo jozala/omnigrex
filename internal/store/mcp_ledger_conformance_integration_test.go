@@ -23,6 +23,7 @@ import (
 // a Workflow; the suite sees only the neutral port. The binding has no retry
 // lineage, so the lineage cases run on the memory binding only.
 func TestPostgresMCPLedgerConformance(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	runLedgerConformance(t, &postgresLedgerHarness{database: databases[0], pool: pool, next: 870})
 }
@@ -30,6 +31,7 @@ func TestPostgresMCPLedgerConformance(t *testing.T) {
 // A Turn execution has no replay ancestor: replay acknowledgment under live
 // authority is an operation conflict that records nothing.
 func TestPostgresMCPLedgerHasNoReplayAncestor(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	turn := (&postgresLedgerHarness{database: databases[0], pool: pool, next: 880}).NewLineage(t).(*postgresLedgerTurn)
 	ctx := context.Background()
@@ -49,6 +51,7 @@ func TestPostgresMCPLedgerHasNoReplayAncestor(t *testing.T) {
 // too. The registration carries no Workflow, Role, raw Profile, or GitHub
 // identity; the bound ledger is its only authority.
 func TestPostgresLedgerBacksTrivialCapabilityThroughGenericGateway(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	harness := &postgresLedgerHarness{database: databases[0], pool: pool, next: 890}
 	turn := harness.NewLineage(t).(*postgresLedgerTurn)

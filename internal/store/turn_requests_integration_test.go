@@ -24,6 +24,7 @@ import (
 // still CREATING: its cancelled result must still be consumable, and the
 // Session must then admit the next request.
 func TestCancelledRequestOfANeverLaunchedSessionIsConsumable(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	fixture := seedCreatingAgentSession(t, harness.pool, 1)
@@ -98,6 +99,7 @@ func TestPostgresARequestCancelledDuringItsClaimIsNotQueued(t *testing.T) {
 }
 
 func TestPostgresConsumedDeliveryFencingConformance(t *testing.T) {
+	t.Parallel()
 	runConsumedDeliveryFencingConformance(t, newPostgresPlatformHarness)
 }
 
@@ -115,6 +117,7 @@ func requireCheckViolation(t *testing.T, pool *pgxpool.Pool, constraint, stateme
 // A result without execution provenance is a neutral request cancelled
 // before its claim; no other result lacks it.
 func TestPostgresResultsWithoutExecutionProvenanceAreCancellations(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	session := harness.NewSession(t)
@@ -172,6 +175,7 @@ func newPostgresNeutralRecoveredResult(t *testing.T, harness *postgresPlatformHa
 // A recovered result consumed through Acknowledge settles its recovery and
 // frees the Session.
 func TestPostgresRecoveredResultIsConsumedThroughAcknowledge(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	session := harness.NewSession(t)
@@ -245,6 +249,7 @@ func (runtime drainRecordingRuntime) CloseMCP(ctx context.Context) error {
 // A cancellation request reaches a running PostgreSQL execution through its
 // lease refresh, which keeps its authority.
 func TestPostgresRefreshReportsCancellationAndKeepsAuthority(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	session := harness.NewSession(t)
@@ -279,6 +284,7 @@ func TestPostgresRefreshReportsCancellationAndKeepsAuthority(t *testing.T) {
 // The real execution worker over PostgreSQL drains MCP authority after a
 // cancellation request and publishes one cancelled result after one prompt.
 func TestPostgresExecutionWorkerDrainsAndPublishesACancelledTurn(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
