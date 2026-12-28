@@ -6,21 +6,23 @@ import { buttonVariants } from '../components/ui/button';
 import { elapsed } from '../elapsed';
 import { Words } from '../Markdown';
 import type { Loaded } from '../useLoaded';
-import { type Filters, narrow } from './filters';
+import type { Filters } from './filters';
 import { box, Listed, PartHeading, Title, whyEmpty } from './Part';
 
 type Props = {
   needs: Loaded<unknown>;
   entries: InboxEntry[];
-  filters: Filters;
+  /** Those that the filters leave. */
+  shown: InboxEntry[];
+  /** Whether only what involves the person is here. */
+  mine: boolean;
   change: (changed: Partial<Filters>) => void;
   now: number;
 };
 
 /** The Work Items that need a person, the one that waits longest first (RD-7). */
-export function NeedsYou({ needs, entries, filters, change, now }: Props) {
-  const shown = entries.filter(({ work_item }) => narrow([work_item], filters).length > 0);
-  const without = filters.mine ? 'Nothing that involves you needs a person now.' : 'Nothing needs you now.';
+export function NeedsYou({ needs, entries, shown, mine, change, now }: Props) {
+  const without = mine ? 'Nothing that involves you needs a person now.' : 'Nothing needs you now.';
   return (
     <section aria-labelledby="needs-you" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4">
@@ -31,7 +33,7 @@ export function NeedsYou({ needs, entries, filters, change, now }: Props) {
           <input
             type="checkbox"
             className="size-4 accent-primary"
-            checked={filters.mine}
+            checked={mine}
             onChange={(event) => change({ mine: event.target.checked })}
           />
           Only involving me

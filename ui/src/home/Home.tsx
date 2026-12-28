@@ -42,12 +42,15 @@ export function Home({ all, filters, change }: Props) {
 
   const needs = mine ? involving : all;
   const entries = latest(needs)?.entries ?? [];
+  const shownEntries = entries.filter((entry) => narrow([itemOf(entry)], filters).length > 0);
   // What "Needs you" shows is never under "Running", too. Beyond that, an inbox that may be old hides nothing.
   const inboxKnown = all.status === 'loaded' && !all.outdated;
-  const waiting = [...(inboxKnown ? all.data.entries : []), ...entries].map(itemOf);
+  const waiting = [...(inboxKnown ? all.data.entries : []), ...shownEntries].map(itemOf);
   const needsPerson = new Set(waiting.map(({ reference }) => reference));
-  const running = (latest(active)?.work_items ?? []).filter(({ reference }) => !needsPerson.has(reference));
+  const activeItems = latest(active)?.work_items ?? [];
+  const running = activeItems.filter(({ reference }) => !needsPerson.has(reference));
   const other = latest(others)?.work_items ?? [];
+  const everyItem = [...[...(latest(all)?.entries ?? []), ...entries].map(itemOf), ...activeItems, ...other];
   // It waits for the inbox, without which it would show what needs a person, too.
   const runs = active.status === 'loaded' && all.status === 'loading' ? all : active;
   const lists = [
@@ -61,23 +64,29 @@ export function Home({ all, filters, change }: Props) {
       <Behind />
       <Told
         choice={writeFilters({ ...filters, order: 'newest' })}
+        filtered={isFiltered(filters)}
         loading={lists.some(({ loaded }) => loaded.status === 'loading')}
         lists={lists
           // One that could not be loaded says so itself.
           .filter(({ loaded }) => latest<unknown>(loaded) !== undefined)
           .map(({ name, items }) => ({ name, count: narrow(items, filters).length }))}
       />
-      <FilterBar filters={filters} workItems={[...waiting, ...running, ...other]} change={change} />
-      <NeedsYou needs={needs} entries={entries} filters={filters} change={change} now={now} />
+      <FilterBar filters={filters} workItems={everyItem} change={change} />
+      <NeedsYou needs={needs} entries={entries} shown={shownEntries} mine={mine} change={change} now={now} />
       <Running active={runs} inboxKnown={inboxKnown} workItems={running} shown={narrow(running, filters)} now={now} />
       <OtherWorkItems others={others} workItems={other} filters={filters} change={change} />
     </div>
   );
 }
 
+/** Whether a filter for all lists is chosen. */
+const isFiltered = ({ repository, workflow }: Filters) => repository !== '' || workflow !== '';
+
 type ToldProps = {
   /** What the person chose, in one text. */
   choice: string;
+  /** Whether a filter for all lists is among it. */
+  filtered: boolean;
   loading: boolean;
   /** How many Work Items each list shows. */
   lists: { name: string; count: number }[];
@@ -87,10 +96,10 @@ type ToldProps = {
  * Tells who hears the page what the lists show after a choice of a filter. It is quiet until the first one, and at an
  * update.
  */
-function Told({ choice, loading, lists }: ToldProps) {
+function Told({ choice, filtered, loading, lists }: ToldProps) {
   const [told, setTold] = useState({ choice, text: '' });
   if (!loading && told.choice !== choice) {
-    const nothing = lists.length > 0 && lists.every(({ count }) => count === 0);
+    const nothing = filtered && lists.length > 0 && lists.every(({ count }) => count === 0);
     const text = nothing
       ? 'Nothing matches the filters.'
       : lists.map(({ name, count }) => `${name}: ${count}.`).join(' ');
@@ -107,8 +116,9 @@ function Told({ choice, loading, lists }: ToldProps) {
 type BarProps = { filters: Filters; workItems: WorkItem[]; change: Props['change'] };
 
 /** The title with the filters for all lists beside it (RD-9). On a phone they are behind a button. */
-function FilterBar({ filters: { repository, workflow }, workItems, change }: BarProps) {
-  const filtered = repository !== '' || workflow !== '';
+function FilterBar({ filters, workItems, change }: BarProps) {
+  const { repository, workflow } = filters;
+  const filtered = isFiltered(filters);
   const [open, setOpen] = useState(filtered);
   const button = useRef<HTMLButtonElement>(null);
   const first = useRef<HTMLSelectElement>(null);

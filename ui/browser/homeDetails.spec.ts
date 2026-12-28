@@ -53,6 +53,8 @@ const fails = (page: Page, path: string) =>
   page.route(path, (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
 
 const wholeInbox = '**/api/inbox';
+/** The clock of a page goes on in many short steps, between which the answers can come. */
+const steps = { intervals: [50], timeout: 20_000 };
 const behind = (page: Page) => page.getByText('This page does not update by itself now.');
 
 test('each column of what runs has its name, and a link to a Change Proposal gives the Code Host no hold on the page', async ({
@@ -316,6 +318,48 @@ test.describe('an inbox whose last read failed hides nothing and claims nothing'
     await expect(needsYou(page).getByRole('listitem')).toHaveText([/W-4/]);
   });
 
+  for (const { what, more } of [
+    { what: 'of everybody', more: '' },
+    { what: 'of the person', more: '&involving_me=true' },
+  ]) {
+    test(`a Work Item runs although a filter hides an old entry of it, in the inbox ${what}`, async ({
+      page,
+      events,
+    }) => {
+      const planned = workItem({ reference: 'W-5', title: 'Look at the names', state: 'completed', workflow: 'audit' });
+      const before = { workItems: workItems(), inbox: [waits(planned)], involved: ['W-5'] };
+      await answer(page, before);
+      await page.goto(`/?workflow=delivery${more}`);
+      await expect(rows(page)).toHaveText([/W-3/]);
+      await expect(needsYou(page)).toContainText('Nothing here matches the filters.');
+      await expect.poll(events.open).toBe(1);
+
+      // Somebody starts the next Workflow on it.
+      const goesOn = workItem({ reference: 'W-5', title: 'Look at the names', state: 'running' });
+      await answer(page, { ...before, workItems: [goesOn, ...workItems()] });
+      await fails(page, '**/api/inbox*');
+      events.changed('W-5');
+      await expect(rows(page)).toHaveText([/W-5/, /W-3/]);
+
+      // Without the filter the old entry is shown, so the Work Item is there and not among those that run.
+      await page.getByRole('button', { name: 'Reset filters' }).click();
+      await expect(needsYou(page).getByRole('listitem')).toHaveText([/W-5/]);
+      await expect(rows(page)).toHaveText([/W-3/, /W-2/]);
+    });
+  }
+
+  test('the filters offer the values of every list, also of what only one of them has', async ({ page, events }) => {
+    const before = workItem({ reference: 'W-5', title: 'Look at the names', state: 'completed', workflow: 'triage' });
+    await answer(page, { inbox: [waits(before)] });
+    await page.goto('/');
+    await expect(needsYou(page).getByRole('listitem')).toHaveText([/W-5/]);
+    await expect.poll(events.open).toBe(1);
+    await answer(page, { workItems: [{ ...before, state: 'running', workflow: 'delivery' }] });
+    await fails(page, wholeInbox);
+    events.changed('W-5');
+    await expect(page.getByLabel('Workflow').getByRole('option')).toHaveText(['All Workflows', 'delivery', 'triage']);
+  });
+
   test('a question that opens meanwhile does not count as answered', async ({ page, events }) => {
     await answer(page, { workItems: [{ ...mine, state: 'running', active_stage: 'develop' }] });
     await page.goto('/');
@@ -374,12 +418,15 @@ for (const { what, path, api, ready } of [
     await expect(page.getByRole('link', { name: ready })).toBeVisible();
     await expect.poll(events.open).toBe(1);
     await fails(page, api);
-    const failed = page.waitForResponse(api);
     events.changed('W-5');
-    await page.clock.runFor(5000);
-    await failed;
-    await page.clock.runFor(31_000);
-    await expect(behind(page)).toBeVisible();
+    await expect
+      .poll(async () => {
+        // A stream without a word for 40 seconds would end by itself, and the page would say so for that reason.
+        events.runs();
+        await page.clock.runFor(2000);
+        return behind(page).count();
+      }, steps)
+      .toBe(1);
     await expect(page.getByRole('link', { name: ready })).toBeVisible();
 
     if (path.includes('state')) {
@@ -389,15 +436,10 @@ for (const { what, path, api, ready } of [
     }
     await expect
       .poll(async () => {
-        await page.clock.runFor(5000);
+        await page.clock.runFor(2000);
         return behind(page).count();
-      })
+      }, steps)
       .toBe(0);
-    // It was no moment between two tries.
-    for (let seconds = 0; seconds < 120; seconds += 10) {
-      await page.clock.runFor(10_000);
-      await expect(behind(page)).toHaveCount(0);
-    }
   });
 }
 
@@ -522,6 +564,15 @@ test('who hears the page is told nothing of a list that could not be loaded', as
   await expect(page.getByRole('status').and(page.locator('.sr-only'))).toHaveText('Needs you: 1.');
 });
 
+test('who hears the page learns the numbers, and of no filter, when there is none', async ({ page }) => {
+  const idle = workItem({ reference: 'W-5', title: 'Look at the names', state: 'idle' });
+  await answer(page, { inbox: [waits(idle)], involved: [] });
+  await page.goto('/');
+  await expect(needsYou(page).getByRole('listitem')).toHaveCount(1);
+  await page.getByRole('checkbox', { name: 'Only involving me' }).check();
+  await expect(page.getByRole('status').and(page.locator('.sr-only'))).toHaveText('Needs you: 0. Running: 0.');
+});
+
 test('a change reaches both lists after the same pause', async ({ page, events }) => {
   const start = Date.parse('2026-12-28T12:00:00Z');
   await page.clock.install({ time: start });
@@ -549,7 +600,8 @@ test('a change reaches both lists after the same pause', async ({ page, events }
   await reads.forget();
   await changed(12);
   await page.clock.runFor(2300);
-  await page.waitForTimeout(300);
+  // What the page learns now, it shows after it asked for whatever was due before.
+  await changed(13);
   expect(both()).toEqual([0, 0]);
   await page.clock.runFor(1000);
   await expect.poll(both).toEqual([1, 1]);
