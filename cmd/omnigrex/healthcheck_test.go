@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -13,20 +14,23 @@ import (
 
 func TestHealthcheckAllowsConfiguredReadinessBudget(t *testing.T) {
 	const budget = 60 * time.Second
+	client, err := healthcheckClient(budget.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.Timeout <= budget {
+		t.Fatalf("the client gives up after %s, before the handler's budget of %s ends", client.Timeout, budget)
+	}
 	readiness := combinedReadiness(budget, func(ctx context.Context) error {
-		timer := time.NewTimer(21 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) < budget/2 {
+			return fmt.Errorf("the check has until %s, want about %s", deadline, budget)
 		}
+		return nil
 	})
 	endpoint := httptest.NewServer(server.Handler(readiness, nil))
 	defer endpoint.Close()
 	t.Setenv("OMNIGREX_HEALTHCHECK_URL", endpoint.URL+"/readyz")
-	t.Setenv("OMNIGREX_READINESS_TIMEOUT", "60s")
+	t.Setenv("OMNIGREX_READINESS_TIMEOUT", budget.String())
 	if code := healthcheck(); code != 0 {
 		t.Fatalf("readiness completed inside its configured budget but healthcheck exited %d", code)
 	}
