@@ -602,6 +602,38 @@ func (job slowlyAcknowledgedStop) AcknowledgeStopped(ctx context.Context) error 
 	}
 }
 
+func TestStopWorkerDoesNotAcknowledgeAStopThatFinishesWithoutItsLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lease := staleRuntimeLease()
+		cleaner := &recordingRuntimeCleaner{}
+		durable := &stopWorkerStore{
+			lease: &lease, cleaner: cleaner, heartbeatErr: errJobLeaseLost,
+			cleanupContext: turnexecution.StopCleanup{AssignmentID: lease.AgentParticipantID},
+		}
+		worker, err := turnexecution.NewStopWorker(durable, uninterruptedCleaner{cleaner}, &recordingWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
+			ClaimOwner: "runtime-stop-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second,
+			IdlePollInterval: time.Second, CleanupRetryInterval: time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if processed, err := worker.ProcessNext(t.Context()); !processed || !errors.Is(err, errJobLeaseLost) {
+			t.Errorf("ProcessNext() = (%t, %v), want the lost lease", processed, err)
+		}
+		if durable.acknowledgements != 0 || durable.failureAcknowledgements != 0 {
+			t.Errorf("acknowledgements = %d stopped, %d failed; want none", durable.acknowledgements, durable.failureAcknowledgements)
+		}
+	})
+}
+
+// uninterruptedCleaner finishes a stop of three seconds although its context is cancelled.
+type uninterruptedCleaner struct{ *recordingRuntimeCleaner }
+
+func (cleaner uninterruptedCleaner) EnsureKeyStopped(ctx context.Context, key execution.Key) error {
+	time.Sleep(3 * time.Second)
+	return cleaner.recordingRuntimeCleaner.EnsureKeyStopped(ctx, key)
+}
+
 func TestStopWorkerCancelsCleanupAndStopsPollingWhenHeartbeatFenceIsStale(t *testing.T) {
 	lease := staleRuntimeLease()
 	durable := &stopWorkerStore{lease: &lease, heartbeatErr: errJobLeaseLost}
