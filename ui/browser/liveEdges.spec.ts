@@ -101,7 +101,7 @@ test('what an agent did last is not shown while nobody tells what it does', asyn
 
 test('an update that fails leaves what there is, and comes later', async ({ page, events }) => {
   await answer(page, { inbox: [{ work_item: greeting, needed: [] }] });
-  await page.goto('/inbox');
+  await page.goto('/');
   await expect(page.getByText('Add a farewell')).toBeVisible();
   await expect.poll(events.open).toBe(1);
   let failed = 0;
@@ -561,7 +561,7 @@ test('the usage follows many calls with one read in 30 seconds, and at once when
   await expect(row).toContainText('2,000');
 });
 
-test('on a phone the activity and the cost are both in the card of the Work Item', async ({ page, events }) => {
+test('on a phone what an agent does stands whole in the list of what runs', async ({ page, events }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   events.runs({
     work_item: 'W-3',
@@ -570,18 +570,26 @@ test('on a phone the activity and the cost are both in the card of the Work Item
     steps_used: 1234,
     step_limit: 2000,
   });
-  await answer(page, { workItems: [{ ...greeting, usage: used(100) }] });
+  await answer(page, { workItems: [greeting] });
   await page.goto('/');
-  const row = page.getByRole('row').filter({ hasText: 'W-3' });
-  await expect(row).toContainText('publish_changes running');
-  await expect(row).toContainText('1234 of 2000 steps');
-  await expect(row.getByText('$0.50')).toBeVisible();
-  const column = async (text: string) => (await row.getByText(text).first().boundingBox())?.x;
-  expect(await column('publish_changes')).toBe(await column('$0.50'));
+  const item = page.getByRole('listitem').filter({ hasText: 'W-3' });
+  await expect(item).toContainText('publish_changes running');
+  for (const text of ['publish_changes', '1234 of 2000 steps']) {
+    await expect(item.getByText(text)).toBeInViewport({ ratio: 1 });
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('the activity stays on its lines beside the cost, and the table within the page', async ({ page, events }) => {
+test('on a phone the cost is in the card of the Work Item', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await answer(page, { usage: usageOf(100) });
+  await page.goto('/usage');
+  await expectTables(page, 'cards');
+  await expect(page.getByRole('row').filter({ hasText: 'W-3' }).getByText('$0.50')).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('the activity stays on its lines, and the table within the page', async ({ page, events }) => {
   events.runs({
     work_item: 'W-3',
     stage: 'develop',
@@ -589,18 +597,13 @@ test('the activity stays on its lines beside the cost, and the table within the 
     steps_used: 17,
     step_limit: 40,
   });
-  const unpriced = { input_tokens: 7, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 };
-  const partly = { ...used(100), models: [...used(100).models, { model: 'local/small', ...unpriced }] };
   const title = 'Say goodbye to first-time contributors when their change is merged';
   const proposal = { name: 'Pull Request #11', url: 'https://code.example/11' };
-  await answer(page, {
-    workItems: [{ ...greeting, title, change_proposal: proposal, ci_outcome: 'failed', usage: partly }],
-  });
+  await answer(page, { workItems: [{ ...greeting, title, change_proposal: proposal }] });
   // The first one is the narrowest window with a table.
-  for (const width of [1376, 1440]) {
+  for (const width of [1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
-    await expectTables(page, 'tables');
     for (const text of ['bash running', '17 of 40 steps']) {
       const part = page.getByRole('row').getByText(text);
       await expect(part).toBeVisible();
@@ -611,7 +614,7 @@ test('the activity stays on its lines beside the cost, and the table within the 
 });
 
 // Another system has wider fonts, and a person may have larger ones, so nothing may just fit.
-test('no page scrolls sideways with a wide font and long names, on either side of where the tables become cards', async ({
+test('no page scrolls sideways with a wide font and long names, on either side of where the tables become cards or a list', async ({
   page,
   events,
 }) => {
@@ -629,7 +632,6 @@ test('no page scrolls sideways with a wide font and long names, on either side o
   const usual: Schemas['WorkItem'] = {
     ...greeting,
     title: 'Say goodbye to first-time contributors when their change is merged',
-    state: 'waiting_for_input',
     change_proposal: { name: 'Pull Request #1234', url: 'https://code.example/1234' },
     ci_outcome: 'timed_out',
     started_at: '2026-01-01T09:00:00Z',
@@ -666,19 +668,18 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     }, size);
   runs(usual, 'bash');
   await answer(page, { workItems: [usual] });
-  await page.setViewportSize({ width: 1376, height: 900 });
+  await page.setViewportSize({ width: 1024, height: 900 });
   await page.goto('/');
   await expect(page.getByText('117 of 400 steps')).toBeVisible();
-  // Usual names need no scrolling in the table either.
+  // Everything stays in its column.
   await wide('100%');
-  await expectTables(page, 'tables');
-  const table = page.locator('.table');
-  expect(await table.evaluate((box) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
+  const cells = page.getByRole('table').locator('th, td');
+  expect(await cells.evaluateAll((all) => all.filter((cell) => cell.scrollWidth > cell.clientWidth).length)).toBe(0);
 
   runs(long, 'omnigrex_request_clarification');
   await answer(page, {
     workItems: [long],
-    inbox: [{ work_item: long, needed: [round] }],
+    inbox: [{ work_item: { ...long, reference: 'W-4', state: 'completed' }, needed: [round] }],
     pages: [{ ...pageOf(long), stage_usage: [{ stage: 'thorough_review', usage }] }],
     actions: {
       'W-3': {
@@ -691,7 +692,7 @@ test('no page scrolls sideways with a wide font and long names, on either side o
       { repository: long.repository, usage, work_items: [{ reference: long.reference, title: long.title, usage }] },
     ],
   });
-  for (const path of ['/', '/usage', '/work-items/W-3', '/inbox']) {
+  for (const path of ['/', '/usage', '/work-items/W-3']) {
     await page.goto(path);
     await expect(page.getByText(long.repository).filter({ visible: true }).first()).toBeVisible();
     if (path.startsWith('/work-items')) {
@@ -699,9 +700,11 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     }
     await wide('120%');
     // With the larger font, the tables begin at 1652.
-    for (const width of [320, 390, 1375, 1376, 1440, 1650, 1652, 1800]) {
+    for (const width of [320, 390, 1023, 1024, 1375, 1376, 1440, 1650, 1652, 1800]) {
       await page.setViewportSize({ width, height: 900 });
-      if (path !== '/inbox') {
+      if (path === '/') {
+        await expect(page.getByRole('table')).toHaveCount(width < 1024 ? 0 : 1);
+      } else {
         await expectTables(page, width < 1652 ? 'cards' : 'tables');
       }
       const needed = await page.evaluate(() => document.documentElement.scrollWidth);

@@ -31,7 +31,7 @@ export async function expectWaiting(page: Page, count: number, options?: { timeo
   const words = new RegExp(`\\b${count}\\b.*(wait|need)|(wait|need).*\\b${count}\\b`, 'i');
   await expect
     .poll(
-      async () => (await navigation(page).ariaSnapshot()).match(/link "Home.*?(?=link "(Inbox|Usage))/s)?.[0] ?? '',
+      async () => (await navigation(page).ariaSnapshot()).match(/link "Home.*?(?=link "Usage)/s)?.[0] ?? '',
       options,
     )
     .toMatch(count === 0 ? /^link "Home\D*$/ : words);

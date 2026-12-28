@@ -3,7 +3,7 @@ import type { TimelineEntry, WorkItem, WorkItemPage } from '../api/client';
 import { ChangeProposal, LastCI, Started, State, useNow } from '../facts';
 import { Activity } from '../live/Activity';
 import { useRunningTurns } from '../live/useCurrent';
-import { states } from '../overview/filters';
+import { states } from '../states';
 
 type Props = {
   workItem: WorkItem;
@@ -18,7 +18,7 @@ const onceMerged: Partial<Record<WorkItem['state'], string>> = {
 };
 
 /** What the merge means for the work, and what a person does with what remains. */
-export function onceMergedAdvice(state: WorkItem['state']): string {
+function onceMergedAdvice(state: WorkItem['state']): string {
   const over =
     'The Change Proposal was merged, so no agent starts work on it again. Further work needs a new Work Item.';
   return state === 'closed' ? over : `${over} When nothing is left to do, close this Work Item.`;

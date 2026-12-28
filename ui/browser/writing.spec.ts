@@ -1,6 +1,6 @@
 import { answer, decides, expect, type Schemas, test, withoutScrollAnchoring } from './api';
 
-// What the forms of M9 slice U3 decide beside inbox.spec.ts and answering.spec.ts.
+// What the forms of M9 slice U3 decide beside answering.spec.ts.
 
 const at = '2026-12-20T09:00:00Z';
 const ann: Schemas['Author'] = { kind: 'user', name: 'Ann Nowak' };
@@ -75,14 +75,14 @@ test('a choice can be taken back', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Send answers' })).toBeDisabled();
 });
 
-test('the way back to the inbox keeps its filter', async ({ page }) => {
+test('the way back to Home keeps its filter', async ({ page }) => {
   const entry = { work_item: farewell, needed: [round] };
   await answer(page, {
     inbox: [entry, { ...entry, work_item: { ...farewell, reference: 'W-4', title: 'Another' } }],
     involved: ['W-3'],
     ...pageWith(round),
   });
-  await page.goto('/inbox');
+  await page.goto('/');
   await page.getByRole('checkbox', { name: /involving me/i }).check();
   await page.getByRole('link', { name: 'Add a farewell' }).click();
   await expect(page.getByRole('group', { name: 'Which tone?' })).toBeVisible();
@@ -383,14 +383,14 @@ test('a page that cannot be read again keeps what the person writes', async ({ p
   await expect(tone).toHaveValue('Be warm.');
 });
 
-test('an inbox that cannot be read does not look empty, and an entry leads to its round', async ({ page }) => {
+test('a Home that cannot read the inbox does not look empty, and an entry leads to its round', async ({ page }) => {
   await answer(page, {});
   await page.route('**/api/inbox*', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
-  await page.goto('/inbox');
-  await expect(page.getByText('The inbox could not be loaded')).toBeVisible();
-  await expect(page.getByText('Nothing waits for a person')).toHaveCount(0);
+  await page.goto('/');
+  await expect(page.getByText('What needs you could not be loaded')).toBeVisible();
+  await expect(page.getByText('Nothing needs you now.')).toHaveCount(0);
   await answer(page, { inbox: [{ work_item: farewell, needed: [round] }] });
-  await page.goto('/inbox');
+  await page.goto('/');
   await expect(page.getByRole('link', { name: 'Add a farewell' })).toHaveAttribute('href', '/work-items/W-3#R1');
 });
 

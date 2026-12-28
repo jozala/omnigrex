@@ -37,10 +37,14 @@ const allFail = (page: Page) =>
 
 const behind = (page: Page) => page.getByText('This page does not update by itself now.');
 
+/** Checks how many Work Items Home lists under "Needs you". */
+const expectNeeding = (page: Page, count: number) =>
+  expect(page.getByRole('region', { name: 'Needs you' }).getByRole('listitem')).toHaveCount(count);
+
 for (const { path, shown } of [
-  { path: '/', shown: 'bash running' },
+  { path: '/usage', shown: 'No usage yet' },
   { path: '/work-items/W-3', shown: 'bash running' },
-  { path: '/inbox?involving_me=true', shown: 'Add a farewell' },
+  { path: '/?involving_me=true', shown: 'Add a farewell' },
 ]) {
   test(`a count that fails again and again leaves the event stream of ${path} alone`, async ({ page, events }) => {
     await page.clock.install();
@@ -90,10 +94,10 @@ test('a read of the whole inbox that fails after the filter was switched on leav
   await page.clock.install();
   await answer(page, everything);
   const fail = await holdAll(page);
-  await page.goto('/inbox');
+  await page.goto('/');
   await expect.poll(events.open).toBe(1);
   await page.getByRole('checkbox', { name: /involving me/i }).check();
-  await expect(page.getByRole('main')).toContainText('1 Work Item waits');
+  await expectNeeding(page, 1);
 
   await fail();
   // The number comes with the next read, which follows the failure.
@@ -106,7 +110,7 @@ test('a read of the whole inbox that fails after the filter was switched on leav
       { intervals: [100] },
     )
     .toBe(1);
-  await expect(page.getByRole('main')).toContainText('1 Work Item waits');
+  await expectNeeding(page, 1);
   await expect(behind(page)).toHaveCount(0);
   expect(events.asked()).toBe(1);
 });
@@ -150,35 +154,35 @@ test('an update of the whole inbox that fails after the filter was switched on i
   expect(events.asked()).toBe(1);
 });
 
-test('a count under way that fails after the filter was switched off says nothing of the inbox', async ({
+test('a count under way that fails after the filter was switched off says nothing on Home', async ({
   page,
   events,
 }) => {
   await page.clock.install();
   await answer(page, everything);
   const fail = await holdAll(page);
-  await page.goto('/inbox?involving_me=true');
-  await expect(page.getByRole('main')).toContainText('1 Work Item waits');
+  await page.goto('/?involving_me=true');
+  await expectNeeding(page, 1);
   await expect.poll(events.open).toBe(1);
   await page.getByRole('checkbox', { name: /involving me/i }).uncheck();
   // The page reads anew in place of what is under way.
-  await expect(page.getByRole('main')).toContainText('2 Work Items wait');
+  await expectNeeding(page, 2);
 
   await fail();
   await page.clock.runFor(10_000);
-  await expect(page.getByRole('main')).toContainText('2 Work Items wait');
+  await expectNeeding(page, 2);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(events.asked()).toBe(1);
 });
 
-test('an inbox that cannot be read begins the stream again, and says that it does not update', async ({
+test('a Home that cannot read the inbox begins the stream again, and says that it does not update', async ({
   page,
   events,
 }) => {
   await page.clock.install();
   await answer(page, everything);
-  await page.goto('/inbox');
-  await expect(page.getByRole('main')).toContainText('2 Work Items wait');
+  await page.goto('/');
+  await expectNeeding(page, 2);
   await expect.poll(events.open).toBe(1);
 
   await allFail(page);
@@ -192,7 +196,7 @@ test('an inbox that cannot be read begins the stream again, and says that it doe
   await page.clock.runFor(30_000);
   await expect(behind(page)).toBeVisible();
   // What there was stays.
-  await expect(page.getByRole('main')).toContainText('2 Work Items wait');
+  await expectNeeding(page, 2);
 
   await answer(page, { ...everything, inbox: [waits(licence)] });
   await expect
@@ -201,7 +205,42 @@ test('an inbox that cannot be read begins the stream again, and says that it doe
       return behind(page).count();
     })
     .toBe(0);
-  await expect(page.getByRole('main')).toContainText('1 Work Item waits');
+  await expectNeeding(page, 1);
+});
+
+test('one list of Home that cannot be read anew is enough to say that it does not update', async ({ page, events }) => {
+  await page.clock.install();
+  await answer(page, { ...everything, inbox: [waits(licence)] });
+  await page.goto('/');
+  await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+
+  await page.route('**/api/work-items', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
+  events.changed('W-3');
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1000);
+      return events.asked();
+    })
+    .toBeGreaterThan(3);
+  await page.clock.runFor(30_000);
+  await expect(behind(page)).toBeVisible();
+  // The stream opens again, and the inbox is read well each time, but the page is still behind.
+  const asked = events.asked();
+  for (let seconds = 0; seconds < 150; seconds += 10) {
+    await page.clock.runFor(10_000);
+    await expect(behind(page)).toBeVisible({ timeout: 500 });
+  }
+  expect(events.asked()).toBeGreaterThan(asked + 1);
+  await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
+
+  await answer(page, { ...everything, inbox: [waits(licence)] });
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(20_000);
+      return behind(page).count();
+    })
+    .toBe(0);
 });
 
 for (const { place, path, shown } of [
@@ -223,8 +262,8 @@ for (const { place, path, shown } of [
 test('the inbox is read again when a person wants to see all of it', async ({ page }) => {
   await answer(page, everything);
   const reads = readsOf(page);
-  await page.goto('/inbox?involving_me=true');
-  await expect(page.getByRole('main')).toContainText('1 Work Item waits');
+  await page.goto('/?involving_me=true');
+  await expectNeeding(page, 1);
   await reads.forget();
 
   // Nobody tells that anything changed.
@@ -233,6 +272,6 @@ test('the inbox is read again when a person wants to see all of it', async ({ pa
     inbox: [waits(farewell), waits(licence), waits({ ...licence, reference: 'W-5' })],
   });
   await page.getByRole('checkbox', { name: /involving me/i }).uncheck();
-  await expect(page.getByRole('main')).toContainText('3 Work Items wait');
+  await expectNeeding(page, 3);
   expect(reads.of('/api/inbox')).toBe(1);
 });

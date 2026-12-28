@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { answer, expect, expectTables, type Schemas, test } from './api';
+import { answer, expect, type Schemas, test } from './api';
 
 // M9 slice U7, usage and cost (UI-Q23, Q34, Q42; M9 plan section 2.6): the scenario work-item-cost-sums-its-turns as a
 // person sees it. The scenarios of internal/scenario/configurabletarget cover the sums that the API answers.
@@ -55,29 +55,21 @@ const noPrice = /no price/i;
 const rowOf = (page: Page, what: string) =>
   page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: what }) });
 
-test('the overview tells the estimated cost of each Work Item', async ({ page }) => {
+test('the page of a Work Item rounds no cost to nothing, and tells none when nothing was reported', async ({
+  page,
+}) => {
   await answer(page, {
-    workItems: [
-      workItem('W-1', 'Add the greeting', greeting),
-      workItem('W-2', 'Look at the docs', unpriced),
-      workItem('W-3', 'Fix a typo', tiny),
-      workItem('W-4', 'Add a logo'),
-    ],
+    pages: [pageOf(workItem('W-3', 'Fix a typo', tiny), { develop: tiny }), pageOf(workItem('W-4', 'Add a logo'))],
   });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto('/work-items/W-3');
+  await expect(rowOf(page, 'In all')).toContainText('$');
+  await expect(rowOf(page, 'In all')).not.toContainText(zero);
 
-  await expectTables(page, 'tables');
-  await expect(page.getByRole('columnheader', { name: /estimated cost/i })).toBeVisible();
-  await expect(rowOf(page, 'W-1')).toContainText('$4.20');
-  await expect(rowOf(page, 'W-2')).toContainText(noPrice);
-  await expect(rowOf(page, 'W-2')).not.toContainText('$');
-  // It cost something, so the page does not round it to nothing.
-  await expect(rowOf(page, 'W-3')).toContainText('$');
-  await expect(rowOf(page, 'W-3')).not.toContainText(zero);
   // Nothing was reported, which is neither a cost of zero nor a missing price.
-  await expect(rowOf(page, 'W-4')).not.toContainText('$');
-  await expect(rowOf(page, 'W-4')).not.toContainText(noPrice);
+  await page.goto('/work-items/W-4');
+  await expect(page.getByRole('heading', { name: 'Add a logo' })).toBeVisible();
+  await expect(page.getByRole('main')).not.toContainText('$');
+  await expect(page.getByRole('main')).not.toContainText(noPrice);
 });
 
 test('the page of a Work Item tells its usage and that of each Stage', async ({ page }) => {

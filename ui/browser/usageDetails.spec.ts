@@ -37,7 +37,6 @@ const workItem: Schemas['WorkItem'] = {
 };
 
 const everything = {
-  workItems: [workItem],
   pages: [
     { work_item: workItem, timeline: [], plan_revisions: [], stage_usage: [{ stage: 'develop', usage: only(priced) }] },
   ],
@@ -94,21 +93,6 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
     await expectTables(page, shown);
     expect(await told(page, 'develop', inCards)).toEqual(figures(100, '$4.20'));
     expect(await told(page, 'In all', inCards)).toEqual(figures(500, without));
-
-    await page.goto('/');
-    await expectTables(page, shown);
-    const row = await told(page, 'W-1', inCards);
-    expect(row['Estimated cost']).toBe(without);
-    expect(Object.keys(row)).toEqual([
-      'Repository',
-      'Workflow',
-      'State',
-      'Stage',
-      'Change Proposal',
-      'Last CI',
-      'Started',
-      'Estimated cost',
-    ]);
   });
 }
 
@@ -147,7 +131,7 @@ test('the usage stands between the plans and the Review, and has its place in th
 
   await openMenu(page);
   const links = navigation(page).getByRole('link');
-  await expect(links).toHaveText(['New Work Item', 'Home', 'Inbox', 'Usage']);
+  await expect(links).toHaveText(['New Work Item', 'Home', 'Usage']);
   await links.last().click();
   await expect(page).toHaveURL('/usage');
   await openMenu(page);
