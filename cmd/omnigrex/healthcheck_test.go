@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -13,15 +14,14 @@ import (
 
 func TestHealthcheckAllowsConfiguredReadinessBudget(t *testing.T) {
 	const budget = 60 * time.Second
+	if timeout := healthcheckClient(budget).Timeout; timeout <= budget {
+		t.Fatalf("the client gives up after %s, before the handler's budget of %s ends", timeout, budget)
+	}
 	readiness := combinedReadiness(budget, func(ctx context.Context) error {
-		timer := time.NewTimer(21 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) < budget/2 {
+			return fmt.Errorf("the check has until %s, want about %s", deadline, budget)
 		}
+		return nil
 	})
 	endpoint := httptest.NewServer(server.Handler(readiness, nil))
 	defer endpoint.Close()
