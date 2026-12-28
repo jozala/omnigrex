@@ -238,7 +238,7 @@ test('timeline-merges-conversation-and-state', async ({ page }) => {
 
   await expect(page.getByRole('heading', { name: 'Add a farewell' })).toBeVisible();
   const main = page.getByRole('main');
-  for (const text of ['W-3', 'acme/widgets', 'Waiting for input', 'Passed', 'Say goodbye to contributors.']) {
+  for (const text of ['W-3', 'acme/widgets', 'Question answered', 'Passed', 'Say goodbye to contributors.']) {
     await expect(main).toContainText(text);
   }
   await page.getByRole('region', { name: 'Description' }).locator('summary').click();
