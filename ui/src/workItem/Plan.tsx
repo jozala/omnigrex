@@ -28,8 +28,8 @@ export function Plan({ reference, revision }: { reference: string; revision: str
       name={`Plan ${revision}`}
       way={[{ name: reference, href: `/work-items/${reference}#plan-revisions` }]}
       below={
-        // Its line is there from the beginning, so that the text does not move.
-        <p className="min-h-lh text-muted-foreground">
+        // Its place is there from the beginning, so that the text does not move. On a small phone it needs two lines.
+        <p className="min-h-[2lh] text-muted-foreground @min-[22rem]/page:min-h-lh">
           {about && (
             <>
               Written <At time={about.written_at} />, {about.published ? 'published' : 'not published'}

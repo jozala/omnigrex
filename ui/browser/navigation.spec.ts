@@ -63,6 +63,31 @@ test('an address with an entry leads to it, and the way back from a plan to the 
   await expect(page.getByRole('heading', { name: 'Plan revisions' })).toBeInViewport();
 });
 
+test('a plan stays in its place on a phone when it becomes known when it was written', async ({ page }) => {
+  // The longest that the line can be in English.
+  const written_at = new Date(2026, 11, 20, 12, 50).toISOString();
+  const plan_revisions = [{ reference: 'P1', written_at, published: false }];
+  await answer(page, { pages: [{ ...planned, plan_revisions }], plans: { P1: 'The plan.' } });
+  for (const width of [320, 360, 375, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    await page.route('**/api/work-items/W-1', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.goto('/work-items/W-1?plan=P1');
+    const text = page.getByText('The plan.');
+    await expect(text).toBeVisible();
+    const before = await text.boundingBox();
+    letGo();
+    await expect(page.getByText('not published')).toBeVisible();
+    expect(await text.boundingBox(), `at ${width}`).toEqual(before);
+  }
+});
+
 test('a plan revision that does not exist is not found', async ({ page }) => {
   await answer(page, { pages: [planned] });
   await page.goto('/work-items/W-1?plan=P9');
