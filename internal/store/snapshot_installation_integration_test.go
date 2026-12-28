@@ -25,7 +25,7 @@ func TestSnapshotInstallationCannotSucceedAfterControlLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", 3*time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestSnapshotInstallationKeepsHeartbeatsLive(t *testing.T) {
 	}()
 	installed := make(chan error, 1)
 	go func() {
-		installed <- databases[0].WithSnapshotInstallationFence(ctx, lease, key, func(context.Context) error { close(entered); <-release; return nil })
+		installed <- databases[0].WithSnapshotInstallationFence(ctx, olderCopy(lease, time.Minute), key, func(context.Context) error { close(entered); <-release; return nil })
 	}()
 	<-entered
 	heartbeatCtx, stop := context.WithTimeout(ctx, 500*time.Millisecond)
@@ -139,7 +139,7 @@ func TestSnapshotInstallationKeepsHeartbeatsLive(t *testing.T) {
 	}
 	queuedCtx, queuedCancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer queuedCancel()
-	if _, err := databases[1].RefreshAgentTurnLease(queuedCtx, refreshed, 3*time.Second); err != nil {
+	if _, err := databases[1].RefreshAgentTurnLease(queuedCtx, refreshed, time.Minute); err != nil {
 		t.Fatal("queued cleanup blocked heartbeat", err)
 	}
 	close(release)

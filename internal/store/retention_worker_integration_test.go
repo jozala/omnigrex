@@ -223,7 +223,7 @@ func TestParticipantRetentionWorkerRetriesPartialCleanupIdempotentlyAcrossLeaseA
 		t.Fatalf("partial durable state = Job %s, generation %s, deleted (%v, %v)", jobStatus, generationStatus, firstDeletedAt, secondDeletedAt)
 	}
 
-	time.Sleep(5 * time.Millisecond)
+	passTime(t, pool, ctx, 5*time.Millisecond)
 	secondWorker := newIntegrationRetentionWorker(t, databases[1], cleaner, "partial-worker-two")
 	processed, err = secondWorker.ProcessNext(ctx)
 	if err != nil || !processed {
@@ -277,7 +277,7 @@ func TestParticipantRetentionWorkerContinuesAuthorizedCollectionAfterExhaustion(
 		if !processed || !errors.Is(err, cleanupFailure) {
 			t.Fatalf("ProcessNext() attempt %d = (%t, %v)", attempt, processed, err)
 		}
-		time.Sleep(5 * time.Millisecond)
+		passTime(t, pool, ctx, 5*time.Millisecond)
 	}
 	processed, err := worker.ProcessNext(ctx)
 	if err != nil || !processed {
@@ -326,7 +326,7 @@ func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t
 		if !processed || !errors.Is(err, cleanupFailure) {
 			t.Fatalf("cleanup attempt %d = (%t, %v)", attempt, processed, err)
 		}
-		time.Sleep(2 * time.Millisecond)
+		passTime(t, pool, ctx, 2*time.Millisecond)
 	}
 	crashed, claimed, err := databases[0].ParticipantCollections().ClaimCollection(ctx, "crashed-final-attempt", time.Minute)
 	if err != nil || !claimed {
@@ -347,7 +347,7 @@ func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t
 	if processed, err := replacement.ProcessNext(ctx); err != nil || processed {
 		t.Fatalf("expired final-attempt reclaim = (%t, %v), want delayed continuation", processed, err)
 	}
-	passTime(t, pool, ctx, time.Minute)
+	passTime(t, pool, ctx, irrevocableRetryWait)
 	if processed, err := replacement.ProcessNext(ctx); err != nil || !processed {
 		t.Fatalf("post-crash continuation = (%t, %v)", processed, err)
 	}
@@ -393,6 +393,10 @@ type integrationRetentionCleaner struct {
 	results   []error
 	alwaysErr error
 }
+
+// irrevocableRetryWait is a little longer than the pause of one second before a collection
+// that nothing may cancel any longer continues.
+const irrevocableRetryWait = 1100 * time.Millisecond
 
 func (cleaner *integrationRetentionCleaner) CollectParticipant(_ context.Context, assignmentID string) error {
 	path := "assignment-" + assignmentID + "/runtime-state"

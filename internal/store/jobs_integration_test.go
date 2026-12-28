@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/store"
 )
@@ -224,28 +226,50 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	}
 }
 
-// passTime makes elapsed pass for every lease, retry, and retention deadline in the
-// database of the test, so that no test waits for one or depends on how fast it runs.
+// passTime makes elapsed pass in the database of the test: every time stored there becomes
+// that much older. So no test waits for a lease, a retry, or a deadline, or depends on how
+// fast it runs.
 func passTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, elapsed time.Duration) {
 	t.Helper()
-	const passed = " - $1 * interval '1 second'"
-	for _, statement := range []string{
-		`UPDATE jobs SET available_at = available_at` + passed + `, lease_expires_at = lease_expires_at` + passed,
-		`UPDATE job_attempts SET lease_expires_at = lease_expires_at` + passed,
-		`UPDATE agent_turns SET lease_expires_at = lease_expires_at` + passed,
-		`UPDATE agent_turn_slots SET lease_expires_at = lease_expires_at` + passed,
-		`UPDATE webhook_deliveries SET retry_at = retry_at` + passed + `, lease_expires_at = lease_expires_at` + passed,
-		// The collection Job keeps a copy of the deadline.
-		`WITH generation AS (
-    UPDATE participant_retention_generations SET retention_deadline = retention_deadline` + passed + `
-    RETURNING collection_job_id, retention_deadline)
-UPDATE jobs SET payload = jsonb_set(payload, '{retain_until}', to_jsonb(generation.retention_deadline))
-FROM generation WHERE jobs.id = generation.collection_job_id`,
-	} {
-		if _, err := pool.Exec(ctx, statement, elapsed.Seconds()); err != nil {
-			t.Fatalf("pass the time of the test: %v\n%s", err, statement)
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+SELECT format('UPDATE %I SET ', table_name) || string_agg(format('%1$I = %1$I - $1::interval', column_name), ', ')
+FROM information_schema.columns JOIN information_schema.tables USING (table_schema, table_name)
+WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND data_type = 'timestamp with time zone'
+  AND column_name <> 'retention_deadline'
+GROUP BY table_name ORDER BY table_name`)
+		if err != nil {
+			return err
 		}
+		statements, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		// The Job that collects a Participant keeps a copy of the retention deadline. Once
+		// it is due, a collector may hold that Job, so the deadline then stays.
+		for _, statement := range append(statements, `
+WITH scheduled AS (
+    UPDATE participant_retention_generations SET retention_deadline = retention_deadline - $1::interval
+    WHERE retention_deadline > clock_timestamp()
+    RETURNING collection_job_id, retention_deadline)
+UPDATE jobs SET payload = jsonb_set(payload, '{retain_until}', to_jsonb(scheduled.retention_deadline))
+FROM scheduled WHERE jobs.id = scheduled.collection_job_id`) {
+			if _, err := tx.Exec(ctx, statement, elapsed); err != nil {
+				return fmt.Errorf("%w in %s", err, statement)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("pass the time of the test: %v", err)
 	}
+}
+
+// olderCopy is the lease as its holder knows it after elapsed has passed, without a
+// heartbeat since.
+func olderCopy(lease store.AgentTurnLease, elapsed time.Duration) store.AgentTurnLease {
+	lease.LeaseExpiresAt = lease.LeaseExpiresAt.Add(-elapsed)
+	lease.JobLease.LeaseExpiresAt = &lease.LeaseExpiresAt
+	return lease
 }
 
 // openPhaseFiveStores opens count Stores on one copy of a migrated database, so

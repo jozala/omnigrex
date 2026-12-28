@@ -187,7 +187,7 @@ func TestWebhookFailureAcknowledgementTerminallyFailsDeterministicError(t *testi
 
 func TestClaimWebhookDeliveryOrdersDueRetriesAndKeepsImmediateRetriesBehindFreshWork(t *testing.T) {
 	t.Parallel()
-	databases, _ := openPhaseFiveStores(t, 1)
+	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -210,7 +210,7 @@ func TestClaimWebhookDeliveryOrdersDueRetriesAndKeepsImmediateRetriesBehindFresh
 	if err := inbox.AcknowledgeFailure(ctx, delayed.DeliveryID, delayed.ClaimToken, delayed.AttemptCount, errors.New("delayed"), true, 100*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	passTime(t, pool, ctx, 150*time.Millisecond)
 	laterID := uuid.NewString()
 	insertWebhook(t, inbox, ctx, laterID)
 	if next := claimWebhook(t, inbox, ctx, "processor"); next.DeliveryID != poisonID {

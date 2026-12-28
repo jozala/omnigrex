@@ -151,7 +151,7 @@ func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *te
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "duplicate-live-runtime", 5*time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "duplicate-live-runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +584,7 @@ func TestStartupRecoveryRejectsGenericRunAgentTurnReclaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	expireAgentTurnExecution(t, pool, ctx, job.ID, turn.ID)
-	if job, err := databases[0].ClaimJobKind(ctx, store.AgentTurnQueue, store.RunAgentTurnJobKind, "generic-worker", time.Second); err != nil || job != nil {
+	if job, err := databases[0].ClaimJobKind(ctx, store.AgentTurnQueue, store.RunAgentTurnJobKind, "generic-worker", time.Minute); err != nil || job != nil {
 		t.Fatalf("ClaimJobKind() RUN_AGENT_TURN reclaim = (%#v, %v), want nil", job, err)
 	}
 }
