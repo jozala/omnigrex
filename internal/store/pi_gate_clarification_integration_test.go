@@ -133,7 +133,7 @@ func (f *piWorkflowFixture) testClarification(t *testing.T, largeHistory bool) {
 			f.requireCompleted(t, turn)
 			if largeHistory && round > 0 {
 				var reads int
-				if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='get_collaboration_record' AND state='SUCCEEDED'`, turn.turnID).Scan(&reads); err != nil || reads == 0 {
+				if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='get_collaboration_record' AND state='SUCCEEDED'`, turn.turnID).Scan(&reads); err != nil || reads == 0 {
 					t.Fatalf("bounded retrieval not exercised: %d %v", reads, err)
 				}
 				for _, input := range f.workItemCollaboration(t, turn.workItem).Inputs {
@@ -218,7 +218,7 @@ func (f *piWorkflowFixture) testClarificationRestart(t *testing.T, agentProfile 
 	if err = launched.claim.Turn.CloseMutationAdmissionWithPromptEvidence(f.ctx, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := expireCoordinatorExecution(f.ctx, f.pool(t), launched.key()); err != nil {
+	if err := expireCoordinatorExecution(f.ctx, f.queries, launched.key()); err != nil {
 		t.Fatal(err)
 	}
 	_ = launched.handle.AgentConnection().Close()
@@ -227,7 +227,7 @@ func (f *piWorkflowFixture) testClarificationRestart(t *testing.T, agentProfile 
 	f.reconcileMutations(t)
 	f.requireRecovered(t, turn)
 	var rounds int
-	if err = f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='request_clarification'`, turn.turnID).Scan(&rounds); err != nil || rounds != 1 {
+	if err = f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='request_clarification'`, turn.turnID).Scan(&rounds); err != nil || rounds != 1 {
 		t.Fatalf("restart invented or lost the question: publications=%d %v", rounds, err)
 	}
 	f.requireWaiting(t, turn)
@@ -356,7 +356,7 @@ func (f *piWorkflowFixture) launchRequested(t *testing.T, turn piGateTurn) piLau
 // Turn id.
 func (f *piWorkflowFixture) coordinatorTurns(t *testing.T) map[string]coordinator.Turn {
 	t.Helper()
-	rows, err := f.pool(t).Query(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1`, string(coordinator.ResultRoute))
+	rows, err := f.queries.Query(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1`, string(coordinator.ResultRoute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,12 +468,12 @@ func (f *piWorkflowFixture) requireContinuation(t *testing.T, asked, next piGate
 func (f *piWorkflowFixture) requireWaiting(t *testing.T, turn piGateTurn) {
 	t.Helper()
 	var asked int
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='request_clarification' AND state='SUCCEEDED'`, turn.turnID).Scan(&asked); err != nil || asked == 0 {
+	if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='request_clarification' AND state='SUCCEEDED'`, turn.turnID).Scan(&asked); err != nil || asked == 0 {
 		t.Fatalf("Turn %s published no question: %d %v", turn.turnID, asked, err)
 	}
 	var declarations int
 	var declared string
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*), COALESCE(max(result->>'outcome'), '') FROM tool_invocations
+	if err := f.queries.QueryRow(f.ctx, `SELECT count(*), COALESCE(max(result->>'outcome'), '') FROM tool_invocations
 WHERE agent_turn_id=$1 AND tool_name='complete_stage' AND kind='MUTATION' AND state='SUCCEEDED'`, turn.turnID).Scan(&declarations, &declared); err != nil || declarations != 1 || declared != "needs_input" {
 		t.Fatalf("complete_stage of Turn %s: succeeded %d times with outcome %q, err %v; want exactly one needs_input declaration", turn.turnID, declarations, declared, err)
 	}
@@ -553,7 +553,7 @@ func (f *piWorkflowFixture) answer(t *testing.T, reference, body string) int64 {
 	}
 	f.settleConfigurable(t)
 	var status string
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT status FROM webhook_deliveries WHERE delivery_id=$1`, delivery).Scan(&status); err != nil || (status != "PROCESSED" && status != "IGNORED") {
+	if err := f.queries.QueryRow(f.ctx, `SELECT status FROM webhook_deliveries WHERE delivery_id=$1`, delivery).Scan(&status); err != nil || (status != "PROCESSED" && status != "IGNORED") {
 		t.Fatalf("answer delivery = %s, %v; want it applied", status, err)
 	}
 	return comment

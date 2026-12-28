@@ -167,7 +167,7 @@ func (f *piWorkflowFixture) requireRetry(t *testing.T, recovered piGateTurn) piG
 	// request ID, which the platform's request row links to the retry's
 	// Agent Turn.
 	var retryRequest string
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT id FROM agent_turn_requests WHERE agent_turn_id=$1`, retry.turnID).Scan(&retryRequest); err != nil {
+	if err := f.queries.QueryRow(f.ctx, `SELECT id FROM agent_turn_requests WHERE agent_turn_id=$1`, retry.turnID).Scan(&retryRequest); err != nil {
 		t.Fatalf("read the Turn request of the retry %s: %v", retry.turnID, err)
 	}
 	activation := slices.IndexFunc(attempt.Activations, func(activation repository.Activation) bool { return activation.ID == requested.Activation })
