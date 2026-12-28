@@ -132,7 +132,7 @@ func TestPackRejectsMissingLicenseFiles(t *testing.T) {
 	}
 }
 func TestPayloadLicenseValidationAndLegacyCompatibility(t *testing.T) {
-	for _, kind := range []string{"legacy", "before-shadcn", "partial-notices", "missing-license", "tampered-license"} {
+	for _, kind := range []string{"legacy", "before-shadcn", "missing-shadcn", "partial-notices", "missing-license", "tampered-license"} {
 		t.Run(kind, func(t *testing.T) {
 			dir, m := packed(t)
 			_, files, err := verify(dir)
@@ -146,6 +146,11 @@ func TestPayloadLicenseValidationAndLegacyCompatibility(t *testing.T) {
 					delete(files, name)
 				}
 			case "before-shadcn":
+				delete(m.Files, "third-party/shadcn-ui/LICENSE")
+				delete(files, "third-party/shadcn-ui/LICENSE")
+				notices := bytes.ReplaceAll(files["THIRD_PARTY_NOTICES.md"], []byte("third-party/shadcn-ui/LICENSE"), nil)
+				files["THIRD_PARTY_NOTICES.md"], m.Files["THIRD_PARTY_NOTICES.md"] = notices, sum(notices)
+			case "missing-shadcn":
 				delete(m.Files, "third-party/shadcn-ui/LICENSE")
 				delete(files, "third-party/shadcn-ui/LICENSE")
 			case "partial-notices":

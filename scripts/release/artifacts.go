@@ -277,6 +277,12 @@ func validatePayload(payload []byte, m Manifest) (map[string][]byte, error) {
 	if len(files) != len(expected) {
 		return nil, errors.New("archive is missing deployment files")
 	}
+	// An earlier payload lacks only what its own notices do not refer to.
+	for _, n := range licenseFiles {
+		if files[n] == nil && bytes.Contains(files["THIRD_PARTY_NOTICES.md"], []byte(n)) {
+			return nil, fmt.Errorf("the notices refer to a missing license file: %s", n)
+		}
+	}
 	var build Build
 	if e := strictJSON(files["build.json"], &build); e != nil {
 		return nil, e
