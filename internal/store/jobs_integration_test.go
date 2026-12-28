@@ -238,6 +238,8 @@ func passLeaseTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease 
 	}
 }
 
+// openPhaseFiveStores opens count Stores on one copy of a migrated database, so
+// opening them applies no migration.
 func openPhaseFiveStores(t *testing.T, count int) ([]*store.Store, *pgxpool.Pool) {
 	t.Helper()
 	postgres := startMigratedPostgres(t)
