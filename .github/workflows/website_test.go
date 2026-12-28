@@ -17,7 +17,6 @@ import (
 type websiteJob struct {
 	ciJob       `yaml:",inline"`
 	Name        string            `yaml:"name"`
-	Env         map[string]string `yaml:"env"`
 	Permissions map[string]string `yaml:"permissions"`
 	Outputs     map[string]string `yaml:"outputs"`
 	Environment struct {

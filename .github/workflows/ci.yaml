@@ -424,15 +424,16 @@ jobs:
           sh scripts/test-pi-deployment.sh
 
   development-smoke-microsandbox:
-    needs: [publish, deploy-smoke, deploy-smoke-microsandbox]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.deploy-smoke.result == 'success' && needs.deploy-smoke-microsandbox.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
     env:
       OMNIGREX_DEVELOPMENT_IMAGE: ${{ needs.publish.outputs.development_image }}
+      OMNIGREX_MICROSANDBOX_RUNTIME_IMAGE: ${{ needs.publish.outputs.orchestrator_microsandbox_image }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
