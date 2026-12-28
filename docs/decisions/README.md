@@ -68,6 +68,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0059: Return durable checkpoint non-publication as an expected result](0059-return-durable-checkpoint-nonpublication.md) | Superseded by [0084](0084-cut-over-to-the-configurable-coordinator-by-fresh-installation.md) and [0076](0076-continue-waiting-activations-in-the-same-session.md) | 2026-11-04 |
 | [0060: Publish one Astro website with Starlight documentation](0060-publish-one-astro-website-with-starlight-documentation.md) | Accepted | 2026-11-05 |
 | [0061: Confine website publication to a server-owned root](0061-confine-website-publication-to-a-server-owned-root.md) | Accepted | 2026-11-05 |
+| [0062: Use permanent short references and explicit agent assessments](0062-use-short-conversation-references-and-explicit-assessments.md) | Accepted; later changes noted in the record | 2026-11-06 |
 | [0062: Sample mounted storage without fleet accounting](0062-sample-mounted-storage-without-fleet-accounting.md) | Accepted; series target amended by [0103](0103-count-the-dispatcher-role-in-a-2150-series-target.md) | 2026-11-06 |
 | [0063: Observe live tools and temporary filesystems without accounting state](0063-observe-live-runtime-tools-and-temporary-filesystems.md) | Accepted; later changes noted in the record | 2026-11-09 |
 | [0064: Select the production Pi bundle explicitly](0064-select-production-pi-bundle-explicitly.md) | Accepted | 2026-11-10 |

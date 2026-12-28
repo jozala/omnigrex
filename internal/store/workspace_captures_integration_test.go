@@ -381,38 +381,66 @@ func workspaceLedgerArchive(t *testing.T, content string) []byte {
 }
 
 // A Turn's heartbeat runs while its publication seals the workspace capture, so
-// both must lock the Participant, the Session, and the Turn in the same order.
-func TestWorkspaceCaptureSealsWhileTheTurnsHeartbeatRuns(t *testing.T) {
+// both must lock the Participant, the Session, and the Turn in that order, or
+// they deadlock: an operation that waits for one row holds none of the later ones.
+func TestWorkspaceCaptureLocksInTheOrderOfTheTurnsHeartbeat(t *testing.T) {
 	t.Parallel()
-	databases, pool := openPhaseFiveStores(t, 2)
+	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ref, lease := workspaceLedgerFixture(t, databases[0], pool, 1706)
-	ref.SHA256 = strings.Repeat("ab", 32)
-	sealed, heartbeat := make(chan struct{}), make(chan error, 1)
-	go func() {
-		for {
-			if _, err := databases[1].RefreshAgentTurnLease(ctx, lease, time.Minute); err != nil {
-				heartbeat <- err
-				return
-			}
-			select {
-			case <-sealed:
-				heartbeat <- nil
-				return
-			default:
-			}
-		}
-	}()
-	for operation := range 500 {
-		ref.Request.OperationID = fmt.Sprintf("publication-%d", operation)
-		if err := databases[0].SealCapture(ctx, ref); err != nil {
-			t.Errorf("seal %d while heartbeats run: %v", operation, err)
-			break
-		}
+	key := ref.Request.Workspace.Key
+	rows := []struct{ table, id string }{
+		{"agent_participants", key.AssignmentID}, {"agent_sessions", key.AgentSessionID}, {"agent_turns", key.AgentTurnID},
 	}
-	close(sealed)
-	if err := <-heartbeat; err != nil {
-		t.Errorf("heartbeat while captures are sealed: %v", err)
+	for name, operation := range map[string]func() error{
+		"seal": func() error { return databases[0].SealCapture(ctx, ref) },
+		"heartbeat": func() error {
+			_, err := databases[0].RefreshAgentTurnLease(ctx, lease, time.Minute)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for index, row := range rows {
+				held, err := pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = held.Rollback(context.Background()) }()
+				lock := func(table, id string) error {
+					_, err := held.Exec(ctx, `SELECT 1 FROM `+table+` WHERE id = $1 FOR UPDATE NOWAIT`, id)
+					return err
+				}
+				if err := lock(row.table, row.id); err != nil {
+					t.Fatalf("hold the row of %s: %v", row.table, err)
+				}
+				result := make(chan error, 1)
+				ref.Request.OperationID = fmt.Sprintf("publication-%d", index)
+				go func() { result <- operation() }()
+				for blocked := false; !blocked; {
+					select {
+					case err := <-result:
+						t.Fatalf("%s did not wait for the row of %s: %v", name, row.table, err)
+					default:
+					}
+					if err := pool.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, held.Conn().PgConn().PID()).Scan(&blocked); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, later := range rows[index+1:] {
+					if err := lock(later.table, later.id); err != nil {
+						t.Errorf("%s holds the row of %s while it waits for %s: %v", name, later.table, row.table, err)
+						break
+					}
+				}
+				if err := held.Rollback(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-result; err != nil {
+					t.Errorf("%s after the wait for %s: %v", name, row.table, err)
+				}
+			}
+		})
 	}
 }

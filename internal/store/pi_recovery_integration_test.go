@@ -562,7 +562,7 @@ func (f *piWorkflowFixture) assertRecoveryBarrier(t *testing.T, turn piGateTurn)
 
 func (f *piWorkflowFixture) stopWorker(t *testing.T, cleaner turnexecution.ExactRuntimeCleaner) *turnexecution.StopWorker {
 	t.Helper()
-	worker, err := turnexecution.NewStopWorker(f.database, cleaner, f.workspaces, turnexecution.StopWorkerConfig{ClaimOwner: "fresh-stop-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Microsecond})
+	worker, err := turnexecution.NewStopWorker(f.database, cleaner, f.workspaces, turnexecution.StopWorkerConfig{ClaimOwner: "fresh-stop-worker", LeaseDuration: unattendedStopLease, HeartbeatInterval: unattendedStopLease / 2, IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Microsecond})
 	if err != nil {
 		t.Fatal(err)
 	}

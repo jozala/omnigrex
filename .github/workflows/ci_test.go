@@ -821,6 +821,10 @@ func TestCIRunsTheIntegrationTestsOfEveryPackage(t *testing.T) {
 	for _, step := range readCIJobs(t)["docker-check"].Steps {
 		for line := range strings.Lines(step.Run) {
 			if _, arguments, found := strings.Cut(line, " go test "); found && strings.Contains(arguments, " -tags=integration ") {
+				// TestCISplitsTheStoreTestsWithOnePattern checks how the store's tests are divided.
+				if selection := storeSelection.ReplaceAllString(arguments, ""); strings.Contains(selection, " -run") || strings.Contains(selection, " -skip") {
+					t.Errorf("docker-check must run every integration test, not a selection: %s", line)
+				}
 				for _, argument := range strings.Fields(arguments) {
 					if pkg, isPackage := strings.CutPrefix(argument, "./"); isPackage {
 						got[pkg] = true
@@ -833,6 +837,8 @@ func TestCIRunsTheIntegrationTestsOfEveryPackage(t *testing.T) {
 		t.Errorf("docker-check runs the integration tests of %v, want %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}
 }
+
+var storeSelection = regexp.MustCompile(` -(run|skip) "\$STORE_CONTAINER_TESTS"`)
 
 var integrationTests = regexp.MustCompile(`(?m)^//go:build (.* )?integration\b`)
 
@@ -949,17 +955,17 @@ func TestCISplitsTheStoreTestsWithOnePattern(t *testing.T) {
 func TestCIRunsTheContainerTestsOneAfterAnother(t *testing.T) {
 	job := readCIJobs(t)["docker-check"]
 	for _, command := range []string{
-		" ./internal/runtime/docker\n",
-		" -run \"$STORE_CONTAINER_TESTS\" ./internal/store\n",
-		" ./internal/runtime/pi\n",
-		" sh scripts/test-pi-workflow.sh\n",
-		" sh scripts/test-pi-upgrade.sh\n",
-		" sh scripts/test-pi-bundle-requalification.sh\n",
-		" sh scripts/test-pi-deployment.sh\n",
+		" ./internal/runtime/docker ",
+		" -run \"$STORE_CONTAINER_TESTS\" ./internal/store ",
+		" ./internal/runtime/pi ",
+		" sh scripts/test-pi-workflow.sh ",
+		" sh scripts/test-pi-upgrade.sh ",
+		" sh scripts/test-pi-bundle-requalification.sh ",
+		" sh scripts/test-pi-deployment.sh ",
 	} {
 		runs := 0
 		for _, step := range job.Steps {
-			found := strings.Count(step.Run, command)
+			found := strings.Count(strings.ReplaceAll(step.Run+"\n", "\n", " \n"), command)
 			runs += found
 			if found > 0 && step.Background {
 				t.Errorf("step %q must not run %q in the background", step.Name, strings.TrimSpace(command))

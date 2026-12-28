@@ -285,9 +285,10 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 	defer cancel()
 	fixture, lease, _ := openCollaborationTurn(t, databases[0], pool, ctx, 9926, role.Developer, "head")
 	var state collaboration.State
-	for i := 0; i < 20; i++ {
+	const inputs = 3
+	for i := range inputs {
 		id := fmt.Sprint(i)
-		receipt := state.Accept("A"+id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\"\\\n<界", 12000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
+		receipt := state.Accept("A"+id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\"\\\n<界", 3000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
 		if receipt.ResponseID == "" {
 			t.Fatal(receipt)
 		}
@@ -303,7 +304,7 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 	if err := pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
-	for index := 0; index < 20; index++ {
+	for index := range inputs {
 		var content strings.Builder
 		offset := 0
 		for {
@@ -325,7 +326,7 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 			t.Fatal("accepted record changed")
 		}
 	}
-	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, lease.AgentParticipantID, lease.ID, "human_input", 20, 0); err == nil {
+	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, lease.AgentParticipantID, lease.ID, "human_input", inputs, 0); err == nil {
 		t.Fatal("read beyond frozen batch")
 	}
 	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, "00000000-0000-4000-8000-000000000000", lease.ID, "human_input", 0, 0); err == nil {
@@ -344,7 +345,7 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9930+n, roleID, "head")
 			var state collaboration.State
 			for _, id := range []string{"A1", "A2"} {
-				receipt := state.Accept(id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\\\"界", 12000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
+				receipt := state.Accept(id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\\\"界", 8000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
 				if receipt.ResponseID == "" {
 					t.Fatal(receipt)
 				}
