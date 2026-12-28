@@ -12,6 +12,7 @@ import (
 )
 
 func TestAgentTurnExecutionExposesOnlyCredentialFreeAuthority(t *testing.T) {
+	t.Parallel()
 	lease, key := sessionAuthorityLease()
 	lease.LeaseExpiresAt = time.Date(2026, 9, 3, 12, 0, 0, 0, time.UTC)
 	lease.Owner = Owner{Kind: "fixture", ID: "owner-1"}
@@ -44,6 +45,7 @@ func TestAgentTurnExecutionExposesOnlyCredentialFreeAuthority(t *testing.T) {
 }
 
 func TestTurnExecutionErrorClassifiesLostAuthorityAndUnsettledMutations(t *testing.T) {
+	t.Parallel()
 	lost := TurnExecutionError(fmt.Errorf("refresh: %w", ErrAgentTurnFenceLost))
 	if !errors.Is(lost, execution.ErrAuthorityLost) || !errors.Is(lost, ErrAgentTurnFenceLost) || lost.Error() != "refresh: agent turn fence lost" {
 		t.Fatalf("TurnExecutionError(fence lost) = %v", lost)
@@ -60,6 +62,7 @@ func TestTurnExecutionErrorClassifiesLostAuthorityAndUnsettledMutations(t *testi
 }
 
 func TestStopJobErrorClassifiesLostJobLeaseAndRecoveryFence(t *testing.T) {
+	t.Parallel()
 	for _, lost := range []error{ErrJobLeaseLost, ErrAgentTurnRecoveryFenceLost} {
 		classified := StopJobError(fmt.Errorf("heartbeat: %w", lost))
 		if !errors.Is(classified, execution.ErrAuthorityLost) || !errors.Is(classified, lost) || classified.Error() != "heartbeat: "+lost.Error() {
@@ -87,6 +90,7 @@ func staleRuntimeStopLease() JobLease {
 }
 
 func TestStaleRuntimeStopKeyIsTheExactStoppedExecution(t *testing.T) {
+	t.Parallel()
 	lease := staleRuntimeStopLease()
 	key, err := staleRuntimeStopJob(lease).Key()
 	if err != nil {
@@ -103,6 +107,7 @@ func TestStaleRuntimeStopKeyIsTheExactStoppedExecution(t *testing.T) {
 }
 
 func TestStaleRuntimeStopRejectsInvalidJobIdentityWithoutExposingIt(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*JobLease){
 		"queue":       func(lease *JobLease) { lease.Queue = "agent-turn-execution" },
 		"kind":        func(lease *JobLease) { lease.Kind = "PREPARE_AGENT_TURN" },
@@ -130,6 +135,7 @@ func staleRuntimeStopJob(lease JobLease) turnexecution.StopJob {
 }
 
 func TestRecoveryErrorClassifiesUnexpiredExecutionAndLostAuthority(t *testing.T) {
+	t.Parallel()
 	unexpired := RecoveryError(fmt.Errorf("recover: %w", ErrAgentTurnNotExpired))
 	if !errors.Is(unexpired, turnexecution.ErrExecutionNotExpired) || !errors.Is(unexpired, ErrAgentTurnNotExpired) ||
 		errors.Is(unexpired, execution.ErrAuthorityLost) || unexpired.Error() != "recover: "+ErrAgentTurnNotExpired.Error() {
@@ -146,6 +152,7 @@ func TestRecoveryErrorClassifiesUnexpiredExecutionAndLostAuthority(t *testing.T)
 }
 
 func TestRuntimeDispositionProjectsEveryLedgerDisposition(t *testing.T) {
+	t.Parallel()
 	for ledger, neutral := range map[AgentTurnRuntimeDisposition]turnexecution.RuntimeDisposition{
 		AgentTurnRuntimeActive: turnexecution.RuntimeActive, AgentTurnRuntimeLive: turnexecution.RuntimeLive,
 		AgentTurnRuntimeExpired: turnexecution.RuntimeExpired, AgentTurnRuntimeRecovery: turnexecution.RuntimeRecovery,

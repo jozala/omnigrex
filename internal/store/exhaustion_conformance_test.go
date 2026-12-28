@@ -229,6 +229,7 @@ func runExhaustionRetryConformance(t *testing.T, newHarness platformHarnessFacto
 }
 
 func TestMemoryExhaustionConformance(t *testing.T) {
+	t.Parallel()
 	runExhaustionConformance(t, newMemoryPlatformHarness)
 	t.Run("publication retries", func(t *testing.T) { runExhaustionRetryConformance(t, newMemoryPlatformHarness) })
 }

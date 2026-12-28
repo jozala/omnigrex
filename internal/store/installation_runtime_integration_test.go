@@ -15,6 +15,7 @@ import (
 )
 
 func TestUnsupportedStoredRuntimeContractBlocksAdmission(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	candidate, err := profile.NewPiV2("registry.example/omnigrex/pi@sha256:"+strings.Repeat("a", 64), profile.Platform{OS: "linux", Arch: "amd64"})
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 )
 
 func TestMigrationTimingFreshAndExisting(t *testing.T) {
+	t.Parallel()
 	postgres := startIsolatedPostgres(t)
 	pool := openPool(t, postgres.databaseURL(true))
 	for _, phase := range []string{"probe_migrations_fresh", "probe_migrations_existing"} {

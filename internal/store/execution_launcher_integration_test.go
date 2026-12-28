@@ -35,14 +35,17 @@ import (
 )
 
 func TestExecutionLauncherUsesSingleConnectionPool(t *testing.T) {
+	t.Parallel()
 	testExecutionLauncherSingleConnectionPool(t, false, false, false)
 }
 
 func TestExecutionLauncherCaptureDoesNotHoldSingleConnectionFence(t *testing.T) {
+	t.Parallel()
 	testExecutionLauncherSingleConnectionPool(t, true, false, false)
 }
 
 func TestCreatingSessionStartupCleanupProofSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	for _, loseProofFence := range []bool{false, true} {
 		name := "admitted proof before removal"
 		if loseProofFence {

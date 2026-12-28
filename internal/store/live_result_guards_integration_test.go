@@ -18,6 +18,7 @@ import (
 // TestActiveAgentTurnRequiresResultRoute backstops startup route validation:
 // once migrated, no Turn can exist without the route bound at admission.
 func TestActiveAgentTurnRequiresResultRoute(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -33,6 +34,7 @@ func TestActiveAgentTurnRequiresResultRoute(t *testing.T) {
 // unresolved mutation stays with recovery even after its live execution
 // resolves that mutation: RECONCILING never becomes a publishable result.
 func TestReconcilingAgentTurnNeverPublishes(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

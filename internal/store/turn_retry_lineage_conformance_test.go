@@ -30,6 +30,7 @@ import (
 )
 
 func TestMemoryTurnRetryLineageConformance(t *testing.T) {
+	t.Parallel()
 	runTurnRetryLineageConformance(t, newMemoryLineagePlatform)
 }
 

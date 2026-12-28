@@ -18,6 +18,7 @@ import (
 )
 
 func TestLiveOOMObservationRequiresCurrentTurnFence(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -45,6 +46,7 @@ func TestLiveOOMObservationRequiresCurrentTurnFence(t *testing.T) {
 // evidence under the same full lease fence, idempotently, and a stale
 // execution cannot record any.
 func TestLiveOOMObservationOnCreatingSessionUnderTheLease(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -86,6 +88,7 @@ func TestLiveOOMObservationOnCreatingSessionUnderTheLease(t *testing.T) {
 }
 
 func TestPromptEndingIsCheckpointedBeforeRuntimeCleanup(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

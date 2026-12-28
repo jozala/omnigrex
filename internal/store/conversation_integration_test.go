@@ -19,6 +19,7 @@ import (
 )
 
 func TestConversationAssessmentFencesAllRoleTerminalAdmissionAndRecoversExactly(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -98,6 +99,7 @@ func TestConversationAssessmentFencesAllRoleTerminalAdmissionAndRecoversExactly(
 }
 
 func TestConcurrentInputReferencesAndReceiptPublicationReservation(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

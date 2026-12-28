@@ -13,6 +13,7 @@ import (
 )
 
 func TestNeutralPromptOutcomesEnforceEvidenceShape(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	pool := openPool(t, postgres.databaseURL(true))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

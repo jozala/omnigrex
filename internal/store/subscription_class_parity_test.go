@@ -84,6 +84,7 @@ func sqlLiterals(list string) []string {
 //     embedded migrations' agent_turns_prompt_error_class_check are exactly
 //     the source's classes.
 func TestSubscriptionPrerequisiteClassesAgreeAcrossSQLAndGo(t *testing.T) {
+	t.Parallel()
 	classes := promptErrorClassifications(t)
 	var all, subscription []string
 	for class, name := range classes {

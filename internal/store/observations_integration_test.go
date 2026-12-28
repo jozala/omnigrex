@@ -21,6 +21,7 @@ import (
 // work leaves the backlog, and a failed observation is an error rather than
 // an empty, healthy state.
 func TestDurableObservationsExcludeScheduledAndClaimedWork(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx := context.Background()
 	state, err := databases[0].ObserveDurableState(ctx)
@@ -76,6 +77,7 @@ WHERE kind = 'RUN_AGENT_TURN'`, turns["scheduled"].ID); err != nil {
 }
 
 func TestDurableObservationsTrackExecutionAndUnknownMutations(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx := context.Background()
@@ -156,6 +158,7 @@ func TestDurableObservationsTrackExecutionAndUnknownMutations(t *testing.T) {
 // scheduled is not pending, and a due retry's age is measured from its retry
 // time, not from when the delivery was received.
 func TestDurableObservationsMeasureWebhookRetryDelay(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	if _, err := pool.Exec(ctx, `INSERT INTO webhook_deliveries (delivery_id, event_name, payload, status, received_at, retry_at)
@@ -173,6 +176,7 @@ VALUES (gen_random_uuid(), 'push', '{}'::bytea, 'PENDING', clock_timestamp() - i
 }
 
 func TestDurableObservationsIncludeReservedCreatingSession(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	fixture := seedCreatingAgentSession(t, pool, 939)
@@ -199,6 +203,7 @@ func TestDurableObservationsIncludeReservedCreatingSession(t *testing.T) {
 }
 
 func TestDurableObservationsWaitForCleanupBeforeMutationRecovery(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx := context.Background()
@@ -247,6 +252,7 @@ func TestDurableObservationsWaitForCleanupBeforeMutationRecovery(t *testing.T) {
 }
 
 func TestDurableObservationQueryPlanWithRetainedHistory(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx := context.Background()
 	fixture := seedAgentSession(t, pool, 904)
