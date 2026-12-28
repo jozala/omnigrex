@@ -44,23 +44,30 @@ for (const { what, answered } of [
   });
 }
 
-test('a page that is not current for long says so quietly, until it is', async ({ page, events }) => {
-  await page.clock.install();
-  events.answers('with an error');
-  await answer(page, { workItems: [greeting] });
-  await page.goto('/');
-  await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
-  const behind = page.getByText('This page does not update by itself now.');
-  await page.clock.runFor(20_000);
-  await expect(behind).toHaveCount(0);
-  await page.clock.runFor(15_000);
-  await expect(behind).toBeVisible();
-  await expect(page.getByText('It catches up once Omnigrex answers again.')).toBeVisible();
-  await expect(page.getByRole('alert')).toHaveCount(0);
-  events.answers('at once');
-  await page.clock.runFor(60_000);
-  await expect(behind).toHaveCount(0);
-});
+for (const path of ['/', '/usage', '/work-items/W-3']) {
+  test(`a page that is not current for long says so quietly, until it is, on ${path}`, async ({ page, events }) => {
+    await page.clock.install();
+    events.answers('with an error');
+    const usage = used(100);
+    await answer(page, {
+      workItems: [greeting],
+      pages: [pageOf(greeting)],
+      usage: [{ repository: 'acme/widgets', usage, work_items: [{ reference: 'W-3', title: greeting.title, usage }] }],
+    });
+    await page.goto(path);
+    await expect(page.getByRole('main')).toContainText('Add a farewell');
+    const behind = page.getByText('This page does not update by itself now.');
+    await page.clock.runFor(20_000);
+    await expect(behind).toHaveCount(0);
+    await page.clock.runFor(15_000);
+    await expect(behind).toBeVisible();
+    await expect(page.getByText('It catches up once Omnigrex answers again.')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    events.answers('at once');
+    await page.clock.runFor(60_000);
+    await expect(behind).toHaveCount(0);
+  });
+}
 
 test('a connection that died without a word is replaced', async ({ page, events }) => {
   await page.clock.install();
