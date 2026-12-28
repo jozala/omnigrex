@@ -179,6 +179,7 @@ func TestWorkspaceCaptureDuringAuthenticatedOutstandingCallAndRetainedState(t *t
 	request.Command = []string{"/bin/sh", "-ec", `printf '{"session":"retained"}' > /state/session.json
 printf executable > /workspace/executable; chmod 0755 /workspace/executable; ln -s executable /workspace/link
 (while :; do head -c 1048576 /dev/zero | tr '\000' X > /workspace/.generation; mv /workspace/.generation /workspace/generation; sleep .01; done) &
+timeout 60 sh -c 'until [ -e /workspace/generation ]; do sleep .01; done'
 printf '{"ready":true}\n'
 wget -qO- --header='Authorization: Bearer fixture-token' ` + quote(endpoint) + `
 printf '\n{"completed":true}\n'
@@ -194,14 +195,8 @@ sleep 300
 	case <-time.After(10 * time.Second):
 		t.Fatal("authenticated MCP request did not arrive")
 	}
-	for deadline := time.Now().Add(time.Second); ; {
-		if _, err := os.Stat(filepath.Join(workspace, "generation")); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("workspace writer did not produce a generation")
-		}
-		time.Sleep(time.Millisecond)
+	if _, err := os.Stat(filepath.Join(workspace, "generation")); err != nil {
+		t.Fatalf("workspace writer did not produce a generation: %v", err)
 	}
 	actual, err := backend.inspect(ctx, nameFor(request.Key))
 	if err != nil {
