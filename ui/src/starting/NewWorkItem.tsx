@@ -7,7 +7,6 @@ import { notBlank } from '../notBlank';
 import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { useWrites } from '../writes';
-import './starting.css';
 
 const empty = { repository: '', title: '', description: '', workflow: '', mirror: false };
 

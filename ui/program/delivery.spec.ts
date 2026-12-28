@@ -14,7 +14,7 @@ const fitsPhone = async (page: Page) =>
 test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
   // At a desk Ann creates the Work Item and starts its Workflow.
   await desktop.goto('/');
-  await desktop.getByRole('link', { name: 'New Work Item' }).click();
+  await desktop.getByRole('main').getByRole('link', { name: 'New Work Item' }).click();
   await desktop.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
   await desktop.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
   await desktop.getByRole('textbox', { name: 'Description' }).fill('Greet new contributors.');

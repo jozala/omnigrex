@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { answer, expect, type Schemas, test } from './api';
+import { navigation, openMenu } from './appShell';
 
 // What the acceptance tests of M9 slice U7 in usage.spec.ts leave open.
 
@@ -107,7 +108,7 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
   });
 }
 
-test('the usage stands between the plans and the Review, and has its place in the header', async ({ page }) => {
+test('the usage stands between the plans and the Review, and has its place in the navigation', async ({ page }) => {
   await page.setViewportSize(phone);
   const at = '2026-12-25T10:00:00Z';
   await answer(page, {
@@ -140,11 +141,14 @@ test('the usage stands between the plans and the Review, and has its place in th
     0,
   );
 
-  const links = page.getByRole('banner').getByRole('navigation').getByRole('link');
-  await expect(links).toHaveText(['Inbox', 'Usage']);
-  await links.last().click();
-  await expect(links.last()).toHaveAttribute('aria-current', 'page');
-  await expect(links.first()).not.toHaveAttribute('aria-current');
+  await openMenu(page);
+  const links = navigation(page).getByRole('link');
+  await expect(links).toHaveText(['Home', 'Inbox', 'Usage', 'New Work Item']);
+  await links.nth(2).click();
+  await expect(page).toHaveURL('/usage');
+  await openMenu(page);
+  await expect(links.nth(2)).toHaveAttribute('aria-current', 'page');
+  await expect(navigation(page).locator('[aria-current]')).toHaveCount(1);
 });
 
 test('the cost is said to be an estimate at list prices and not what is paid', async ({ page }) => {
