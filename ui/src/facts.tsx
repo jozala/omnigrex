@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CIOutcome, WorkItem } from './api/client';
-import { ExternalLink } from './components/ExternalLink';
 import { elapsed } from './elapsed';
-import { states } from './states';
 
 // The facts of a Work Item, as its own page and Home show them.
 
@@ -12,19 +10,8 @@ const outcomes: Record<CIOutcome, string> = { passed: 'Passed', failed: 'Failed'
 export const needsNoAnswer = ({ state, merged }: Pick<WorkItem, 'state' | 'merged'>) =>
   merged === true && state === 'waiting_for_input';
 
-export function State({ of }: { of: Pick<WorkItem, 'state' | 'merged'> }) {
-  if (needsNoAnswer(of)) {
-    return <span className="state">No answer needed</span>;
-  }
-  return <span className={`state ${of.state}`}>{states[of.state].label}</span>;
-}
-
 export function LastCI({ outcome }: { outcome: CIOutcome }) {
   return <span className={`ci ${outcome}`}>{outcomes[outcome]}</span>;
-}
-
-export function ChangeProposal({ proposal }: { proposal: NonNullable<WorkItem['change_proposal']> }) {
-  return <ExternalLink href={proposal.url}>{proposal.name}</ExternalLink>;
 }
 
 export function Started({ at, now }: { at: string; now: number }) {

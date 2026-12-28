@@ -241,7 +241,7 @@ test('a count that cannot be read is no number, and leaves the page as it is', a
   await page.goto('/work-items/W-3');
   await expect(linkTo(page, 'Home')).toBeVisible();
   await expect.poll(() => reads.of('/api/inbox')).toBeGreaterThan(0);
-  await expect(page.getByRole('heading', { name: 'W-3 Add a farewell' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Add a farewell' })).toBeVisible();
   await expectWaiting(page, 0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 

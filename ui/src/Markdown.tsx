@@ -59,8 +59,10 @@ function Heading({ as: Level, id, children }: JSX.IntrinsicElements['h1'] & { as
   return <Level id={id && footnotes + id}>{children}</Level>;
 }
 
+type Level = 1 | 2 | 3;
+
 /** Every heading of the text goes below that of the section that it is in, which has the level `under`. */
-function componentsUnder(under: 1 | 2): Components {
+function componentsUnder(under: Level): Components {
   const shifted = headings.map((heading, index) => {
     const as = headings[Math.min(index + under, headings.length - 1)] ?? 'h6';
     return [
@@ -75,21 +77,24 @@ function componentsUnder(under: 1 | 2): Components {
   return { a: Link, img: Image, ...Object.fromEntries(shifted) };
 }
 
-const components = { 1: componentsUnder(1), 2: componentsUnder(2) };
+const components = { 1: componentsUnder(1), 2: componentsUnder(2), 3: componentsUnder(3) };
+
+/** The level of the heading above the texts. */
+export const HeadingsUnder = createContext<Level>(2);
 
 type Props = {
   text: string;
-  /** The level of the heading above the text. */
-  under?: 1 | 2;
   /** Whether the text is a file, in which a single line break is a space. In a comment it breaks the line. */
   file?: boolean;
 };
 
 /**
  * Text that an agent or a person wrote, whom nobody has to trust: HTML in it stays text, and it loads nothing.
+ * A page has many texts, and reads them again whenever something changes, so one that did not change is not parsed again.
  */
-export function Markdown({ text, under = 2, file = false }: Props) {
+export const Markdown = memo(function Markdown({ text, file = false }: Props) {
   const footnotes = useId();
+  const under = useContext(HeadingsUnder);
   return (
     <div className="markdown">
       <Footnotes value={footnotes}>
@@ -104,7 +109,7 @@ export function Markdown({ text, under = 2, file = false }: Props) {
       </Footnotes>
     </div>
   );
-}
+});
 
 const words: Components = { img: ({ alt }) => alt };
 

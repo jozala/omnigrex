@@ -296,13 +296,23 @@ test('a page that cannot be read again keeps what it shows and what the person w
   await page.goto('/work-items/W-1');
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('Greet them by name.');
   await page.getByRole('textbox', { name: /polish/ }).fill('Mention the licence.');
-  await page.route(/\/api\/work-items\/W-1(\/actions)?$/, (route) =>
-    route.fulfill({ status: 500, json: { error: 'Omnigrex could not read this.' } satisfies Schemas['Error'] }),
-  );
+  const fails = (path: string) =>
+    page.route(path, (route) =>
+      route.fulfill({ status: 500, json: { error: 'Omnigrex could not read this.' } satisfies Schemas['Error'] }),
+    );
+  await fails('**/api/work-items/W-1');
+  await fails('**/api/work-items/W-1/actions');
   await page.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'The page may be out of date' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'What you can do now is not known' })).toBeVisible();
+  const outOfDate = page.getByRole('alert').filter({ hasText: 'The page may be out of date' });
+  await expect(outOfDate).toBeVisible();
+  const unknown = page.getByRole('heading', { name: 'What you can do now is not known' });
+  await expect(unknown).toHaveCount(0);
+
+  await page.unroute('**/api/work-items/W-1');
+  await outOfDate.getByRole('button', { name: 'Try again' }).click();
+  await expect(unknown).toBeVisible();
+  await expect(outOfDate).toHaveCount(0);
   await expect(page.getByText('Which file?')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toHaveValue('Greet them by name.');
   await expect(page.getByRole('textbox', { name: /polish/ })).toHaveValue('Mention the licence.');
@@ -313,13 +323,15 @@ test('what an agent declared does not look like the answer to a write', async ({
   const declared = (['outcome', 'stage_output'] as const).map((kind) => ({
     ...by,
     kind,
-    stage: 'look',
+    // Each of a Stage of its own, since all that a run declared is one entry.
+    stage: kind,
     outcome: 'done',
   }));
-  await answer(page, { pages: [page1('idle', declared)] });
+  const said = { ...by, kind: 'message' } as const;
+  await answer(page, { pages: [page1('idle', [...declared, said])] });
   await page.goto('/work-items/W-1');
   const entries = page.getByRole('article');
-  await expect(entries).toHaveCount(2);
+  await expect(entries).toHaveCount(3);
   const edges = await entries.evaluateAll((all) =>
     all.map((entry) => {
       const { borderInlineStart, padding } = getComputedStyle(entry);
@@ -327,6 +339,7 @@ test('what an agent declared does not look like the answer to a write', async ({
     }),
   );
   expect(edges[0]).toEqual(edges[1]);
+  expect(edges[0]).toEqual(edges[2]);
 });
 
 test('the page says that it loads what a person can do', async ({ page }) => {

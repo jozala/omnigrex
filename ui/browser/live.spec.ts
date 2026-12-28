@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { answer, expect, type Schemas } from './api';
+import { answer, decides, expect, type Schemas } from './api';
 import { readsOf, test } from './events';
 
 // M9 slice U6 "Live activity" (UI-Q23, Q36, Q42, Q45; decisions 0039 and 0111; M9 plan section 2.3).
@@ -224,7 +224,7 @@ test('state-change-updates-open-page on the page of the Work Item', async ({ pag
   const reopen: Schemas['Action'] = { kind: 'reopen', admissible: true, key: 'reopen-1' };
   await showsPage(page, ended, [{ ...round, open: undefined }, answered, said('Not needed now.')], [reopen]);
   events.changed('W-3');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('W-3 Add a goodbye');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Add a goodbye');
   await expect(page.getByRole('article').filter({ hasText: 'farewell.txt' })).toBeVisible();
   await expect(page.getByText('Not needed now.')).toBeVisible();
   // What a person can do follows, too: somebody else answered the round and closed the Work Item.
@@ -279,7 +279,7 @@ test('an update does not go to the place of the address again', async ({ page, e
   await page.evaluate(() => window.scrollTo(0, 0));
   await showsPage(page, { ...waits, title: 'Add a goodbye' }, [...long, round], [close]);
   events.changed('W-3');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('W-3 Add a goodbye');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Add a goodbye');
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
@@ -507,6 +507,34 @@ test('what a person can do is read once the page could be read again after the t
   await tabIs(page, 'visible');
   // Once for the tab, and again after the read that failed.
   await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked + 1);
+  away = false;
+  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('what a person can do is read once the page could be read again after a write', async ({ page, events }) => {
+  await showsPage(page, farewell, [], [close]);
+  const reads = readsOf(page);
+  let away = false;
+  await decides(page, 'W-3/comments', async () => {
+    away = true;
+    await showsPage(page, farewell, [said('Hello.')], [close, polish]);
+    await page.route('**/api/work-items/W-3{,/actions,/workflows}', (route) =>
+      away ? route.fulfill({ status: 500, json: { error: 'It could not be read.' } }) : route.fallback(),
+    );
+    return { accepted: true, by: ann };
+  });
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  await reads.forget();
+
+  await comment(page).fill('Hello.');
+  const asked = events.asked();
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(page.getByRole('heading', { name: 'The page may be out of date' })).toBeVisible();
+  await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked);
+  expect(reads.of(actionsPath)).toBe(0);
   away = false;
   await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('alert')).toHaveCount(0);

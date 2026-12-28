@@ -1,5 +1,5 @@
-import { ChevronRight } from 'lucide-react';
 import type { WorkItem } from '../api/client';
+import { Disclosure } from '../components/Disclosure';
 import { NativeSelect } from '../components/ui/native-select';
 import { states } from '../states';
 import type { Loaded } from '../useLoaded';
@@ -20,22 +20,14 @@ export function OtherWorkItems({ others, workItems, filters, change }: Props) {
   const { state, order } = filters;
   const shown = sorted(narrow(workItems, filters), order);
   return (
-    <details
-      className="group"
+    <Disclosure
+      name={<h2 className="text-base font-semibold">Other Work Items</h2>}
+      bare
       open={state !== ''}
-      onToggle={({ currentTarget: { open } }) => {
-        // The address can have opened or closed it, too.
-        if (open !== (state !== '')) {
-          change({ state: open ? otherStates[0] : '' });
-        }
-      }}
+      onOpen={(open) => change({ state: open ? otherStates[0] : '' })}
     >
-      <summary className="flex min-h-11 w-fit cursor-pointer items-center gap-2">
-        <ChevronRight className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" />
-        <h2 className="text-base font-semibold">Other Work Items</h2>
-      </summary>
       {state && (
-        <div className="flex flex-col gap-3 pt-1">
+        <>
           <div className="flex flex-wrap items-center gap-2">
             <NativeSelect
               aria-label="State"
@@ -84,8 +76,8 @@ export function OtherWorkItems({ others, workItems, filters, change }: Props) {
               ))}
             </ul>
           </Listed>
-        </div>
+        </>
       )}
-    </details>
+    </Disclosure>
   );
 }

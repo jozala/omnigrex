@@ -21,7 +21,7 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
   await desktop.getByRole('combobox', { name: 'Workflow' }).selectOption('development');
   await desktop.getByRole('button', { name: 'Create Work Item' }).click();
   await expect(desktop).toHaveURL('/work-items/W-1');
-  await expect(desktop.getByRole('heading', { name: 'W-1 Add a greeting', level: 1 })).toBeVisible();
+  await expect(desktop.getByRole('heading', { name: 'Add a greeting', level: 1 })).toBeVisible();
   await expect(state(desktop, 'Waiting for input')).toBeVisible();
 
   // On her phone Home leads her to the round, which she answers.
@@ -69,6 +69,6 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
 
   // Bob merges, which closes the Work Item, and nothing waits for a person any more.
   await expect(state(desktop, 'Closed')).toBeVisible();
-  await desktop.getByRole('link', { name: 'Home' }).click();
+  await desktop.getByRole('navigation', { name: 'Omnigrex' }).getByRole('link', { name: 'Home' }).click();
   await expect(desktop.getByText('Nothing needs you now.')).toBeVisible();
 });

@@ -531,6 +531,7 @@ test('what a person began anywhere on the page stays when something else moves t
   await workflow.selectOption('delivery');
   await note.fill('Call it greeting.md.');
   await number.fill('7');
+  await page.getByRole('region', { name: 'Description' }).locator('summary').click();
   await page.getByRole('button', { name: 'Edit' }).click();
   await title.fill('Greet everybody');
   await comment.fill('We decided.');

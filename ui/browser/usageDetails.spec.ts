@@ -90,13 +90,15 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
     expect(await told(page, 'W-1', inCards)).toEqual({ Repository: 'acme/widgets', ...figures(100, '$4.20') });
 
     await page.goto('/work-items/W-1');
-    await expectTables(page, shown);
-    expect(await told(page, 'develop', inCards)).toEqual(figures(100, '$4.20'));
-    expect(await told(page, 'In all', inCards)).toEqual(figures(500, without));
+    await page.getByRole('region', { name: 'Usage' }).locator('summary').click();
+    // The side column is narrow on every screen.
+    await expectTables(page, 'cards');
+    expect(await told(page, 'develop', true)).toEqual(figures(100, '$4.20'));
+    expect(await told(page, 'In all', true)).toEqual(figures(500, without));
   });
 }
 
-test('the usage stands between the plans and the Review, and has its place in the navigation', async ({ page }) => {
+test('the usage stands last, after the plans and the Review, and has its place in the navigation', async ({ page }) => {
   await page.setViewportSize(phone);
   const at = '2026-12-25T10:00:00Z';
   await answer(page, {
@@ -122,8 +124,15 @@ test('the usage stands between the plans and the Review, and has its place in th
   await page.goto('/work-items/W-1');
   await expect(page.getByRole('heading', { name: 'Give a Review' })).toBeVisible();
   const headings = await page.getByRole('heading', { level: 2 }).allTextContents();
-  const usage = headings.indexOf('Usage');
-  expect(headings.slice(usage - 1, usage + 3)).toEqual(['Plan revisions', 'Usage', 'Give a Review', 'Timeline']);
+  const timeline = headings.indexOf('Timeline');
+  expect(headings.slice(timeline)).toEqual([
+    'Timeline',
+    'Write',
+    'Give a Review',
+    'Details',
+    'Plan revisions',
+    'Usage',
+  ]);
   await expect(page.getByRole('button', { name: 'Send answers' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(
     0,
