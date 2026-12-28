@@ -96,13 +96,36 @@ run = "mise run test-pi-deployment"
 description = "Run the opt-in live GitHub App repository read and review gate"
 run = "go test -tags=live ./internal/github -run 'TestLive(DeveloperAppGetsRepositoryByID|ReviewerAppSubmitsApproveAndRequestChanges)' -count=1 -v"
 
+[tasks.microsandbox-qualification-image]
+hide = true
+run = "sh scripts/build-microsandbox-image.sh qualification omnigrex/microsandbox-qualification:step08"
+
 [tasks.test-microsandbox-integration]
 description = "Qualify the SDK-backed adapter, captures, state, golden resources, and nested Docker on Linux/KVM"
+depends = ["test-microsandbox-catalog", "test-microsandbox-backend"]
+
+# This test mostly waits between its microVM cycles, so it runs beside the others in a container of its own.
+[tasks.test-microsandbox-catalog]
+hide = true
 shell = "bash -ec"
+depends = ["microsandbox-qualification-image"]
+run = '''
+: "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the /dev/kvm group of the Docker host}"
+docker run --rm \
+  --label io.omnigrex.qualification=microsandbox-step08 \
+  --device /dev/kvm --group-add "$OMNIGREX_MICROSANDBOX_KVM_GID" \
+  --memory 2g --memory-swap 2g --cpus 1 --pids-limit 1024 \
+  --entrypoint /usr/local/bin/microsandbox.test omnigrex/microsandbox-qualification:step08 \
+  -test.v -test.run '^TestNativeCatalogLongevity$' -test.timeout 30m
+'''
+
+[tasks.test-microsandbox-backend]
+description = "Run the tests of test-microsandbox-integration except the catalog test; OMNIGREX_MICROSANDBOX_TEST_PATTERN selects some of them"
+shell = "bash -ec"
+depends = ["microsandbox-qualification-image"]
 run = '''
 : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the /dev/kvm group of the Docker host}"
 docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/microsandbox-golden-fixture:step08 .
-sh scripts/build-microsandbox-image.sh qualification omnigrex/microsandbox-qualification:step08
 set -o pipefail
 docker image save omnigrex/microsandbox-golden-fixture:step08 | docker run --rm -i \
   --label io.omnigrex.qualification=microsandbox-step08 \
@@ -110,7 +133,7 @@ docker image save omnigrex/microsandbox-golden-fixture:step08 | docker run --rm 
   --memory 6g --memory-swap 6g --cpus 2 --pids-limit 1024 \
   --env "OMNIGREX_MICROSANDBOX_TEST_PATTERN=${OMNIGREX_MICROSANDBOX_TEST_PATTERN:-.}" \
   --entrypoint /bin/sh omnigrex/microsandbox-qualification:step08 \
-  -ec 'cat > /tmp/golden-image.tar; exec /usr/local/bin/microsandbox.test -test.v -test.run "$OMNIGREX_MICROSANDBOX_TEST_PATTERN" -test.timeout 30m'
+  -ec 'cat > /tmp/golden-image.tar; exec /usr/local/bin/microsandbox.test -test.v -test.run "$OMNIGREX_MICROSANDBOX_TEST_PATTERN" -test.skip "^TestNativeCatalogLongevity$" -test.timeout 30m'
 '''
 
 [tasks.pi-diagnostic-image]
