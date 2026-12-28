@@ -232,6 +232,10 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 func passTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, elapsed time.Duration) {
 	t.Helper()
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		// Rows that production may not change grow older too, so no trigger refuses it here.
+		if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 SELECT format('UPDATE %I SET ', table_name) || string_agg(format('%1$I = %1$I - $1::interval', column_name), ', ')
 FROM information_schema.columns JOIN information_schema.tables USING (table_schema, table_name)

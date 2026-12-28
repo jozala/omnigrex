@@ -123,6 +123,8 @@ func TestSnapshotInstallationKeepsHeartbeatsLive(t *testing.T) {
 	case <-entered:
 	case err := <-installed:
 		t.Fatal("installation did not start", err)
+	case <-ctx.Done():
+		t.Fatal("installation did not start", ctx.Err())
 	}
 	heartbeatCtx, stop := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer stop()
