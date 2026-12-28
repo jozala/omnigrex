@@ -149,7 +149,7 @@ For each fault the store tests ran first, and the scenarios on PostgreSQL only w
 | Only the scenarios on PostgreSQL | 2 |
 | Neither | 18 |
 
-- The two faults are in reads that no store test makes: the open questions of a Work Item in `coordinator_needs.go`, and the collaboration state of an owner in `collaboration.go`.
+- The two faults are in code that no store test reaches: `openRounds` in `coordinator_needs.go`, which reads the open questions of Work Items, and `RetireCollaborationRounds` in `collaboration.go`, which closes them.
 - Most of the 18 loosen a check of several conditions, such as `||` changed to `&&` in the comparison of an Agent Turn's lease.
   No test tries each condition alone.
 
