@@ -106,41 +106,43 @@ export const test = base.extend<{ events: Events }>({
   },
 });
 
-const eventsPath = '/api/events';
-
 /** What page reads from the API from now on, without the event stream. */
 export function readsOf(page: Page) {
   let paths: string[] = [];
   const unanswered = new Set<Request>();
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
-    if (request.method() === 'GET' && pathname.startsWith('/api/')) {
+    if (request.method() === 'GET' && pathname.startsWith('/api/') && pathname !== '/api/events') {
+      paths.push(pathname);
       unanswered.add(request);
-      if (pathname !== eventsPath) {
-        paths.push(pathname);
-      }
     }
   });
-  // An event stream that is open does not finish.
-  page.on(
-    'response',
-    (response) => new URL(response.url()).pathname === eventsPath && unanswered.delete(response.request()),
-  );
   page.on('requestfinished', (request) => unanswered.delete(request));
   page.on('requestfailed', (request) => unanswered.delete(request));
-  /** Lets time go by for the page, in steps so short that the page has the answer to each read before the next one is due. */
-  const passes = async (milliseconds: number) => {
-    for (let left = milliseconds; left > 0; left -= step) {
-      await page.clock.runFor(Math.min(step, left));
-      await base.expect.poll(() => unanswered.size, { intervals: [10] }).toBe(0);
-      // The page takes an answer in after the browser has it.
-      await page.evaluate(taken);
+  /** Waits until page has the answers to its reads. */
+  const answered = async () => {
+    await base.expect.poll(() => unanswered.size, { intervals: [10] }).toBe(0);
+    await page.evaluate(turns);
+  };
+  /**
+   * Lets time go by for page, in steps so short that it has the answer to each read before the next one is due. It calls
+   * `each` before every step.
+   */
+  const passes = async (milliseconds: number, each = () => {}) => {
+    const now = () => page.evaluate(() => Date.now());
+    // The clock also goes on by itself, and what a slow machine takes must not come on top.
+    const end = (await now()) + milliseconds;
+    for (let left = milliseconds; left > 0; left = end - (await now())) {
+      each();
+      await page.clock.runFor(Math.min(250, left));
+      await answered();
     }
   };
   return {
     /** How often it read path since the last forget. */
     of: (path: string) => paths.filter((read) => read === path).length,
     all: () => paths,
+    answered,
     passes,
     /** Forgets the reads so far, once the page has nothing left to read. */
     forget: async () => {
@@ -154,10 +156,8 @@ export function readsOf(page: Page) {
   };
 }
 
-const step = 250;
-
-/** Ends once the page did what it had to do already. The clock of the test does not move a message. */
-const taken = async () => {
+/** Lets the page work on what came, such as an answer. Messages do not wait for the clock that the test controls. */
+const turns = async () => {
   for (let turn = 0; turn < 5; turn++) {
     await new Promise((resolve) => {
       const { port1, port2 } = new MessageChannel();

@@ -338,10 +338,7 @@ for (const { place, path, api, most } of [
     await reads.forget();
     // Without a pause between them, the page still follows, and reads far less often than something changes.
     await shows('Say goodbye');
-    for (let passed = 0; passed < 10_000; passed += 100) {
-      events.changedAtOnce('W-3');
-      await reads.passes(100);
-    }
+    await reads.passes(10_000, () => events.changedAtOnce('W-3'));
     await expect(main(page)).toContainText('Say goodbye');
     expect(reads.of(api)).toBeLessThanOrEqual(most);
     await shows('Say farewell');

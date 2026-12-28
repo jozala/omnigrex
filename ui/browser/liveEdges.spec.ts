@@ -38,10 +38,12 @@ for (const { what, answered } of [
     await page.goto('/work-items/W-3');
     await expect(page.getByRole('main')).toContainText('Add a farewell');
     await reads.forget();
-    asked = 0;
+    const before = asked;
+    expect(before).toBeLessThanOrEqual(6);
     await reads.passes(60_000);
-    expect(asked).toBeGreaterThan(1);
-    expect(asked).toBeLessThanOrEqual(6);
+    expect(asked).toBeGreaterThan(before + 1);
+    // The pauses grow, from about a second to about a minute.
+    expect(asked).toBeLessThanOrEqual(8);
     expect(reads.all()).toEqual([]);
     await expect(page.getByRole('alert')).toHaveCount(0);
   });
@@ -597,9 +599,9 @@ test('the usage follows many calls with one read in 30 seconds, and at once when
   for (let second = 1; second <= 60; second++) {
     await answer(page, { usage: usageOf(1000 + second) });
     events.changedAtOnce('W-3');
-    await reads.passes(1000);
+    await page.clock.runFor(1000);
   }
-  await reads.passes(31_000);
+  await page.clock.runFor(31_000);
   // The last call is there, too.
   await expect(row).toContainText('1,060');
   expect(reads.of('/api/usage')).toBeGreaterThanOrEqual(2);

@@ -599,6 +599,7 @@ test('a change reaches both lists after the same pause', async ({ page, events }
   await changed(11);
   await page.clock.runFor(500);
   await expect.poll(both).toEqual([1, 1]);
+  await reads.answered();
   await changed(12);
   await page.clock.runFor(2300);
   // What the page learns now, it shows after it asked for whatever was due before.

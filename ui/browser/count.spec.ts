@@ -262,7 +262,8 @@ for (const { place, path, shown } of [
   });
 }
 
-test('the inbox is read again when a person wants to see all of it', async ({ page, events: _ }) => {
+test('the inbox is read again when a person wants to see all of it', async ({ page }) => {
+  await page.clock.install();
   await answer(page, everything);
   const reads = readsOf(page);
   await page.goto('/?involving_me=true');
