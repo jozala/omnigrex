@@ -207,6 +207,25 @@ test('nothing in the list runs over a cost or its card, however long a word or a
   }
 });
 
+test('in the table a repository stands whole beside a cost with a long text', async ({ page }) => {
+  const repository = 'acme/documentation';
+  const usage = { ...mixed, models: [priced, counted('local/a-small-model-with-a-long-name', 200)] };
+  const title = 'Ask before closing a Work Item with active work in the UI';
+  await answer(page, { usage: [{ repository, usage, work_items: [{ reference: 'W-1', title, usage }] }] });
+  await page.goto('/usage');
+  await page.getByRole('button', { name: 'Show token counts' }).click();
+  // The first one is near the narrowest window with a table.
+  for (const width of [1340, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectTables(page, 'tables');
+    const names = page.getByText(repository);
+    await expect(names).toHaveCount(2);
+    for (const [index, name] of (await names.all()).entries()) {
+      expect(await linesOf(name), `the lines of name ${index} at ${width}`).toBe(1);
+    }
+  }
+});
+
 test('when no model has a price, the total names each of them once and leaves nothing out', async ({ page }) => {
   const usage: Schemas['Usage'] = { ...mixed, models: mixed.models.slice(1) };
   delete usage.cost;

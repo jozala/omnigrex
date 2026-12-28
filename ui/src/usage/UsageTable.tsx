@@ -83,7 +83,9 @@ export function UsageTable({ of, rows, tokens }: Props) {
                   data-label="Repository"
                   className={cn(value, tokens ? '@5xl:min-w-40' : 'self-start text-muted-foreground')}
                 >
-                  <span className="ms-auto min-w-0 text-end @5xl:text-start">{repository}</span>
+                  <span className="ms-auto min-w-0 text-end @5xl:inline-block @5xl:max-w-48 @5xl:text-start @5xl:wrap-break-word">
+                    {repository}
+                  </span>
                 </td>
               )}
               <td
