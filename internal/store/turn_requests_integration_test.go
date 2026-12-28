@@ -152,11 +152,11 @@ func newPostgresNeutralRecoveredResult(t *testing.T, harness *postgresPlatformHa
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	acceptance := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
-	turn, claimed := claimWithLease(t, harness, "expiring-worker", time.Second, 8)
+	turn, claimed := claimWithLease(t, harness, "expiring-worker", time.Minute, 8)
 	if !claimed || turn.Authority().Key.AgentTurnID != acceptance.AgentTurnID {
 		t.Fatalf("Claim() = (%v, %t), want the submitted Turn", turn, claimed)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	harness.PassTime(t, time.Minute)
 	if _, recovered, err := harness.database.ClaimAndRecoverExpiredAgentTurn(ctx); err != nil || !recovered {
 		t.Fatalf("ClaimAndRecoverExpiredAgentTurn() = (%t, %v), want the expired Turn recovered", recovered, err)
 	}

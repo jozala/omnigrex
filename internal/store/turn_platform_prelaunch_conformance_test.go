@@ -357,10 +357,7 @@ func runPreLaunchSubscriptionRecoveryConformance(t *testing.T, newHarness platfo
 			}
 			request := platformRequest(session, "request-"+uuid.NewString(), "count")
 			acceptance := submitPlatform(t, session, request)
-			lease := time.Minute
-			if tc.expire {
-				lease = 400 * time.Millisecond
-			}
+			const lease = time.Minute
 			turn, claimed := claimWithLease(t, harness, "worker-1", lease, 8)
 			if !claimed || turn.Authority().Key.AgentTurnID != acceptance.AgentTurnID {
 				t.Fatalf("Claim() = (%v, %t), want the submitted Turn %s", turn, claimed, acceptance.AgentTurnID)
@@ -369,7 +366,7 @@ func runPreLaunchSubscriptionRecoveryConformance(t *testing.T, newHarness platfo
 				t.Fatalf("early-prerequisite CloseMutationAdmissionWithPromptEvidence() error = %v", err)
 			}
 			if tc.expire {
-				time.Sleep(3 * lease)
+				harness.PassTime(t, lease)
 				if recovered, err := harness.Expired().RecoverNextExpired(ctx); err != nil || !recovered {
 					t.Fatalf("RecoverNextExpired() = (%t, %v), want the expired Turn fenced into recovery", recovered, err)
 				}
