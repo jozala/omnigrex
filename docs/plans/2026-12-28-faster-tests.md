@@ -58,6 +58,7 @@ The profile sampled the CPU of a 4-CPU GitHub runner in every phase of the two l
 | The same on Docker | Fails: the startup reconciler of one case removes the containers of the others, because every case has its own database |
 | `internal/store` on a Mac with 4 in parallel, migrating every database or copying one migrated template | 110 s or 77 s; five tests need an empty database |
 | Importing the Pi image once per run instead of twice per case | No measurable gain; dropped |
+| The shorter development smoke of slice 1 on published images | Passes in 11.6 minutes with 2 CPUs and 11.2 with 4, against 39-67 before |
 
 Other facts that the plan uses:
 
