@@ -4,7 +4,7 @@ import type { ActionList, WorkItemPage } from '../api/client';
 import { type Loaded, latest } from '../useLoaded';
 import { ActionForm } from './ActionForm';
 import { AnswerForm } from './AnswerForm';
-import { actionsFor, reviewMovesOn } from './NeedsYou';
+import { actionsFor } from './NeedsYou';
 import { handoffOf, type Need } from './needs';
 import { ActionsRead, ReadAgain } from './ReadAgain';
 import { Reason } from './Reason';
@@ -21,6 +21,8 @@ type Props = {
   actions: Loaded<ActionList>;
   acting: Acting;
   review: Reviewing;
+  /** Whether the panel offers the Review. */
+  reviews: boolean;
   /** Reads the page again. */
   readAgain: () => void;
 };
@@ -29,7 +31,7 @@ type Props = {
  * What a person can do besides what the panel asks for, or all of it while nothing needs them (RD-14): the actions that the
  * Workflow declares, with why one is not possible now (UI-Q12), a resume, a Review, and closing or reopening.
  */
-export function SideActions({ page, need, actions, acting, review, readAgain }: Props) {
+export function SideActions({ page, need, actions, acting, review, reviews: elsewhere, readAgain }: Props) {
   const mergedId = useId();
   const { work_item: workItem } = page;
   const list = latest(actions);
@@ -53,7 +55,7 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
   const unavailable = need === 'choose' ? undefined : list?.unavailable;
   // Beside "Ask for changes" the panel says already why no Review can be given.
   const hindered = need === 'merge' && review.hindered && !review.begun;
-  const reviews = review.offered && !reviewMovesOn(need, acting, review) && !hindered;
+  const reviews = review.offered && !elsewhere && !hindered;
   const unread = !told && actions.status !== 'loaded';
   const nothing = shown.length === 0 && !unavailable && !reviews && !unread;
   if (need && nothing) {

@@ -12,7 +12,7 @@ import { type Answer, type Loaded, latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import type { Decision } from '../writes';
 import { Facts } from './Facts';
-import { NeedsYou } from './NeedsYou';
+import { NeedsYou, reviewMovesOn } from './NeedsYou';
 import { needOf } from './needs';
 import { PlanRevisions } from './PlanRevisions';
 import { ReviewDialog } from './ReviewDialog';
@@ -88,6 +88,13 @@ export function WorkItemPage({ reference }: { reference: string }) {
   const review = useReview(shown?.work_item, listed, old, readAgain);
   const starting = useStart(reference, readAgain);
   const need = shown && needOf(shown);
+  // While the actions are old, a Review stays where it was offered, since they cannot tell its place in another state.
+  const moves = reviewMovesOn(need, acting, review);
+  const [moved, setMoved] = useState(moves);
+  if (!old && moved !== moves) {
+    setMoved(moves);
+  }
+  const reviews = need === 'choose' && (old ? moved : moves);
   // One that was closed before a Workflow was started has none, whatever its state is.
   const startsIn: Place = shown?.work_item.state === 'not_started' || !shown?.work_item.workflow ? 'main' : 'column';
   /** What became of what the person did in place. It stays there when what they used goes. */
@@ -138,6 +145,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
                   acting={acting}
                   answering={answering}
                   review={review}
+                  reviews={reviews}
                   readAgain={readAgain}
                 />
               )}
@@ -181,6 +189,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
               actions={actions}
               acting={acting}
               review={review}
+              reviews={reviews}
               readAgain={readAgain}
             />
             {became(acting, 'column')}

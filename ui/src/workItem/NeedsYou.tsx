@@ -29,6 +29,8 @@ type Props = {
   acting: Acting;
   answering: Answering;
   review: Reviewing;
+  /** Whether the panel offers a Review, and not the side column. */
+  reviews: boolean;
   /** Reads the page again. */
   readAgain: () => void;
 };
@@ -121,11 +123,10 @@ function Resume(props: Props) {
 }
 
 function Choose(props: Props) {
-  const { actions, acting, review } = props;
+  const { actions, acting, review, reviews } = props;
   const list = latest(actions);
   const declared = actionsFor('choose', acting);
   const told = actions.status === 'loaded' && !list?.unavailable;
-  const reviews = reviewMovesOn('choose', acting, review);
   let title = 'No action is possible now';
   if (told && declared.some(({ admissible }) => admissible)) {
     title = 'Choose how to go on';

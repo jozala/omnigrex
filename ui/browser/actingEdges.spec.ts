@@ -482,6 +482,55 @@ test.describe('until the page read what a person can do after the Work Item chan
     await expect(column(page).getByRole('textbox', { name: /polish/ })).toHaveValue('Mind the commas.');
   });
 
+  for (const { known, review } of [
+    { known: 'what it starts', review: { review_commit: commit, review_starts: starts } },
+    { known: 'that nobody can tell its commit', review: { review_unavailable: outage } },
+  ]) {
+    for (const { from, place, before, actions } of [
+      {
+        from: 'running',
+        place: column,
+        before: (list: Schemas['ActionList']) => running(list),
+        actions: [implement, close],
+      },
+      {
+        from: 'idle',
+        place: panel,
+        before: (list: Schemas['ActionList']) => idle(list),
+        actions: [{ ...implement, admissible: false, reason: early }, close],
+      },
+    ]) {
+      test(`"Give a Review" keeps its place and the focus, from ${from} to idle, with ${known}`, async ({
+        page,
+        events,
+      }) => {
+        const early = [{ ...implement, admissible: false, reason: 'a Stage runs.' }, close];
+        // One that was begun can be opened whatever is known.
+        await shows(page, before({ actions: early, review_commit: commit, review_starts: starts }));
+        await page.goto('/work-items/W-3');
+        await expect.poll(events.open).toBe(1);
+        await (await openReview(page)).getByRole('textbox', { name: 'Text' }).fill('Greet them.');
+        await page.keyboard.press('Escape');
+        const list = before({ actions: early, ...review });
+        await shows(page, { ...list, timeline: [...(list.timeline ?? []), said(20)] });
+        events.changed('W-3');
+        await expect(page.getByRole('region', { name: 'Timeline' })).toContainText('It reads well.');
+        await expect(main(page).getByText('Loading…')).toHaveCount(0);
+        const button = buttonOf(place(page), 'Give a Review');
+        await expect(button).toBeEnabled();
+        await button.focus();
+        const after = idle({ actions, ...review }, { timeline: [...drafted, said(20), said(21)] });
+        const letGo = await showsLate(page, after, 'actions', events.changed);
+        await expect(panel(page)).toContainText('Loading…');
+        await expect(button).toBeFocused();
+        letGo();
+        await expect(panel(page)).not.toContainText('Loading');
+        await expect(button).toBeFocused();
+        await expect(buttonOf(main(page), 'Give a Review')).toHaveCount(1);
+      });
+    }
+  }
+
   test('no Workflow starts', async ({ page, events }) => {
     const offered = (key: string) => [{ name: 'delivery', admissible: true, key }];
     await shows(page, { ...completed(), starts: offered('start-1') });
