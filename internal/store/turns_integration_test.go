@@ -80,7 +80,7 @@ func TestAgentTurnPreparationSerializesDuplicateDeliveryAndOneActiveTurn(t *test
 	if job.Kind != store.RunAgentTurnJobKind || job.MaxAttempts != 1 || job.AgentTurnID != allocated.ID || job.ExecutionEpoch != 1 {
 		t.Errorf("prepared turn job = %#v, want single-attempt RUN_AGENT_TURN identity", job)
 	}
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, allocated.ControlRevision, "runtime-a", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, allocated.ControlRevision, "runtime-a", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -116,15 +116,14 @@ func TestAgentTurnFenceRejectsStaleEpochOwnerAndControlRevision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
-	lease, err := claimAndAcquireFixtureAgentTurn(t, databases[0], pool, ctx, turn, "runtime-a", 2*time.Second, 1)
+	lease, err := claimAndAcquireFixtureAgentTurn(t, databases[0], pool, ctx, turn, "runtime-a", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
 	if err := databases[0].HeartbeatJob(ctx, lease.JobLease, time.Second); !errors.Is(err, store.ErrAgentTurnJobRequiresTurnFence) {
 		t.Errorf("HeartbeatJob() for Agent Turn execution error = %v, want ErrAgentTurnJobRequiresTurnFence", err)
 	}
-	time.Sleep(35 * time.Millisecond)
-	refreshed, err := databases[0].RefreshAgentTurnLease(ctx, lease, 10*time.Second)
+	refreshed, err := databases[0].RefreshAgentTurnLease(ctx, lease, time.Hour)
 	if err != nil {
 		t.Fatalf("RefreshAgentTurnLease() error = %v", err)
 	}
@@ -132,7 +131,7 @@ func TestAgentTurnFenceRejectsStaleEpochOwnerAndControlRevision(t *testing.T) {
 		!refreshed.JobLease.LeaseExpiresAt.Equal(refreshed.LeaseExpiresAt) {
 		t.Fatalf("RefreshAgentTurnLease() expiration = turn %v, job %v, original %v", refreshed.LeaseExpiresAt, refreshed.JobLease.LeaseExpiresAt, lease.LeaseExpiresAt)
 	}
-	time.Sleep(2100 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	if err := databases[0].ValidateTurnFence(ctx, lease); err != nil {
 		t.Fatalf("ValidateTurnFence() after heartbeat and original expiry error = %v", err)
 	}
@@ -166,7 +165,7 @@ func TestBoundTurnExecutionReadsUnderTheLiveEpochFence(t *testing.T) {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -208,7 +207,7 @@ func TestAgentTurnFenceOperationRejectsStaleAuthorityWithoutCallingOperation(t *
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +238,7 @@ func TestAgentTurnFenceOperationAllowsRunningTurnWhileSessionIsCreating(t *testi
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +266,7 @@ func TestExpiredAgentTurnRecoveryWaitsForFencedContainerCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", 80*time.Millisecond, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", 2*time.Second, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +286,10 @@ func TestExpiredAgentTurnRecoveryWaitsForFencedContainerCreation(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("fenced container creation did not start")
 	}
-	time.Sleep(100 * time.Millisecond)
+	// The fence locks the Turn, so its lease has to expire on the clock of the database.
+	if _, err := pool.Exec(ctx, `SELECT pg_sleep_until($1)`, lease.LeaseExpiresAt); err != nil {
+		t.Fatal(err)
+	}
 
 	recoveryResult := make(chan error, 1)
 	go func() {
@@ -320,7 +322,7 @@ func TestReadToolInvocationIsRecordedUnderTheLiveEpochFence(t *testing.T) {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -358,7 +360,7 @@ func TestAgentSessionPromptFenceValidatesPersistedRuntimeIdentityAndTurnLease(t 
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -420,7 +422,7 @@ func TestAgentTurnFenceAllowsCreatingSessionPreparation(t *testing.T) {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() for creating Session error = %v", err)
 	}
@@ -440,7 +442,7 @@ func TestAgentTurnMutationAdmissionCloseSerializesWithReservation(t *testing.T) 
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -491,7 +493,7 @@ func TestAgentTurnMutationOperationIDIsScopedToLineage(t *testing.T) {
 			t.Fatalf("PrepareAgentTurn(%s) error = %v", owner, err)
 		}
 		job := agentTurnExecutionJob(t, pool, ctx, turn)
-		lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, owner, time.Second, 2)
+		lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, owner, time.Minute, 2)
 		if err != nil {
 			t.Fatalf("ClaimAndAcquireAgentTurn(%s) error = %v", owner, err)
 		}
@@ -643,7 +645,7 @@ func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) 
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", 2*time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -668,7 +670,7 @@ func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ReserveMutation() for unstarted operation error = %v", err)
 	}
-	time.Sleep(2100 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	if reclaimed, err := databases[0].ClaimJobKind(ctx, store.AgentTurnQueue, store.RunAgentTurnJobKind, "replacement", time.Second); err != nil || reclaimed != nil {
 		t.Errorf("ClaimJobKind() for expired Agent Turn job = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
@@ -872,7 +874,7 @@ FROM agent_turns WHERE id = $1`, turn.ID).Scan(
 		t.Fatalf("PrepareAgentTurn() in another Workflow after slot release error = %v", err)
 	}
 	otherJob := agentTurnExecutionJob(t, pool, ctx, otherTurn)
-	if _, err := acquireFixtureAgentTurn(t, database, pool, ctx, otherJob, otherTurn.ControlRevision, "runtime-after-handoff", time.Second, 1); err != nil {
+	if _, err := acquireFixtureAgentTurn(t, database, pool, ctx, otherJob, otherTurn.ControlRevision, "runtime-after-handoff", time.Minute, 1); err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() in another Workflow after slot release error = %v", err)
 	}
 }
@@ -1254,11 +1256,11 @@ func TestAgentTurnExpiredOwnershipRequiresRecoveryAndNewEpoch(t *testing.T) {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime-a", 70*time.Millisecond, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime-a", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	if replacement, acquired, err := databases[0].ClaimAndAcquireAgentTurn(ctx, "runtime-b", time.Second, 1); err != nil || acquired || replacement.ID != "" {
 		t.Errorf("ClaimAndAcquireAgentTurn() for leased epoch = (%#v, %t, %v), want no work", replacement, acquired, err)
 	}
@@ -1330,7 +1332,7 @@ func TestRecoverExpiredAgentTurnAcceptsPostAdmissionCloseStatuses(t *testing.T) 
 				t.Fatal(err)
 			}
 			job := agentTurnExecutionJob(t, pool, ctx, turn)
-			lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "runtime-post-close", 2*time.Second, 1)
+			lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "runtime-post-close", time.Minute, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1366,7 +1368,7 @@ func TestRecoverExpiredAgentTurnAcceptsPostAdmissionCloseStatuses(t *testing.T) 
 				t.Fatal(err)
 			}
 
-			time.Sleep(2100 * time.Millisecond)
+			passTime(t, pool, ctx, time.Minute)
 			recovery, err := database.RecoverExpiredAgentTurn(ctx, turn.ID, turn.ExecutionEpoch)
 			if err != nil {
 				t.Fatalf("RecoverExpiredAgentTurn() after CloseMutationAdmission() error = %v", err)
@@ -1391,7 +1393,7 @@ func TestAgentTurnMutationLifecycleAllowsFinalizationAfterTerminalStates(t *test
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -1451,7 +1453,7 @@ func TestSuccessfulSubmitReviewBindsReviewerActorWithCompareOrSet(t *testing.T) 
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "review-runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "review-runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -1508,7 +1510,7 @@ func TestAgentTurnUnknownMutationCanBeginReconciliation(t *testing.T) {
 		t.Fatalf("PrepareAgentTurn() error = %v", err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatalf("ClaimAndAcquireAgentTurn() error = %v", err)
 	}
@@ -1567,7 +1569,7 @@ func TestAgentTurnPreparationAndAcquisitionRejectInactiveHierarchy(t *testing.T)
 	if _, err := pool.Exec(ctx, `UPDATE agent_sessions SET status = 'RETAINED', retained_at = clock_timestamp() WHERE id = $1`, fixture.sessionID); err != nil {
 		t.Fatalf("retain Session: %v", err)
 	}
-	if _, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1); !errors.Is(err, store.ErrAgentTurnHierarchyInactive) {
+	if _, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1); !errors.Is(err, store.ErrAgentTurnHierarchyInactive) {
 		t.Errorf("ClaimAndAcquireAgentTurn() for a retained Session error = %v, want ErrAgentTurnHierarchyInactive", err)
 	}
 }

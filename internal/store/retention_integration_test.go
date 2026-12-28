@@ -34,7 +34,7 @@ func TestParticipantRetentionRetainsOwnerHierarchyAndCollects(t *testing.T) {
 	secondParticipantID, secondSessionID := addOwnerParticipant(t, pool, fixture, 2101)
 	neighbor := seedAgentSession(t, pool, 2102)
 
-	deadline := time.Now().UTC().Add(400 * time.Millisecond)
+	deadline := time.Now().UTC().Add(time.Hour)
 	scheduleRetention(t, database, ctx, fixture.owner, "retention-2101", deadline)
 	if err := database.ScheduleParticipantRetention(ctx, fixture.owner, "retention-2101", deadline); err != nil {
 		t.Fatalf("replayed ScheduleParticipantRetention() error = %v", err)
@@ -60,7 +60,7 @@ func TestParticipantRetentionRetainsOwnerHierarchyAndCollects(t *testing.T) {
 	if job, claimed, err := database.ParticipantCollections().ClaimCollection(ctx, "early-collector", time.Minute); err != nil || claimed {
 		t.Fatalf("ClaimCollection() before the deadline = (%v, %t, %v), want nothing due", job, claimed, err)
 	}
-	time.Sleep(time.Until(deadline) + 50*time.Millisecond)
+	passTime(t, pool, ctx, time.Hour)
 	job := claimCollection(t, database, ctx, "collector")
 	targets, err := job.Authorize(ctx)
 	if err != nil {

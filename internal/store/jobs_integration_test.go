@@ -110,15 +110,15 @@ func TestClaimJobKindOnlyReclaimsMatchingExpiredKinds(t *testing.T) {
 			Queue: "workflow", Kind: kind, Payload: json.RawMessage(`{}`), MaxAttempts: 2, IdempotencyKey: "expired-" + kind,
 		})
 	}
-	first, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "dead-target", 50*time.Millisecond)
+	first, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "dead-target", time.Minute)
 	if err != nil || first == nil {
 		t.Fatalf("ClaimJobKind(TARGET_ACTION) = (%#v, %v)", first, err)
 	}
-	other, err := database[0].ClaimJobKind(ctx, "workflow", "OTHER_ACTION", "dead-other", 50*time.Millisecond)
+	other, err := database[0].ClaimJobKind(ctx, "workflow", "OTHER_ACTION", "dead-other", time.Minute)
 	if err != nil || other == nil {
 		t.Fatalf("ClaimJobKind(OTHER_ACTION) = (%#v, %v)", other, err)
 	}
-	time.Sleep(75 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 
 	reclaimed, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "replacement", time.Minute)
 	if err != nil || reclaimed == nil || reclaimed.ID != first.ID || reclaimed.Attempt != 2 {
@@ -172,11 +172,11 @@ func TestJobExpiredWorkerIsRecoveredAndFenced(t *testing.T) {
 	insertJob(t, pool, ctx, jobSeed{
 		Queue: "recovery", Kind: "TEST", Payload: json.RawMessage(`{}`), MaxAttempts: 2, IdempotencyKey: "killed-worker",
 	})
-	deadWorker, err := database[0].ClaimJobKind(ctx, "recovery", "TEST", "dead-worker", 60*time.Millisecond)
+	deadWorker, err := database[0].ClaimJobKind(ctx, "recovery", "TEST", "dead-worker", time.Minute)
 	if err != nil || deadWorker == nil {
 		t.Fatalf("first ClaimJobKind() = (%#v, %v), want lease", deadWorker, err)
 	}
-	time.Sleep(90 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	recovered, err := database[0].ClaimJobKind(ctx, "recovery", "TEST", "replacement", time.Minute)
 	if err != nil || recovered == nil {
 		t.Fatalf("recovery ClaimJobKind() = (%#v, %v), want lease", recovered, err)
@@ -207,11 +207,11 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	if err := database[0].HeartbeatJob(ctx, *lease, time.Hour); err != nil {
 		t.Fatalf("HeartbeatJob() error = %v", err)
 	}
-	passLeaseTime(t, pool, ctx, 2*time.Minute)
+	passTime(t, pool, ctx, 2*time.Minute)
 	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Minute); err != nil || reclaimed != nil {
 		t.Errorf("ClaimJobKind() during renewed lease = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
-	passLeaseTime(t, pool, ctx, time.Hour)
+	passTime(t, pool, ctx, time.Hour)
 	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Minute); err != nil || reclaimed != nil {
 		t.Fatalf("ClaimJobKind() after final expiry = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
@@ -224,13 +224,26 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	}
 }
 
-// passLeaseTime makes elapsed pass for every lease in the database of the test, so that no
-// test waits for a lease to expire or depends on how fast it runs.
-func passLeaseTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, elapsed time.Duration) {
+// passTime makes elapsed pass for every lease, retry, and retention deadline in the
+// database of the test, so that no test waits for one or depends on how fast it runs.
+func passTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, elapsed time.Duration) {
 	t.Helper()
-	for _, table := range []string{"jobs", "job_attempts", "agent_turns", "agent_turn_slots", "webhook_deliveries"} {
-		if _, err := pool.Exec(ctx, `UPDATE `+table+` SET lease_expires_at = lease_expires_at - $1 * interval '1 second'`, elapsed.Seconds()); err != nil {
-			t.Fatalf("pass the time of the leases in %s: %v", table, err)
+	const passed = " - $1 * interval '1 second'"
+	for _, statement := range []string{
+		`UPDATE jobs SET available_at = available_at` + passed + `, lease_expires_at = lease_expires_at` + passed,
+		`UPDATE job_attempts SET lease_expires_at = lease_expires_at` + passed,
+		`UPDATE agent_turns SET lease_expires_at = lease_expires_at` + passed,
+		`UPDATE agent_turn_slots SET lease_expires_at = lease_expires_at` + passed,
+		`UPDATE webhook_deliveries SET retry_at = retry_at` + passed + `, lease_expires_at = lease_expires_at` + passed,
+		// The collection Job keeps a copy of the deadline.
+		`WITH generation AS (
+    UPDATE participant_retention_generations SET retention_deadline = retention_deadline` + passed + `
+    RETURNING collection_job_id, retention_deadline)
+UPDATE jobs SET payload = jsonb_set(payload, '{retain_until}', to_jsonb(generation.retention_deadline))
+FROM generation WHERE jobs.id = generation.collection_job_id`,
+	} {
+		if _, err := pool.Exec(ctx, statement, elapsed.Seconds()); err != nil {
+			t.Fatalf("pass the time of the test: %v\n%s", err, statement)
 		}
 	}
 }

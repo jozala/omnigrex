@@ -153,7 +153,7 @@ func TestWebhookFailureAcknowledgementKeepsTransientFailureRetryableAfterDelay(t
 	deliveryID := uuid.NewString()
 	insertWebhook(t, inbox, ctx, deliveryID)
 	claim := claimWebhook(t, inbox, ctx, "transient-processor")
-	if err := inbox.AcknowledgeFailure(ctx, claim.DeliveryID, claim.ClaimToken, claim.AttemptCount, errors.New("temporarily unavailable"), true, 300*time.Millisecond); err != nil {
+	if err := inbox.AcknowledgeFailure(ctx, claim.DeliveryID, claim.ClaimToken, claim.AttemptCount, errors.New("temporarily unavailable"), true, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if status, lastError := webhookStatus(t, pool, ctx, deliveryID); status != "PENDING" || lastError != "temporarily unavailable" {
@@ -162,7 +162,7 @@ func TestWebhookFailureAcknowledgementKeepsTransientFailureRetryableAfterDelay(t
 	if early, err := inbox.ClaimDelivery(ctx, "transient-processor", time.Minute); err != nil || early != nil {
 		t.Fatalf("ClaimDelivery() before the retry delay = (%#v, %v), want nothing", early, err)
 	}
-	time.Sleep(350 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	if retried := claimWebhook(t, inbox, ctx, "transient-processor"); retried.DeliveryID != deliveryID || retried.AttemptCount != 2 {
 		t.Fatalf("retried claim = %#v", retried)
 	}

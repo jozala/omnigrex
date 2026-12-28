@@ -24,7 +24,7 @@ func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmen
 	defer cancel()
 
 	observedAt := time.Now().UTC()
-	retainUntil := observedAt.Add(500 * time.Millisecond)
+	retainUntil := observedAt.Add(time.Hour)
 	scheduleRetention(t, databases[0], ctx, fixture.owner, "worker-deadline-retention", retainUntil)
 	cleaner := &integrationRetentionCleaner{}
 	worker := newIntegrationRetentionWorker(t, databases[0], cleaner, "deadline-worker")
@@ -36,7 +36,7 @@ func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmen
 	if len(cleaner.callsSnapshot()) != 0 {
 		t.Fatalf("cleanup before deadline = %#v", cleaner.callsSnapshot())
 	}
-	time.Sleep(time.Until(retainUntil) + 100*time.Millisecond)
+	passTime(t, pool, ctx, time.Hour)
 	processed, err = worker.ProcessNext(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessNext() after deadline = (%t, %v), want collection", processed, err)
@@ -328,7 +328,7 @@ func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	crashed, claimed, err := databases[0].ParticipantCollections().ClaimCollection(ctx, "crashed-final-attempt", 50*time.Millisecond)
+	crashed, claimed, err := databases[0].ParticipantCollections().ClaimCollection(ctx, "crashed-final-attempt", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("claim final attempt = (%v, %t, %v)", crashed, claimed, err)
 	}
@@ -342,12 +342,12 @@ func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t
 	if len(authorized) == 0 {
 		t.Fatal("final attempt had no authorized cleanup targets")
 	}
-	time.Sleep(75 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	replacement := newIntegrationRetentionWorker(t, databases[0], cleaner, "final-crash-replacement")
 	if processed, err := replacement.ProcessNext(ctx); err != nil || processed {
 		t.Fatalf("expired final-attempt reclaim = (%t, %v), want delayed continuation", processed, err)
 	}
-	time.Sleep(irrevocableRetryWait)
+	passTime(t, pool, ctx, time.Minute)
 	if processed, err := replacement.ProcessNext(ctx); err != nil || !processed {
 		t.Fatalf("post-crash continuation = (%t, %v)", processed, err)
 	}
@@ -393,8 +393,6 @@ type integrationRetentionCleaner struct {
 	results   []error
 	alwaysErr error
 }
-
-const irrevocableRetryWait = 1100 * time.Millisecond
 
 func (cleaner *integrationRetentionCleaner) CollectParticipant(_ context.Context, assignmentID string) error {
 	path := "assignment-" + assignmentID + "/runtime-state"

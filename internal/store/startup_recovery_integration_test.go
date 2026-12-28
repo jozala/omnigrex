@@ -36,7 +36,7 @@ func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) 
 	assertRuntimeDisposition(t, databases[0], ctx, identity, store.AgentTurnRuntimeActive)
 
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +516,7 @@ func TestStartupRecoveryExactCallsAreIdempotentAcrossStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Second, 1); err != nil {
+	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Minute, 1); err != nil {
 		t.Fatal(err)
 	}
 	expireAgentTurnExecution(t, pool, ctx, job.ID, turn.ID)
@@ -580,7 +580,7 @@ func TestStartupRecoveryRejectsGenericRunAgentTurnReclaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Second, 1); err != nil {
+	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Minute, 1); err != nil {
 		t.Fatal(err)
 	}
 	expireAgentTurnExecution(t, pool, ctx, job.ID, turn.ID)

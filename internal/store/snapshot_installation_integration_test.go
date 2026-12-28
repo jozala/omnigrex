@@ -75,7 +75,7 @@ func TestSnapshotInstallationKeepsHeartbeatsLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,11 +122,11 @@ func TestSnapshotInstallationKeepsHeartbeatsLive(t *testing.T) {
 	<-entered
 	heartbeatCtx, stop := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer stop()
-	refreshed, err := databases[1].RefreshAgentTurnLease(heartbeatCtx, lease, 3*time.Second)
+	refreshed, err := databases[1].RefreshAgentTurnLease(heartbeatCtx, lease, time.Hour)
 	if err != nil {
 		t.Fatalf("heartbeat blocked during installation: %v", err)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	if err := databases[1].ValidateTurnFence(ctx, refreshed); err != nil {
 		t.Fatal("slow installation lost authority", err)
 	}
