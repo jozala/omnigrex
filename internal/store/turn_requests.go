@@ -260,6 +260,27 @@ WHERE id = $1 AND cancellation_requested_at IS NULL`, requestID); err != nil {
 	return turnexecution.TurnCancellation{RequestID: requestID, AgentTurnID: turnID}, nil
 }
 
+// Queued implements turnexecution.TurnRequests.
+func (requests *turnRequests) Queued(ctx context.Context, requestIDs []string) (map[string]bool, error) {
+	rows, err := requests.store.pool.Query(ctx, `
+SELECT request.id
+FROM agent_turn_requests AS request
+JOIN agent_turns AS turn ON turn.id = request.agent_turn_id
+WHERE request.id = ANY($1) AND turn.status = 'QUEUED'`, requestIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read the queued Turn requests: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read the queued Turn requests: %w", err)
+	}
+	queued := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		queued[id] = true
+	}
+	return queued, nil
+}
+
 // publishUnclaimedCancellationTx publishes the cancelled result of a Turn
 // whose execution job is still unclaimed. The hierarchy is locked before the
 // job, which is skipped when a concurrent claim holds it: that execution then

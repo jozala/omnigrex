@@ -122,6 +122,11 @@ func (ports unusedPorts) Cancel(context.Context, string) (turnexecution.TurnCanc
 	return turnexecution.TurnCancellation{}, errUnusedPort
 }
 
+func (ports unusedPorts) Queued(context.Context, []string) (map[string]bool, error) {
+	ports.t.Error(errUnusedPort)
+	return nil, errUnusedPort
+}
+
 func (ports unusedPorts) ClaimResult(context.Context, turnexecution.ResultRoute, string, time.Duration) (turnexecution.ResultDelivery, bool, error) {
 	ports.t.Error(errUnusedPort)
 	return nil, false, errUnusedPort
