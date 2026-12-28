@@ -1,6 +1,6 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { answer, expect, type Schemas } from './api';
-import { expectWaiting } from './appShell';
+import { expectWaiting, navigation } from './appShell';
 import { readsOf, test } from './events';
 
 // What the count in the navigation and the rest of the page do to each other when reads fail (slice D1 of the redesign).
@@ -68,6 +68,69 @@ for (const { path, shown } of [
     expect(events.asked()).toBe(1);
   });
 }
+
+/** Holds back the next read of all that wait. The returned function has it fail. */
+async function holdAll(page: Page): Promise<() => Promise<void>> {
+  const held = Promise.withResolvers<Route>();
+  let first = true;
+  await page.route('**/api/inbox', (route) => {
+    if (!first) {
+      return route.fallback();
+    }
+    first = false;
+    held.resolve(route);
+  });
+  return async () => (await held.promise).fulfill({ status: 500, json: { error: 'It failed.' } });
+}
+
+test('a read of the whole inbox that fails after the filter was switched on leaves the event stream alone', async ({
+  page,
+  events,
+}) => {
+  await page.clock.install();
+  await answer(page, everything);
+  const fail = await holdAll(page);
+  await page.goto('/inbox');
+  await expect.poll(events.open).toBe(1);
+  await page.getByRole('checkbox', { name: /involving me/i }).check();
+  await expect(page.getByRole('main')).toContainText('1 Work Item waits');
+
+  await fail();
+  // The number comes with the next read, which follows the failure.
+  await expect
+    .poll(
+      async () => {
+        await page.clock.runFor(1000);
+        return navigation(page).getByText('2 waiting').count();
+      },
+      { intervals: [100] },
+    )
+    .toBe(1);
+  await expect(page.getByRole('main')).toContainText('1 Work Item waits');
+  await expect(behind(page)).toHaveCount(0);
+  expect(events.asked()).toBe(1);
+});
+
+test('a count under way that fails after the filter was switched off says nothing of the inbox', async ({
+  page,
+  events,
+}) => {
+  await page.clock.install();
+  await answer(page, everything);
+  const fail = await holdAll(page);
+  await page.goto('/inbox?involving_me=true');
+  await expect(page.getByRole('main')).toContainText('1 Work Item waits');
+  await expect.poll(events.open).toBe(1);
+  await page.getByRole('checkbox', { name: /involving me/i }).uncheck();
+  // The page reads anew in place of what is under way.
+  await expect(page.getByRole('main')).toContainText('2 Work Items wait');
+
+  await fail();
+  await page.clock.runFor(10_000);
+  await expect(page.getByRole('main')).toContainText('2 Work Items wait');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(events.asked()).toBe(1);
+});
 
 test('an inbox that cannot be read begins the stream again, and says that it does not update', async ({
   page,

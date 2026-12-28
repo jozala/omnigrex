@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { RunningTurn } from '../api/client';
 import { type Answer, type Loaded, useLoaded } from '../useLoaded';
 import { Pacer } from './pacer';
@@ -44,6 +44,12 @@ export function useCurrent<Data>(
     };
   }, [pacer, of]);
 
+  // It can change while a read is on its way, and what counts is what the page is about when that ends.
+  const asideNow = useRef(aside);
+  useEffect(() => {
+    asideNow.current = aside;
+  }, [aside]);
+
   const loadPaced =
     load &&
     (async (signal: AbortSignal) => {
@@ -56,12 +62,12 @@ export function useCurrent<Data>(
         return answer;
       } finally {
         if (!signal.aborted) {
-          if (aside && !answered) {
+          if (asideNow.current && !answered) {
             pacer.failed();
           } else {
             pacer.settled();
           }
-          if (!aside) {
+          if (!asideNow.current) {
             stream.read(answered);
           }
         }
