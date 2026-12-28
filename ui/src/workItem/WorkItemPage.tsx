@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { api, type WorkItemPage as Page, type TimelineEntryKind } from '../api/client';
 import { finger } from '../components/links';
 import { Decided } from '../Decided';
@@ -8,7 +8,7 @@ import { Description } from '../starting/Description';
 import { MirroredTo, MirrorFailures } from '../starting/Mirroring';
 import { StartWorkflow, useStart } from '../starting/StartWorkflow';
 import { WorkItemUsage } from '../usage/WorkItemUsage';
-import { type Loaded, latest, useLoaded } from '../useLoaded';
+import { type Answer, type Loaded, latest, useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import type { Decision } from '../writes';
 import { Facts } from './Facts';
@@ -39,19 +39,33 @@ export function WorkItemPage({ reference }: { reference: string }) {
   });
   const shown = latest(page);
   const possible = usePossible(page, version);
-  const actions = useLoaded(
+  const stands = standing(shown);
+  const [first, setFirst] = useState(stands);
+  if (first === undefined && stands !== undefined) {
+    setFirst(stands);
+  }
+  const listed = useLoaded(
     reference,
-    (signal) => api.GET('/api/work-items/{reference}/actions', { params, signal }),
+    (signal) => readAt(stands, api.GET('/api/work-items/{reference}/actions', { params, signal })),
     possible,
   );
   const starts = useLoaded(
     reference,
-    (signal) => api.GET('/api/work-items/{reference}/workflows', { params, signal }),
+    (signal) => readAt(stands, api.GET('/api/work-items/{reference}/workflows', { params, signal })),
     possible,
   );
+  // The first read goes beside that of the page.
+  const isOld = (last?: { stands?: string }) => last !== undefined && (last.stands ?? first) !== stands;
+  const old = isOld(latest(listed));
+  // What a person could do before the Work Item changed says nothing about now, so it is as if it was not there yet.
+  const actions: typeof listed = !old
+    ? listed
+    : listed.status === 'failed'
+      ? { ...listed, last: undefined }
+      : { status: 'loading' };
   const title = shown?.work_item.title ?? '';
   useTitle(`${reference} ${title}`.trim());
-  const parts = shown === undefined ? 0 : 1 + [actions, starts].filter(({ status }) => status !== 'loading').length;
+  const parts = shown === undefined ? 0 : 1 + [listed, starts].filter(({ status }) => status !== 'loading').length;
   // The browser looks for the entry of the address before the page has it, so it has to go there again: once the entry is
   // there, and once the actions and the Workflows above it are, which can wait for the Code Host.
   const arrived = useRef<{ scrolled: number; focused: Element | null }>(undefined);
@@ -73,9 +87,9 @@ export function WorkItemPage({ reference }: { reference: string }) {
 
   // What a person can do goes from the panel to the side column and back when the page updates, so what they wrote, and
   // what became of it, is here.
-  const acting = useActing(shown, actions, readAgain);
+  const acting = useActing(shown, listed, old, readAgain);
   const answering = useAnswers(reference, readAgain);
-  const review = useReview(shown?.work_item, actions, readAgain);
+  const review = useReview(shown?.work_item, listed, old, readAgain);
   const starting = useStart(reference, readAgain);
   const need = shown && needOf(shown);
   // One that was closed before a Workflow was started has none, whatever its state is.
@@ -110,7 +124,7 @@ export function WorkItemPage({ reference }: { reference: string }) {
           again={shown && readAgain}
         />
       )}
-      {shown && <ReviewDialog workItem={shown.work_item} actions={actions} review={review} />}
+      {shown && <ReviewDialog workItem={shown.work_item} actions={listed} review={review} />}
       {shown && (
         <div className="grid min-w-0 gap-x-12 gap-y-8 @4xl/page:grid-cols-[minmax(0,1fr)_16rem]">
           <div className="grid min-w-0 content-start gap-8">
@@ -129,7 +143,14 @@ export function WorkItemPage({ reference }: { reference: string }) {
                 />
               )}
               {startsIn === 'main' && (
-                <StartWorkflow starts={starts} starting={starting} place="main" readAgain={readAgain} />
+                <StartWorkflow
+                  workItem={shown.work_item}
+                  starts={starts}
+                  old={isOld(latest(starts))}
+                  starting={starting}
+                  place="main"
+                  readAgain={readAgain}
+                />
               )}
               {became(acting, 'main')}
               {became(answering, 'main')}
@@ -166,7 +187,14 @@ export function WorkItemPage({ reference }: { reference: string }) {
             {became(acting, 'column')}
             {became(reviewed, 'column')}
             {startsIn === 'column' && (
-              <StartWorkflow starts={starts} starting={starting} place="column" readAgain={readAgain} />
+              <StartWorkflow
+                workItem={shown.work_item}
+                starts={starts}
+                old={isOld(latest(starts))}
+                starting={starting}
+                place="column"
+                readAgain={readAgain}
+              />
             )}
             {became(starting, 'column')}
           </aside>
@@ -174,6 +202,12 @@ export function WorkItemPage({ reference }: { reference: string }) {
       )}
     </div>
   );
+}
+
+/** What answer has, with the standing of the page when it was asked for. */
+async function readAt<Data extends object>(stands: string | undefined, answer: Promise<Answer<Data>>) {
+  const { data, ...rest } = await answer;
+  return { ...rest, data: data && { ...data, stands } };
 }
 
 /**

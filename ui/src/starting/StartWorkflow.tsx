@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { api, type WorkflowStartList } from '../api/client';
+import { api, type WorkflowStartList, type WorkItem } from '../api/client';
 import { labelLook } from '../components/TextField';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
@@ -43,8 +43,14 @@ export function useStart(reference: string, readAgain: () => void) {
   return { sending, decision, place, chosen, choose, start };
 }
 
+/** The states in which a Workflow can start after the first one. */
+const ended: WorkItem['state'][] = ['completed', 'human_handoff', 'cancelled', 'dormant'];
+
 type Props = {
+  workItem: WorkItem;
   starts: Loaded<WorkflowStartList>;
+  /** Whether starts is from before the Work Item changed. */
+  old: boolean;
   starting: Starting;
   place: Place;
   /** Reads the page again. */
@@ -53,12 +59,14 @@ type Props = {
 
 /**
  * Starts a Workflow on the Work Item (UI-Q28). Before the first one, it is what a person comes for, so it also says why that
- * is not possible now (UI-Q12). Later it stands in the side column, and only while one can start (RD-14).
+ * is not possible now (UI-Q12). Later it stands in the side column, and only while one can start (RD-14), or could if the
+ * Workflows were read.
  */
-export function StartWorkflow({ starts, starting, place, readAgain }: Props) {
+export function StartWorkflow({ workItem, starts, old, starting, place, readAgain }: Props) {
   const list = latest(starts);
   const possible = list?.workflows.some(({ admissible }) => admissible);
-  if (place === 'column' && !possible && !list?.unreadable && starts.status !== 'failed') {
+  const known = starts.status !== 'failed' && !list?.unreadable;
+  if (place === 'column' && (workItem.merged || !ended.includes(workItem.state) || (known && !possible))) {
     return null;
   }
   return (
@@ -72,7 +80,7 @@ export function StartWorkflow({ starts, starting, place, readAgain }: Props) {
       )}
       {list?.unreadable && <Unreadable reason={list.unreadable} />}
       {list && !list.unreadable && (place === 'main' || possible) && (
-        <Starts list={list} starting={starting} place={place} />
+        <Starts list={list} old={old} starting={starting} place={place} />
       )}
     </section>
   );
@@ -80,9 +88,10 @@ export function StartWorkflow({ starts, starting, place, readAgain }: Props) {
 
 function Starts({
   list: { workflows },
+  old,
   starting,
   place,
-}: Pick<Props, 'starting' | 'place'> & { list: WorkflowStartList }) {
+}: Pick<Props, 'old' | 'starting' | 'place'> & { list: WorkflowStartList }) {
   const id = useId();
   if (workflows.length === 0) {
     return <p className="text-muted-foreground">The repository has no Workflow that a person may start.</p>;
@@ -96,7 +105,7 @@ function Starts({
       className="grid max-w-md min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2 gap-y-2.5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (start?.admissible) {
+        if (start?.admissible && !old) {
           starting.start(start.name, start.key, place);
         }
       }}
@@ -115,10 +124,10 @@ function Starts({
           ))}
         </NativeSelect>
       </div>
-      <Button type="submit" disabled={!start?.admissible}>
+      <Button type="submit" disabled={!start?.admissible || old} focusableWhenDisabled={old}>
         Start
       </Button>
-      {[...reasons].map((reason) => reason && <Reason key={reason} text={reason} className="col-span-full" />)}
+      {!old && [...reasons].map((reason) => reason && <Reason key={reason} text={reason} className="col-span-full" />)}
     </form>
   );
 }

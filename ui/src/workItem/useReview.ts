@@ -14,6 +14,8 @@ export type LineComment = { id: number; path: string; line: string; text: string
  * by the button that names it.
  */
 type Draft = {
+  /** Whether the person wrote or chose something in it, and not only the page a verdict. */
+  begun: boolean;
   verdict?: Review['verdict'];
   text: string;
   comments: LineComment[];
@@ -22,7 +24,7 @@ type Draft = {
   offered?: { commit?: string };
 };
 
-const empty: Draft = { text: '', comments: [] };
+const empty: Draft = { begun: false, text: '', comments: [] };
 
 /** What the person wrote, which is the same when the page only learned of another commit. */
 const written = ({ verdict, text, comments }: Draft) => JSON.stringify([verdict, text, comments]);
@@ -34,7 +36,13 @@ export type Reviewing = ReturnType<typeof useReview>;
  * Proposal goes, and is of the commit that they saw then: after a new commit, Omnigrex refuses it, and the button to submit
  * it names the new one, so that the person decides.
  */
-export function useReview(workItem: WorkItem | undefined, actions: Loaded<ActionList>, readAgain: () => void) {
+export function useReview(
+  workItem: WorkItem | undefined,
+  actions: Loaded<ActionList>,
+  /** Whether actions is from before the Work Item changed. */
+  old: boolean,
+  readAgain: () => void,
+) {
   const { sending, submit } = useWrites();
   const [{ draft, open }, setShown] = useState({ draft: empty, open: false });
   // Where the person opened the dialog, and what became of the Review that they sent since.
@@ -49,18 +57,18 @@ export function useReview(workItem: WorkItem | undefined, actions: Loaded<Action
     setDraft((now) => ({ ...now, refused: undefined, offered: commit === now.commit ? undefined : { commit } }));
   }
   const change = (changed: Partial<Draft>) =>
-    setDraft((before) => ({ ...before, commit: before === empty ? commit : before.commit, ...changed }));
+    setDraft((before) => ({ ...before, begun: true, commit: before.begun ? before.commit : commit, ...changed }));
 
   async function give() {
     const { verdict, text, comments } = draft;
-    const { commit } = draft.offered ?? draft;
+    const { commit: judged } = draft.offered ?? (draft.begun ? draft : { commit });
     if (workItem === undefined || verdict === undefined) {
       return;
     }
     const body: ReviewSubmission = {
       verdict,
       text,
-      ...(commit && { commit }),
+      ...(judged && { commit: judged }),
       comments: comments.map(({ path, line, text }) => {
         return { path: path.trim(), start_line: Number(line), line: Number(line), side: 'after', text };
       }),
@@ -80,14 +88,15 @@ export function useReview(workItem: WorkItem | undefined, actions: Loaded<Action
     setShown((now) =>
       decided.status === 'accepted' && written(now.draft) === written(draft)
         ? { draft: empty, open: false }
-        : { ...now, draft: { ...now.draft, commit, refused, offered: undefined } },
+        : { ...now, draft: { ...now.draft, begun: true, commit: judged, refused, offered: undefined } },
     );
     if (decided.status !== 'failed') {
       readAgain();
     }
   }
 
-  const begun = draft !== empty;
+  const { begun } = draft;
+  const against = reasonAgainst(actions);
   return {
     sending,
     decision: sending ? undefined : decision,
@@ -99,15 +108,18 @@ export function useReview(workItem: WorkItem | undefined, actions: Loaded<Action
     /** Whether the page shows how to give one: not while nobody works on what it says, unless the person began it. */
     offered: begun || (workItem?.state !== 'closed' && (commit !== undefined || unavailable !== undefined)),
     /** Whether a Review would do something now. */
-    starts: commit !== undefined && !!list?.review_starts?.some(({ reason }) => !reason),
+    starts: !old && commit !== undefined && !!list?.review_starts?.some(({ reason }) => !reason),
+    /** Whether nobody can tell that now, though the Workflow can be read. */
+    unknown: !old && unavailable !== undefined && !list?.unavailable,
     /** Why none can be given now. */
-    hindered: reasonAgainst(actions),
+    hindered: against && old ? loading : against,
     show: (from: Place, verdict?: Review['verdict']) => {
       setPlace(from);
       setDecision(undefined);
       setShown((before) => ({ ...before, open: true }));
       if (verdict) {
-        change({ verdict });
+        // Before the person did something, that is no draft.
+        setDraft((before) => ({ ...before, verdict }));
       }
     },
     close: () => setShown((before) => ({ ...before, open: false })),
@@ -118,9 +130,11 @@ export function useReview(workItem: WorkItem | undefined, actions: Loaded<Action
   };
 }
 
+const loading = 'What you can do is still loading.';
+
 function reasonAgainst(actions: Loaded<ActionList>): string | undefined {
   if (actions.status === 'loading') {
-    return 'What you can do is still loading.';
+    return loading;
   }
   const list = latest(actions);
   if (list === undefined) {

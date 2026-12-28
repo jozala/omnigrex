@@ -50,26 +50,28 @@ export function NeedsYou({ need, ...props }: Props & { need: Need }) {
 }
 
 /** The actions that the panel has, which are not in the side column. */
-export function actionsFor(need: Need | undefined, offered: Action[]): Action[] {
-  switch (need) {
-    case 'resume':
-      return offered.filter(({ kind }) => kind === 'resume');
-    case 'close':
-      return offered.filter(({ kind, admissible }) => kind === 'close' && admissible);
-    case 'choose': {
-      const declared = offered.filter(({ kind }) => kind === 'declared');
-      const possible = declared.filter(({ admissible }) => admissible);
-      // When none is possible, the panel tells why.
-      return possible.length > 0 ? possible : declared;
-    }
-    default:
-      return [];
+export function actionsFor(need: Need | undefined, acting: Acting): Action[] {
+  const asked = acting.offered.filter((action) => asksFor(need, action));
+  if (acting.old) {
+    // Only what the person uses stays until it is known again.
+    return asked.filter((action) => acting.draftOf(action).open || acting.draftOf(action).text !== '');
   }
+  const possible = asked.filter(({ admissible }) => admissible);
+  // When none is possible, the panel tells why.
+  return need === 'close' || (need === 'choose' && possible.length > 0) ? possible : asked;
 }
 
-/** Whether the panel offers a Review, since it is the only thing that moves the work on. */
+/** Whether action is one of those that the panel has for need. */
+export const asksFor = (need: Need | undefined, { kind }: Action): boolean =>
+  (need === 'resume' && kind === 'resume') ||
+  (need === 'choose' && kind === 'declared') ||
+  (need === 'close' && kind === 'close');
+
+/** Whether the panel offers a Review, since it is the only thing that moves the work on, or nobody can tell whether it is. */
 export const reviewMovesOn = (need: Need | undefined, acting: Acting, review: Reviewing): boolean =>
-  need === 'choose' && review.starts && !actionsFor(need, acting.offered).some(({ admissible }) => admissible);
+  need === 'choose' &&
+  (review.starts || review.unknown) &&
+  !actionsFor(need, acting).some(({ admissible }) => admissible);
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -124,13 +126,13 @@ function Resume(props: Props) {
 function Choose(props: Props) {
   const { actions, acting, review } = props;
   const list = latest(actions);
-  const declared = actionsFor('choose', acting.offered);
+  const declared = actionsFor('choose', acting);
   const known = actions.status === 'loaded' && !list?.unavailable;
   const reviews = reviewMovesOn('choose', acting, review);
   let title = 'No action is possible now';
-  if (declared.some(({ admissible }) => admissible)) {
+  if (known && declared.some(({ admissible }) => admissible)) {
     title = 'Choose how to go on';
-  } else if (!known) {
+  } else if (!known || (declared.length === 0 && review.unknown)) {
     title = 'What can be done next is not known';
   } else if (declared.length === 0 && !reviews) {
     title = 'Nothing is left to choose';
@@ -149,7 +151,7 @@ function Choose(props: Props) {
       <PanelActions {...props} need="choose" />
       {reviews && (
         <>
-          <p>A Review of the Change Proposal can still move the work on.</p>
+          {review.starts && <p>A Review of the Change Proposal can still move the work on.</p>}
           <GiveReview review={review} place="main" />
         </>
       )}
@@ -166,8 +168,8 @@ function Merge(props: Props) {
     <Panel title={`Merge ${name}`}>
       <LastRun {...props} />
       <p>
-        {ci && `The last CI ${{ passed: 'passed', failed: 'failed', timed_out: 'timed out' }[ci]}. `}A person merges it
-        on the Code Host.{' '}
+        {ci && `The last CI ${{ passed: 'passed', failed: 'failed', timed_out: 'timed out' }[ci]}. `}A person merges{' '}
+        {name} on the Code Host.{' '}
         {page.after_merge === 'closes' ? 'Omnigrex then closes the Work Item.' : 'The Work Item then stays open.'}
       </p>
       <div className="flex flex-wrap items-center gap-2">
@@ -239,7 +241,7 @@ export function ActionsRead({ actions, readAgain }: Pick<Props, 'actions' | 'rea
 }
 
 function PanelActions({ page: { work_item: workItem }, acting, need }: Props & { need: Need }) {
-  const shown = actionsFor(need, acting.offered);
+  const shown = actionsFor(need, acting);
   return (
     <>
       {shown.map((action) => (

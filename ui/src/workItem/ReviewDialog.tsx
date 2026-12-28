@@ -1,11 +1,11 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { doAgain } from '../again';
 import type { ActionList, Review, WorkItem } from '../api/client';
 import { Dialog } from '../components/Dialog';
 import { fieldLook, labelLook, TextField } from '../components/TextField';
 import { Button } from '../components/ui/button';
 import { Decided } from '../Decided';
-import { notBlank } from '../notBlank';
+import { useNotBlank } from '../notBlank';
 import { type Loaded, latest } from '../useLoaded';
 import { Before, Reason } from './Reason';
 import type { Place } from './useActing';
@@ -20,11 +20,11 @@ const verdicts: [Review['verdict'], string][] = [
 /** Opens the dialog of the Review, or says why none can be given now. */
 export function GiveReview({ review, place }: { review: Reviewing; place: Place }) {
   const id = useId();
-  // One that the person began waits there, whatever happened since.
-  const hindered = review.begun ? undefined : review.hindered;
+  const { hindered, begun } = review;
   return (
     <div className="grid justify-items-start gap-1.5">
-      <Button disabled={!!hindered} aria-describedby={hindered && id} onClick={() => review.show(place)}>
+      {/* One that the person began waits there, whatever happened since. */}
+      <Button disabled={!!hindered && !begun} aria-describedby={hindered && id} onClick={() => review.show(place)}>
         Give a Review
       </Button>
       {hindered && <Reason id={id} text={hindered} />}
@@ -42,17 +42,7 @@ type Props = {
 /** The Review in its dialog, which leaves the page as it is behind it. What the person wrote stays when they close it. */
 export function ReviewDialog({ workItem, actions, review }: Props) {
   return (
-    <Dialog
-      title="Give a Review"
-      open={review.open}
-      onClose={() => {
-        review.close();
-        // What opened it may be gone.
-        if (document.activeElement === document.body) {
-          document.getElementById('actions')?.focus();
-        }
-      }}
-    >
+    <Dialog title="Give a Review" open={review.open} onClose={review.close}>
       <ReviewForm workItem={workItem} actions={actions} review={review} />
     </Dialog>
   );
@@ -165,12 +155,15 @@ type OnLineProps = {
 };
 
 function OnLine({ comment, onChange, onRemove }: OnLineProps) {
+  const file = useRef<HTMLInputElement>(null);
+  useNotBlank(file);
   return (
     <fieldset className="grid min-w-0 grid-cols-[minmax(0,1fr)_6rem] gap-3 border-t border-border pt-4">
       <legend className="sr-only">On a line of the new file</legend>
       <label className={labelLook}>
         File
         <input
+          ref={file}
           type="text"
           required
           autoCapitalize="none"
@@ -178,10 +171,7 @@ function OnLine({ comment, onChange, onRemove }: OnLineProps) {
           placeholder="docs/greeting.md"
           className={fieldLook}
           value={comment.path}
-          onChange={(event) => {
-            notBlank(event);
-            onChange({ path: event.target.value });
-          }}
+          onChange={(event) => onChange({ path: event.target.value })}
         />
       </label>
       <label className={labelLook}>

@@ -25,7 +25,7 @@ test('a completed Work Item says that a person merges its Change Proposal, and w
   ] as const) {
     await answer(page, { pages: [page6(after)] });
     await page.goto('/work-items/W-6');
-    await expect(merge).toContainText(`A person merges it on the Code Host. ${then}`);
+    await expect(merge).toContainText(`A person merges Pull Request #7 on the Code Host. ${then}`);
     await expect(merge.getByRole('link')).toHaveAttribute('href', 'https://code.example/acme/widgets/pull/7');
     await expect(line).toHaveText('The Workflow ended with its result.');
   }

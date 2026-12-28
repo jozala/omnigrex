@@ -2,7 +2,7 @@ import { Button as ButtonPrimitive } from '@base-ui/react/button';
 import { cn } from '../cn';
 
 const base =
-  'inline-flex max-w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors wrap-anywhere disabled:cursor-not-allowed disabled:bg-accent disabled:text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0';
+  'inline-flex max-w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-sm font-medium transition-colors wrap-anywhere data-disabled:cursor-not-allowed data-disabled:bg-accent data-disabled:text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0';
 
 const variants = {
   /** What a person usually does next, of which a place has one at most. */

@@ -39,6 +39,10 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
   const written = text !== '';
   const hasField = written || (takesText && (open || (inPanel && (required || kind === 'resume'))));
   const cancels = kind === 'close' && active.includes(workItem.state);
+  if (asking && !(cancels && admissible)) {
+    // The work ended meanwhile, so nothing is left to ask.
+    setAsking(false);
+  }
   // A choice tells first what it does. The others are known.
   const toldFirst = inPanel && kind === 'declared';
 
@@ -82,6 +86,7 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
             required={required}
             value={text}
             onChange={(next) => acting.write(action, next)}
+            onFocus={() => open || acting.open(action)}
           />
         )}
         {admissible && !takesText && written && (
@@ -91,7 +96,9 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
           <Button
             type="submit"
             variant={inPanel && kind === 'resume' ? 'primary' : 'outline'}
-            disabled={!admissible}
+            disabled={!admissible || acting.old}
+            // It is soon back, so it keeps the focus.
+            focusableWhenDisabled={acting.old}
             aria-describedby={told ? `${id} ${told}` : id}
           >
             {name}
@@ -104,7 +111,7 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
           {!toldFirst && texts}
         </div>
       </form>
-      {cancels && (
+      {kind === 'close' && (
         <Dialog
           title={`Close ${workItem.reference}?`}
           describedBy={meaning}
@@ -118,6 +125,8 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => setAsking(false)}>Keep open</Button>
             <Button
+              disabled={acting.old}
+              focusableWhenDisabled={acting.old}
               onClick={() => {
                 setAsking(false);
                 acting.run(action, place);

@@ -4,7 +4,7 @@ import type { ActionList, WorkItemPage } from '../api/client';
 import { type Loaded, latest } from '../useLoaded';
 import { ActionForm } from './ActionForm';
 import { AnswerForm } from './AnswerForm';
-import { ActionsRead, actionsFor, reviewMovesOn } from './NeedsYou';
+import { ActionsRead, actionsFor, asksFor, reviewMovesOn } from './NeedsYou';
 import { handoffOf, type Need } from './needs';
 import { Reason } from './Reason';
 import { GiveReview } from './ReviewDialog';
@@ -32,8 +32,9 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
   const mergedId = useId();
   const { work_item: workItem } = page;
   const list = latest(actions);
-  const inPanel = actionsFor(need, acting.offered);
-  const rest = acting.offered.filter((action) => !inPanel.includes(action));
+  const inPanel = actionsFor(need, acting);
+  // The panel may get the others that it asks for once they are known.
+  const rest = acting.offered.filter((action) => !inPanel.includes(action) && !(acting.old && asksFor(need, action)));
   const written = (action: (typeof rest)[number]) => acting.draftOf(action).text !== '';
   const moves = [
     ...rest.filter(
@@ -50,7 +51,8 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
   // The panel tells it where it needs the actions.
   const told = need === 'resume' || need === 'choose';
   const unavailable = need === 'choose' ? undefined : list?.unavailable;
-  const reviews = review.offered && !reviewMovesOn(need, acting, review);
+  const reviews =
+    review.offered && !reviewMovesOn(need, acting, review) && !(acting.old && need === 'choose' && !review.begun);
   const unread = !told && actions.status !== 'loaded';
   const nothing = shown.length === 0 && !unavailable && !reviews && !unread;
   if (need && nothing) {
