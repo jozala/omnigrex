@@ -51,6 +51,15 @@ function Image({ src, alt }: JSX.IntrinsicElements['img']) {
   return useContext(InLink) || typeof src !== 'string' ? text : <Link href={src}>{text}</Link>;
 }
 
+/** The box scrolls, because a table that did would be none for a screen reader in some browsers. */
+function Table({ children }: JSX.IntrinsicElements['table']) {
+  return (
+    <div className="table-box">
+      <table>{children}</table>
+    </div>
+  );
+}
+
 const headings = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
 /** Only the heading above the footnotes has an ID. */
@@ -74,7 +83,7 @@ function componentsUnder(under: Level): Components {
       ),
     ];
   });
-  return { a: Link, img: Image, ...Object.fromEntries(shifted) };
+  return { a: Link, img: Image, table: Table, ...Object.fromEntries(shifted) };
 }
 
 const components = { 1: componentsUnder(1), 2: componentsUnder(2), 3: componentsUnder(3) };

@@ -6,7 +6,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 
-  :is(p, ul, ol, pre, table, blockquote) {
+  :is(p, ul, ol, pre, .table-box, blockquote) {
     margin-block: 0.5rem;
   }
 
@@ -83,9 +83,7 @@
   }
 
   /* What is wider than the text scrolls by itself, and not the page. */
-  :is(pre, table) {
-    display: block;
-    max-width: 100%;
+  :is(pre, .table-box) {
     overflow-x: auto;
   }
 

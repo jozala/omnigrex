@@ -92,9 +92,10 @@ Add one with its first use, and not before.
 3. Make every control at least 44 pixels high for a finger, such as with `min-h-11 md:pointer-fine:min-h-9`.
    For a link in a line, `ui/src/components/links.ts` has classes that do it without moving what stands around the link.
    The width alone does not tell a phone, because one that is held sideways is as wide as `md`.
-4. Name the file and the revision under "Components of shadcn/ui" in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and there also each new npm package.
-5. Add a row to this page.
-6. Run the [browser suites](testing.md#browser-suites-of-the-ui), which fail when a page breaks the Content Security Policy.
+4. Leave a table its `display`, or give the table and each part of it its `role`, because some browsers take a table with another `display` for none.
+5. Name the file and the revision under "Components of shadcn/ui" in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and there also each new npm package.
+6. Add a row to this page.
+7. Run the [browser suites](testing.md#browser-suites-of-the-ui), which fail when a page breaks the Content Security Policy.
 
 The policy blocks inline `<style>` elements.
 `CSPProvider` in `ui/src/App.tsx` keeps Base UI from adding them, so a component that needs one has to have those styles as classes.
