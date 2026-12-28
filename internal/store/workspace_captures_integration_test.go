@@ -381,8 +381,8 @@ func workspaceLedgerArchive(t *testing.T, content string) []byte {
 }
 
 // A Turn's heartbeat runs while its publication seals the workspace capture, so
-// both must lock their rows in one order, or they deadlock: an operation that
-// waits for one row holds none of the later ones. The seal needs no job or slot.
+// both must take their locks in one order, or they deadlock: an operation that
+// waits for one lock holds none of the later ones.
 func TestWorkspaceCaptureLocksInTheOrderOfTheTurnsHeartbeat(t *testing.T) {
 	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
@@ -390,16 +390,19 @@ func TestWorkspaceCaptureLocksInTheOrderOfTheTurnsHeartbeat(t *testing.T) {
 	defer cancel()
 	ref, lease := workspaceLedgerFixture(t, databases[0], pool, 1706)
 	key := ref.Request.Workspace.Key
-	rows := []struct {
-		table, column, id string
-		heartbeatOnly     bool
+	// Every lock of the heartbeat, in its order. Each query takes one without waiting.
+	locks := []struct {
+		name, query   string
+		argument      any
+		heartbeatOnly bool
 	}{
-		{"jobs", "id", lease.JobLease.ID, true},
-		{"job_attempts", "job_id", lease.JobLease.ID, true},
-		{"agent_participants", "id", key.AssignmentID, false},
-		{"agent_sessions", "id", key.AgentSessionID, false},
-		{"agent_turns", "id", key.AgentTurnID, false},
-		{"agent_turn_slots", "agent_turn_id", key.AgentTurnID, true},
+		{"job", `SELECT true FROM jobs WHERE id = $1 FOR UPDATE NOWAIT`, lease.JobLease.ID, true},
+		{"job attempt", `SELECT true FROM job_attempts WHERE job_id = $1 FOR UPDATE NOWAIT`, lease.JobLease.ID, true},
+		{"Participant", `SELECT true FROM agent_participants WHERE id = $1 FOR UPDATE NOWAIT`, key.AssignmentID, false},
+		{"Session", `SELECT true FROM agent_sessions WHERE id = $1 FOR UPDATE NOWAIT`, key.AgentSessionID, false},
+		{"Turn", `SELECT true FROM agent_turns WHERE id = $1 FOR UPDATE NOWAIT`, key.AgentTurnID, false},
+		{"slots", `SELECT pg_try_advisory_xact_lock($1)`, store.AgentTurnSlotsLockID, true},
+		{"slot", `SELECT true FROM agent_turn_slots WHERE agent_turn_id = $1 FOR UPDATE NOWAIT`, key.AgentTurnID, true},
 	}
 	for name, operation := range map[string]func() error{
 		"seal": func() error { return databases[0].SealCapture(ctx, ref) },
@@ -409,18 +412,19 @@ func TestWorkspaceCaptureLocksInTheOrderOfTheTurnsHeartbeat(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			for index, row := range rows {
+			for index, first := range locks {
 				held, err := pool.Begin(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer func() { _ = held.Rollback(context.Background()) }()
-				lock := func(index int) error {
-					var locked int
-					return held.QueryRow(ctx, `SELECT 1 FROM `+rows[index].table+` WHERE `+rows[index].column+` = $1 FOR UPDATE NOWAIT`, rows[index].id).Scan(&locked)
+				take := func(index int) bool {
+					var taken bool
+					err := held.QueryRow(ctx, locks[index].query, locks[index].argument).Scan(&taken)
+					return err == nil && taken
 				}
-				if err := lock(index); err != nil {
-					t.Fatalf("hold the row of %s: %v", row.table, err)
+				if !take(index) {
+					t.Fatalf("the test cannot take the lock of the %s", first.name)
 				}
 				result := make(chan error, 1)
 				ref.Request.OperationID = fmt.Sprintf("publication-%d", index)
@@ -429,8 +433,8 @@ func TestWorkspaceCaptureLocksInTheOrderOfTheTurnsHeartbeat(t *testing.T) {
 				for blocked := false; !blocked && !finished; {
 					select {
 					case err := <-result:
-						if err != nil || !row.heartbeatOnly || name == "heartbeat" {
-							t.Fatalf("%s did not wait for the row of %s: %v", name, row.table, err)
+						if err != nil || !first.heartbeatOnly || name == "heartbeat" {
+							t.Fatalf("%s did not wait for the lock of the %s: %v", name, first.name, err)
 						}
 						finished = true
 						continue
@@ -441,9 +445,9 @@ SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pi
 						t.Fatal(err)
 					}
 				}
-				for later := index + 1; !finished && later < len(rows); later++ {
-					if err := lock(later); err != nil {
-						t.Errorf("%s holds the row of %s while it waits for %s: %v", name, rows[later].table, row.table, err)
+				for later := index + 1; !finished && later < len(locks); later++ {
+					if !take(later) {
+						t.Errorf("%s holds the lock of the %s while it waits for that of the %s", name, locks[later].name, first.name)
 						break
 					}
 				}
@@ -452,7 +456,7 @@ SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pi
 				}
 				if !finished {
 					if err := <-result; err != nil {
-						t.Errorf("%s after the wait for %s: %v", name, row.table, err)
+						t.Errorf("%s after the wait for the lock of the %s: %v", name, first.name, err)
 					}
 				}
 			}
