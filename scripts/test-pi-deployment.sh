@@ -79,7 +79,7 @@ if [ -z "$orchestrator" ] && [ -z "$pi" ]; then
     orchestrator="$(docker image inspect "127.0.0.1:$registry_port/omnigrex/orchestrator:fixture" --format '{{index .RepoDigests 0}}')"
   else
     : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the host KVM group}"
-    docker build --quiet --file Dockerfile.microsandbox --target runtime --tag omnigrex/orchestrator-microsandbox:dev .
+    sh scripts/build-microsandbox-image.sh runtime omnigrex/orchestrator-microsandbox:dev
     orchestrator=omnigrex/orchestrator-microsandbox:dev
   fi
 elif [ -z "$orchestrator" ] || [ -z "$pi" ]; then

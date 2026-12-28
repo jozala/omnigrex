@@ -59,6 +59,17 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Only main writes this cache, and only Pull Requests read it: every run on main builds from scratch.
+      - name: Reuse the Go packages that main compiled
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ github.sha }}
+          restore-keys: go-${{ runner.os }}-
+
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -98,7 +109,7 @@ jobs:
         run: '"$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" unit -- go test -race -count=1 -json ./...'
 
       - name: Test CI qualification contract
-        run: go test -race ./.github/workflows
+        run: go test -race -count=1 ./.github/workflows
 
       - name: Validate Docker Compose
         env:
@@ -141,6 +152,15 @@ jobs:
       - name: Compile live GitHub App gate
         run: go test -tags=live ./internal/github -run '^$'
 
+      - name: Save the Go packages for Pull Requests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ github.sha }}
+
       - name: Summarize test timings
         if: always()
         run: go run ./scripts/test-timings report "$RUNNER_TEMP/test-timings" unit integration pi-protocol >> "$GITHUB_STEP_SUMMARY"
@@ -172,6 +192,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      # Only main writes this cache, and only Pull Requests read it: every run on main builds from scratch.
+      - name: Reuse the Go packages that main compiled
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ github.sha }}
+          restore-keys: go-${{ runner.os }}-
 
       - name: Run the scenarios on PostgreSQL
         run: |
@@ -230,10 +261,29 @@ jobs:
           echo '2af841603ad2981529f230add15c601c64e3a81a79f4f41e9860eb38b7672771  /tmp/mise' | sha256sum -c -
           chmod 0755 /tmp/mise
           echo /tmp >> "$GITHUB_PATH"
+      # agentd takes minutes to compile and test. A Pull Request reuses main's only when all of its sources are the same.
+      - name: Reuse the agentd that main compiled
+        id: agentd
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/agentd
+          key: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
       - name: Qualify shared conformance and Pi lifecycle on microVMs
+        env:
+          OMNIGREX_MICROSANDBOX_AGENTD: ${{ steps.agentd.outputs.cache-hit == 'true' && format('{0}/agentd', runner.temp) || '' }}
         run: |
           mise install
           mise run test-microsandbox
+      - name: Export the compiled agentd
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker build --file Dockerfile.microsandbox --target agentd --output "$RUNNER_TEMP/agentd" .
+      - name: Save the compiled agentd for Pull Requests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/agentd
+          key: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
 
   # A Pull Request that changes only documentation or website sources cannot change the product's code, images, or deployment files.
   # Website deployment files such as website/scripts/deploy.sh are qualified by the Website workflow.

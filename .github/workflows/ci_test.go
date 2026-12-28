@@ -134,6 +134,42 @@ func TestCICancelsOnlyOutdatedPullRequestRuns(t *testing.T) {
 	}
 }
 
+// Only a run on main may write a cache, and only a Pull Request may read one, so nothing that a Pull Request built reaches main, and main builds and qualifies every release from scratch.
+func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
+	conditions := map[string]string{
+		"actions/cache/restore": "github.event_name == 'pull_request'",
+		"actions/cache/save":    "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+	}
+	type entry struct{ path, key string }
+	saved, restored := map[entry]bool{}, map[entry]bool{}
+	for name, job := range readCIJobs(t) {
+		for _, step := range job.Steps {
+			action, _, _ := strings.Cut(step.Uses, "@")
+			if strings.HasPrefix(action, "actions/setup-") && step.With["cache"] != "" && step.With["cache"] != "false" {
+				t.Errorf("%s: %s keeps a cache of its own", name, action)
+			}
+			if !strings.HasPrefix(action, "actions/cache") {
+				continue
+			}
+			if condition, ok := conditions[action]; !ok || step.If != condition {
+				t.Errorf("%s: step %q uses %s under the condition %q, want %q", name, step.Name, action, step.If, condition)
+			}
+			if !slices.Contains([]string{"docker-check", "postgres-scenarios", "microsandbox"}, name) {
+				t.Errorf("%s must not use a cache", name)
+			}
+			cached := entry{step.With["path"], step.With["key"]}
+			if action == "actions/cache/save" {
+				saved[cached] = true
+			} else {
+				restored[cached] = true
+			}
+		}
+	}
+	if len(saved) == 0 || !reflect.DeepEqual(saved, restored) {
+		t.Errorf("Pull Requests restore %v, but main saves %v", restored, saved)
+	}
+}
+
 func TestCIQualificationDependencies(t *testing.T) {
 	jobs := readCIJobs(t)
 	if job := jobs["changes"]; len(ciNeeds(t, job)) != 0 || job.If != "" {

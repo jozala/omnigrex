@@ -102,7 +102,7 @@ shell = "bash -ec"
 run = '''
 : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the /dev/kvm group of the Docker host}"
 docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/microsandbox-golden-fixture:step08 .
-docker build --file Dockerfile.microsandbox --target qualification --tag omnigrex/microsandbox-qualification:step08 .
+sh scripts/build-microsandbox-image.sh qualification omnigrex/microsandbox-qualification:step08
 set -o pipefail
 docker image save omnigrex/microsandbox-golden-fixture:step08 | docker run --rm -i \
   --label io.omnigrex.qualification=microsandbox-step08 \
@@ -177,7 +177,7 @@ shell = "bash -ec"
 depends = ["pi-diagnostic-image"]
 run = '''
 : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the /dev/kvm group of the Docker host}"
-docker build --file Dockerfile.microsandbox --target pi-qualification --tag omnigrex/pi-qualification:step09 .
+sh scripts/build-microsandbox-image.sh pi-qualification omnigrex/pi-qualification:step09
 set -o pipefail
 docker image save omnigrex/pi-diagnostic:step09 | docker run --rm -i \
   --label io.omnigrex.qualification=pi-step09 \

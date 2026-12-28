@@ -37,7 +37,7 @@ arch="$(docker image inspect "$image" --format '{{.Architecture}}')"
 binding="registry.example/omnigrex/pi-live@$local_image"
 if [ "$backend" = microsandbox ]; then
   test "$arch" = amd64
-  docker build --quiet --file Dockerfile.microsandbox --target pi-qualification --tag omnigrex/pi-live-qualification:native .
+  sh scripts/build-microsandbox-image.sh pi-qualification omnigrex/pi-live-qualification:native
   qualification=omnigrex/pi-live-qualification:native
   set -- --device /dev/kvm --group-add "$OMNIGREX_MICROSANDBOX_KVM_GID"
 else

@@ -128,6 +128,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0118: Build the UI from a design system on shadcn/ui](0118-build-the-ui-from-a-design-system-on-shadcn.md) | Accepted | 2026-12-27 |
 | [0119: Show what needs a person on Home](0119-show-what-needs-a-person-on-home.md) | Accepted | 2026-12-27 |
 | [0120: Check only the environment in the development smoke](0120-check-only-the-environment-in-the-development-smoke.md) | Accepted | 2026-12-28 |
+| [0122: Let only pull requests reuse what main compiled](0122-let-only-pull-requests-reuse-what-main-compiled.md) | Accepted | 2026-12-28 |
 
 ## Architectural decision records
 
