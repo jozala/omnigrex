@@ -260,13 +260,15 @@ WHERE id = $1 AND cancellation_requested_at IS NULL`, requestID); err != nil {
 	return turnexecution.TurnCancellation{RequestID: requestID, AgentTurnID: turnID}, nil
 }
 
-// Queued implements turnexecution.TurnRequests.
+// Queued implements turnexecution.TurnRequests. A Turn whose cancellation met a
+// concurrent claim (publishUnclaimedCancellationTx) is still QUEUED, but its request
+// is cancelled.
 func (requests *turnRequests) Queued(ctx context.Context, requestIDs []string) (map[string]bool, error) {
 	rows, err := requests.store.pool.Query(ctx, `
 SELECT request.id
 FROM agent_turn_requests AS request
 JOIN agent_turns AS turn ON turn.id = request.agent_turn_id
-WHERE request.id = ANY($1) AND turn.status = 'QUEUED'`, requestIDs)
+WHERE request.id = ANY($1) AND turn.status = 'QUEUED' AND request.cancellation_requested_at IS NULL`, requestIDs)
 	if err != nil {
 		return nil, fmt.Errorf("read the queued Turn requests: %w", err)
 	}
