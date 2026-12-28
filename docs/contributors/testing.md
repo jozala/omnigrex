@@ -198,8 +198,8 @@ Never substitute real credentials into ordinary fixture gates.
 ## Release evidence
 
 CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
-Pull Requests reuse the Go packages and the `agentd` that `main` compiled, while runs on `main` build everything from scratch ([decision 0122](../decisions/0122-let-only-pull-requests-reuse-what-main-compiled.md)).
-The unit tests run once, in the development image of `development-qualification` ([decision 0123](../decisions/0123-run-the-unit-tests-once-in-the-development-image.md)).
+Pull Requests reuse the Go packages and the `agentd` that `main` compiled, while runs on `main` build everything from scratch ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
+The unit tests run once, in the development image of `development-qualification` ([decision 0124](../decisions/0124-run-the-unit-tests-once-in-the-development-image.md)).
 A test that skips there, for example because a tool is missing or too old, must also run by name in `docker-check`.
 `docker-check` runs four groups side by side: Go checks, the checks and the browser suite of the UI, the database tests, and the tests that start containers.
 The last group runs one command after another, because Omnigrex recovers every Runtime Process on its Docker host.
