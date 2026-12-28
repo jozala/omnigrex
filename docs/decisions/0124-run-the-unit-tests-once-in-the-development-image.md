@@ -5,6 +5,8 @@ decision-makers: [Mariusz]
 ---
 # Run the unit tests once, in the development image
 
+Its four groups are amended by [decision 0125](0125-run-the-ui-checks-in-their-own-job.md): the UI checks have their own job, and `docker-check` keeps three groups.
+
 ## Context
 
 Every CI run executed the unit tests twice: in `docker-check` on the runner, and in `development-qualification` inside the development image.
