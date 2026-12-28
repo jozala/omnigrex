@@ -41,6 +41,11 @@ Budgets are per Attempt: a passing CI run does not reset the budget of a repair 
 
 The coordinator decides the outcome from its own read of GitHub with the Developer App, never from an agent.
 It polls every 15 seconds the Pull Request head, the verified test merge of that head, and the check runs and commit statuses of both.
+Verification requires the live open, unmerged PR with its recorded repository and branches, and a test merge with exactly two ordered parents: the independently observed current base tip or a proven ancestor of that tip first, and the current head second.
+An earlier-base merge needs a validated immutable-SHA ancestry comparison, followed by fresh PR and base-branch observations; unavailable proof, changed mappings, or unrelated/diverged parents cannot authorize evidence.
+The shared verifier also governs agents' CI diagnostic reads, freshly verified on each request.
+Accepting a retained earlier-base merge verifies provenance, not testing against the newest base or permission to merge.
+A complete nonempty green selection can pass without updating the PR branch or rerunning CI; merge-only selected results count too, and selected failures or newer pending reruns on either target retain their effect.
 `passed` needs every selected check to conclude `success`, `neutral`, or `skipped`, or a commit status to be `success`.
 `failed` follows as soon as one selected check concludes `failure`, `cancelled`, `timed_out`, `action_required`, `stale`, or `startup_failure`, or one selected commit status is `failure` or `error`, even while others are still running.
 A newer pending rerun of the same producer supersedes an older result.
@@ -56,6 +61,10 @@ When the checks can never be read, because the Stage is missing from the Attempt
 A GitHub read that fails, such as a server error, only delays the decision to a later poll.
 When the deadline passes first, the Stage ends with `timed_out` and runs its actions, or, without a `timed_out` outcome, moves the Work Item to Human Handoff with cause `CHECKS_TIMED_OUT`.
 When a read was unavailable at the deadline, the summary of `timed_out` or the handoff detail names it instead of reporting checks that did not finish.
+When test-merge provenance prevents evaluation, application logs report the initial blocker and changes to it with Work Item, activation, Stage, head, mapping state/reason, and validated commit identifiers.
+The same bounded mapping reason appears in the timeout summary or `CHECKS_TIMED_OUT` handoff alongside any unread policy or result sources.
+Reasons distinguish mismatched ordered parents, rejected ancestry, unavailable or malformed proof, mapping changes, and pending mergeability/test-merge availability; a provenance rejection alone does not establish a real merge conflict.
+A recovered mapping removes the blocker from the current timeout explanation, without extending the absolute deadline.
 
 Without `on`, the events of the outcome carry the evaluated head, so a Stage they activate may take the `change_proposal` and `event` inputs.
 Its event input names the source Stage, the head, the outcome, and a summary of at most 4000 characters: for `failed`, at most eight failing selected checks, each counted once even when it failed on the head and on the test merge, with their source, ID, commit, conclusion, and https link, each value bounded and with markup characters replaced, as many whole entries as the bound holds, followed by the number of failing checks the summary omitted; for `passed`, no check names.

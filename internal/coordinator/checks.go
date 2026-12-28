@@ -233,6 +233,11 @@ func (coordinator *Coordinator) finishPoll(ctx context.Context, workItem string,
 			coordinator.config.Logger.InfoContext(ctx, "an Issue was closed or a Change Proposal merged; its Work Item ended after the poll of its evaluated Stage",
 				"work_item", workItem, "attempt", attempt.Number, "activation", claimed.ID, "stage", activation.Stage, "state", string(item.Attempts[attempt.Number-1].State))
 		}
+		if evaluation.WaitingDiagnostic != "" {
+			coordinator.config.Logger.WarnContext(ctx, "CI evidence mapping prevents evaluation; waiting for fresh verification",
+				"work_item", workItem, "activation", activation.ID, "stage", activation.Stage,
+				"head", evaluation.Head, "waiting_reason", evaluation.WaitingDiagnostic)
+		}
 		switch {
 		case evaluation.Verdict != "":
 			coordinator.logDecided(ctx, workItem, attempt.Number, *activation, evaluation)

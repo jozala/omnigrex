@@ -53,7 +53,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0044: Retain bounded provider-failure observations](0044-retain-bounded-provider-failure-observations.md) | Accepted | 2026-10-25 |
 | [0045: Enforce hidden per-Turn model-iteration ceilings](0045-enforce-hidden-per-turn-step-budgets.md) | Accepted; later changes noted in the record | 2026-10-24 |
 | [0046: Classify telemetry failures without error prose](0046-classify-telemetry-failures-without-error-prose.md) | Accepted; amended by [0104](0104-log-each-failed-telemetry-export-once.md) | 2026-10-28 |
-| [0047: Verify CI read provenance independently of review authority](0047-verify-ci-read-provenance.md) | Accepted | 2026-10-27 |
+| [0047: Verify CI read provenance independently of review authority](0047-verify-ci-read-provenance.md) | Superseded in part by [0122](0122-verify-ancestor-base-ci-evidence.md); other requirements retained | 2026-10-27 |
 | [0048: Retain Participant-local Human Handoff provenance](0048-retain-participant-handoff-provenance.md) | Superseded by [0082](0082-keep-one-participant-per-workflow-and-agent-profile.md) | 2026-10-27 |
 | [0049: Gate Reviewer admission on CI completion](0049-gate-reviewer-admission-on-ci-completion.md) | Superseded by [0068](0068-qualify-review-admission-and-bound-ci-repair.md) | 2026-10-27 |
 | [0050: Deliver default-branch snapshots as additive Git data](0050-deliver-default-branch-snapshots-as-additive-git-data.md) | Accepted | 2026-10-27 |
@@ -128,7 +128,9 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0118: Build the UI from a design system on shadcn/ui](0118-build-the-ui-from-a-design-system-on-shadcn.md) | Accepted | 2026-12-27 |
 | [0119: Show what needs a person on Home](0119-show-what-needs-a-person-on-home.md) | Accepted | 2026-12-27 |
 | [0120: Check only the environment in the development smoke](0120-check-only-the-environment-in-the-development-smoke.md) | Accepted | 2026-12-28 |
+| [0123: Let only pull requests reuse what main compiled](0123-let-only-pull-requests-reuse-what-main-compiled.md) | Accepted | 2026-12-28 |
 | [0121: Let store tests copy a migrated database](0121-let-store-tests-copy-a-migrated-database.md) | Accepted; amends [0037](0037-reuse-postgres-processes-with-isolated-test-databases.md) | 2026-12-28 |
+| [0122: Verify ancestor-base CI evidence through the shared verifier](0122-verify-ancestor-base-ci-evidence.md) | Accepted; supersedes the exact-tip clause of [0047](0047-verify-ci-read-provenance.md) | 2026-12-28 |
 
 ## Architectural decision records
 

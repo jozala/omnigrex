@@ -89,7 +89,7 @@ fi
 if [ "$backend" = microsandbox ]; then
   : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the approved Docker host KVM group}"
   test "$arch" = amd64
-  docker build --quiet --file Dockerfile.microsandbox --target pi-qualification --tag omnigrex/pi-upgrade-qualification:native .
+  sh scripts/build-microsandbox-image.sh pi-qualification omnigrex/pi-upgrade-qualification:native
   docker create --name "$wrapper" --device /dev/kvm --group-add "$OMNIGREX_MICROSANDBOX_KVM_GID" \
     --memory 4g --memory-swap 4g --cpus 2 --pids-limit 1024 \
     --mount "type=volume,src=$source_volume,dst=/data/source" --mount "type=volume,src=$candidate_volume,dst=/data/candidate" --mount "type=volume,src=$restore_volume,dst=/data/restore" \
