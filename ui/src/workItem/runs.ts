@@ -85,9 +85,15 @@ export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
       case 'stage_output':
         (run ?? begin(id, stage)).said.push(entry);
         break;
-      case 'human_handoff':
-        attempt.items.push({ id, entry: repeats(entry.text, report) ? { ...entry, text: undefined } : entry });
+      case 'human_handoff': {
+        const reported = repeats(entry.text, report);
+        attempt.items.push({ id, entry: reported ? { ...entry, text: undefined } : entry });
+        // One that repeats the report comes from what the run declared, and not from the end of its wait.
+        if (!reported) {
+          waited(at);
+        }
         break;
+      }
       default:
         if (kind === 'question_round') {
           open = true;

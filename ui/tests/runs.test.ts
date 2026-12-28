@@ -92,6 +92,13 @@ test('an outcome that only asked is not the result of a run that ended', () => {
   ];
   const over = [entry('stage_ended', 6, { stage: 'review' }), entry('attempt_cancelled', 6)];
   assert.deepEqual(result(...later, ...over), ['needs_input', 'approved']);
+  // So does a Human Handoff that ends the wait, but not one that tells what the agent declared, or that comes later.
+  const handoff = (minute: number, text: string) => entry('human_handoff', minute, { attempt: 1, text });
+  const failed = 'The comment could not be written.';
+  assert.deepEqual(result(...asked, end, handoff(4, failed)), [undefined]);
+  assert.deepEqual(result(...asked, end, handoff(5, failed)), ['needs_input']);
+  const blocked = [...asked, entry('outcome', 4, { stage, outcome: 'blocked', text: 'No access.' }), end];
+  assert.deepEqual(result(...blocked, handoff(4, 'Stage develop declared blocked: No access.')), ['blocked']);
   // An agent may also finish without waiting for the answer.
   assert.deepEqual(result(...asked, end, entry('attempt_completed', 4)), ['needs_input']);
 });

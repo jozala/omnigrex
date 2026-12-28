@@ -127,6 +127,27 @@ test('a run that ended without an outcome says so, also when it asked before', a
   await expect(steps(page).filter({ hasText: 'planning' })).toContainText('20 min, no outcome');
 });
 
+test('a run whose question a Human Handoff ended before an answer has no outcome', async ({ page }) => {
+  await page.setViewportSize(desktop);
+  const asked = [planning, asks(4), declared(5, 'needs_input', 'I need the tone.'), ended];
+  const failed = { ...stopped('The comment could not be written.'), at: minute(20) };
+  await show(page, { state: 'human_handoff' }, [attempt(1, 0), ...asked, failed]);
+  await page.goto('/work-items/W-3');
+  await expect(rowsOf(page, 'planning')).toContainText('no outcome');
+  await expect(rowsOf(page, 'planning')).not.toContainText('needs_input');
+  await expect(steps(page).first()).toContainText('20 min, no outcome');
+});
+
+test('a text in the timeline keeps the bullets of its lists, and its headings go below the Attempt', async ({
+  page,
+}) => {
+  const text = '# The tone\n\n- warm\n- plain';
+  await show(page, {}, [attempt(1, 0), { kind: 'message', at: minute(3), author: ann, text }]);
+  await page.goto('/work-items/W-3');
+  await expect(timelineOf(page).getByRole('heading', { name: 'The tone', level: 4 })).toBeVisible();
+  await expect(timelineOf(page).getByRole('list').filter({ hasText: 'warm' })).toHaveCSS('list-style-type', 'disc');
+});
+
 test('only an outcome whose name says a success is green, whoever declared it, and blocked needs a person', async ({
   page,
 }) => {
@@ -216,7 +237,12 @@ test('a Work Item that waits says that its agent has the answer only when there 
   await page.goto('/work-items/W-3');
   await expect(page.getByText('An agent waits for an answer.')).toBeVisible();
   await expect(page.getByText(nothing)).toHaveCount(0);
-  await expect(marked(page)).toHaveText(/planning.*waits for an answer/s);
+  // How long the Stage runs is not how long it waits.
+  await expect(marked(page)).toHaveText('planning waits for an answer');
+
+  await show(page, waits, [attempt(1, 0), planning, asks(4, true)]);
+  await page.goto('/work-items/W-3');
+  await expect(marked(page)).toHaveText('planning waits for you');
 
   await show(page, waits, [attempt(1, 0), planning, asks(4), answered(9)]);
   await page.goto('/work-items/W-3');
