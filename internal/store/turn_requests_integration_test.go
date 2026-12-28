@@ -55,6 +55,7 @@ func TestCancelledRequestOfANeverLaunchedSessionIsConsumable(t *testing.T) {
 // the execution job that the claimant locked. The request is cancelled all the same, so
 // it does not wait for an agent any more.
 func TestPostgresARequestCancelledDuringItsClaimIsNotQueued(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
