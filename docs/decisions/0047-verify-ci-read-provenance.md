@@ -50,6 +50,6 @@ Neither successful discovery nor this decision asserts that CI passed or that a 
 
 ## Later changes
 
-The exact-current-base-parent clause is superseded by [0120: Verify ancestor-base CI evidence](0120-verify-ancestor-base-ci-evidence.md), accepted by Mariusz on 2026-12-28 in W-2 R1/A1.
+The exact-current-base-parent clause is superseded by [0121: Verify ancestor-base CI evidence](0121-verify-ancestor-base-ci-evidence.md), accepted by Mariusz on 2026-12-28 in W-2 R1/A1.
 A proven ancestor of the independently observed base tip may be the first parent for both Stage evidence and diagnostic reads.
 Only that clause is replaced; all other identity, race, source, resource, and authority requirements above remain in force, and the original rationale is retained.

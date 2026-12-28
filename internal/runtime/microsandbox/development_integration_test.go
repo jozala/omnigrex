@@ -27,14 +27,14 @@ func TestMicrosandboxDevelopmentEnvironment(t *testing.T) {
 	if image == "" || os.Getenv("OMNIGREX_MICROSANDBOX_INTEGRATION") != "1" {
 		t.Skip("run mise run test-development-image-microsandbox with a published digest on Linux/KVM")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 	root := t.TempDir()
 	options := Options{
 		Executable: "/usr/local/bin/msb", Firmware: "/usr/local/lib/libkrunfw.so.5.6.1",
 		Home: "/tmp/msb-development", Namespace: "development-qualification",
 		WorkspaceRoot: filepath.Join(root, "workspaces"), StateRoot: filepath.Join(root, "states"),
-		ToolRoot: filepath.Join(root, "tools"), CPUs: 2, MaximumDuration: 55 * time.Minute, RootDiskMiB: 40960,
+		ToolRoot: filepath.Join(root, "tools"), CPUs: 2, MaximumDuration: 15 * time.Minute, RootDiskMiB: 40960,
 	}
 	backend, err := New(options, conformance.NewLedger())
 	if err != nil {
@@ -170,7 +170,7 @@ setInterval(() => {}, 1000);
 		if !strings.Contains(string(output), "PASS pi-runtime") {
 			t.Fatalf("development image Pi readiness failed:\n%s", output)
 		}
-		t.Log("PASS: exact development image, golden resources, guest Docker, repository checks/integration, persistent module cache, Pi Session Continuation, cleanup, and authenticated Pi readiness")
+		t.Log("PASS: exact development image, golden resources, guest Docker, race and database tests, persistent module cache, Pi Session Continuation, cleanup, and authenticated Pi readiness")
 		return
 	}
 	t.Fatal("no reachable host IPv4 address for Pi diagnostic")
