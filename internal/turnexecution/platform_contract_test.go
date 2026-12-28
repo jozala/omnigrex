@@ -590,7 +590,7 @@ func TestPublishedResultSurvivesWorkerAndConsumerLoss(t *testing.T) {
 	// The execution worker is not used again: the durable result-ready
 	// delivery is discoverable without it or any callback.
 
-	const lease = 300 * time.Millisecond
+	const lease = time.Minute
 	lost, claimed := fixture.claimResult("consumer-1", lease)
 	if !claimed || lost.Result().AgentTurnID != first.AgentTurnID {
 		t.Fatal("published result is not claimable by a consumer")
@@ -600,7 +600,7 @@ func TestPublishedResultSurvivesWorkerAndConsumerLoss(t *testing.T) {
 	}
 	// consumer-1 dies while reading external evidence; its delivery lease
 	// expires and another consumer reclaims the same result.
-	time.Sleep(3 * lease)
+	fixture.passTime(lease)
 	recovered := fixture.awaitResult("consumer-2")
 	if recovered.Result().AgentTurnID != first.AgentTurnID || recovered.Result().Digest != lost.Result().Digest {
 		t.Fatalf("reclaimed result = %#v, want the same immutable checkpoint", recovered.Result())
@@ -773,7 +773,7 @@ func (source *leaseLosingSource) Claim(ctx context.Context, owner string, lease 
 func TestLeaseLossStopsTheTurnWithoutPublicationOrAnotherPrompt(t *testing.T) {
 	fixture := newContractPlatform(t)
 	source := &leaseLosingSource{inner: fixture.platform}
-	const lease = time.Second
+	const lease = time.Minute
 	worker := fixture.worker(contractOptions{LeaseDuration: lease, HeartbeatInterval: 100 * time.Millisecond, Turns: func(turnexecution.TurnSource) turnexecution.TurnSource { return source }})
 	acceptance := fixture.submit(fixture.request("request-1", "alpha", contractIntent{Task: "lose", Actions: []contractAction{
 		{Tool: contractIncrement, OperationID: "op-1", Amount: 1},
@@ -802,7 +802,7 @@ func TestLeaseLossStopsTheTurnWithoutPublicationOrAnotherPrompt(t *testing.T) {
 	}
 
 	// The memory lease expires; the execution's authority is then revoked.
-	time.Sleep(2 * lease)
+	fixture.passTime(lease)
 	source.mutex.Lock()
 	claimed := slices.Clone(source.claimed)
 	source.mutex.Unlock()
@@ -943,7 +943,7 @@ func TestCancellationRequestAfterPublicationLeavesThePublishedResultUnchanged(t 
 func TestExpiredExecutionRecoveryPublishesExactlyOneRecoveredResult(t *testing.T) {
 	fixture := newContractPlatform(t)
 	source := &leaseLosingSource{inner: fixture.platform}
-	const lease = time.Second
+	const lease = time.Minute
 	worker := fixture.worker(contractOptions{LeaseDuration: lease, HeartbeatInterval: 100 * time.Millisecond, Turns: func(turnexecution.TurnSource) turnexecution.TurnSource { return source }})
 	request := fixture.request("request-1", "alpha", contractIntent{Task: "lose", Actions: []contractAction{
 		{Tool: contractIncrement, OperationID: "op-1", Amount: 1},
@@ -957,7 +957,7 @@ func TestExpiredExecutionRecoveryPublishesExactlyOneRecoveredResult(t *testing.T
 	source.lose = true
 	source.mutex.Unlock()
 	awaitProcessed(t, running, true)
-	time.Sleep(2 * lease)
+	fixture.passTime(lease)
 	source.mutex.Lock()
 	claimed := slices.Clone(source.claimed)
 	source.mutex.Unlock()
