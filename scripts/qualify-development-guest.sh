@@ -16,6 +16,8 @@ if [ "$turn" = 1 ]; then
   GOPROXY=file:///opt/omnigrex/go-proxy go mod download
   mise run format-check
   mise run compose-check
+  # The pinned browser must launch with only the published image's system libraries.
+  mise run test-ui-browser-launch
   # The race detector, and tests that need the native guest disk to keep file modes.
   sh scripts/go-test.sh -race -count=1 ./internal/runtime/dirstate ./internal/workspace
 else
