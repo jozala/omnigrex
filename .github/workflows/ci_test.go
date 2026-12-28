@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,11 +16,10 @@ import (
 )
 
 type ciJob struct {
-	If        string            `yaml:"if"`
-	Needs     yaml.Node         `yaml:"needs"`
-	Env       map[string]string `yaml:"env"`
-	CacheMode string            `yaml:"cache-mode"`
-	Steps     []ciStep          `yaml:"steps"`
+	If    string            `yaml:"if"`
+	Needs yaml.Node         `yaml:"needs"`
+	Env   map[string]string `yaml:"env"`
+	Steps []ciStep          `yaml:"steps"`
 }
 
 type ciStep struct {
@@ -144,8 +144,8 @@ func TestCICancelsOnlyOutdatedPullRequestRuns(t *testing.T) {
 	}
 }
 
-// Only a run on main may write a cache, and only a Pull Request may read one, so nothing that a Pull Request built reaches main, and main builds and qualifies every release from scratch.
-func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
+// A cache does not say which run saved it, so no job of these workflows may use one.
+func TestCIUsesNoCache(t *testing.T) {
 	for _, file := range []string{"ci.yaml", "release-alpha.yaml", "release-stable.yaml"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -153,6 +153,10 @@ func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
 		}
 		var workflow struct {
 			CacheMode string `yaml:"cache-mode"`
+			Jobs      map[string]struct {
+				CacheMode string   `yaml:"cache-mode"`
+				Steps     []ciStep `yaml:"steps"`
+			} `yaml:"jobs"`
 		}
 		if err := yaml.Unmarshal(data, &workflow); err != nil {
 			t.Fatal(err)
@@ -160,67 +164,55 @@ func TestCICachesFlowOnlyFromMainToPullRequests(t *testing.T) {
 		if workflow.CacheMode != "none" {
 			t.Errorf("cache-mode of %s = %q, want none", file, workflow.CacheMode)
 		}
-	}
-	modes := map[string]string{"docker-check": "write", "postgres-scenarios": "read", "microsandbox": "write"}
-	conditions := map[string]string{
-		"actions/cache/restore": "github.event_name == 'pull_request'",
-		"actions/cache/save":    "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-	}
-	type entry struct{ path, key string }
-	saved, restored := map[entry]bool{}, map[entry]bool{}
-	for name, job := range readCIJobs(t) {
-		if job.CacheMode != modes[name] {
-			t.Errorf("%s: cache-mode = %q, want %q", name, job.CacheMode, modes[name])
-		}
-		for _, step := range job.Steps {
-			action, _, _ := strings.Cut(step.Uses, "@")
-			// actions/setup-go keeps a cache unless it is told not to.
-			if action == "actions/setup-go" && step.With["cache"] != "false" || strings.HasPrefix(action, "actions/setup-") && step.With["cache"] != "" && step.With["cache"] != "false" {
-				t.Errorf("%s: %s keeps a cache of its own", name, action)
+		for name, job := range workflow.Jobs {
+			if job.CacheMode != "" {
+				t.Errorf("%s: %s declares the cache-mode %s", file, name, job.CacheMode)
 			}
-			if !strings.HasPrefix(action, "actions/cache") {
-				continue
-			}
-			if condition, ok := conditions[action]; !ok || step.If != condition {
-				t.Errorf("%s: step %q uses %s under the condition %q, want %q", name, step.Name, action, step.If, condition)
-			}
-			if modes[name] == "" {
-				t.Errorf("%s must not use a cache", name)
-			}
-			cached := entry{step.With["path"], step.With["key"]}
-			if action == "actions/cache/save" {
-				saved[cached] = true
-			} else {
-				restored[cached] = true
+			for _, step := range job.Steps {
+				// actions/setup-go keeps a cache unless it is told not to.
+				if strings.HasPrefix(step.Uses, "actions/cache") || strings.HasPrefix(step.Uses, "actions/setup-go@") && step.With["cache"] != "false" {
+					t.Errorf("%s: %s uses a cache in step %q", file, name, step.Name)
+				}
 			}
 		}
-	}
-	if len(saved) == 0 || !reflect.DeepEqual(saved, restored) {
-		t.Errorf("Pull Requests restore %v, but main saves %v", restored, saved)
 	}
 }
 
-// A wrong agentd would skip its compilation and its tests, so its key must cover every file that goes into it.
-func TestCIReusesAgentdOnlyFromTheSameSources(t *testing.T) {
-	const key = "agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}"
-	const reused = "${{ steps.agentd.outputs.cache-hit == 'true' && format('{0}/agentd', runner.temp) || '' }}"
-	caches, uses := 0, 0
-	for _, step := range readCIJobs(t)["microsandbox"].Steps {
-		if strings.HasPrefix(step.Uses, "actions/cache") {
-			caches++
-			if step.With["key"] != key || step.With["restore-keys"] != "" {
-				t.Errorf("step %q uses the key %q and the fallback %q, want only %q", step.Name, step.With["key"], step.With["restore-keys"], key)
+func TestCIReusesOnlyWhatMainCompiled(t *testing.T) {
+	// The name of agentd covers all of its sources, because a wrong agentd would skip its compilation and its tests.
+	const agentd = "agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}"
+	uploads := map[string]string{"docker-check": "go-packages", "microsandbox": agentd}
+	reuses := map[string]string{"docker-check": "go-packages", "postgres-scenarios": "go-packages", "microsandbox": agentd}
+	uploaded, reused := map[string]string{}, map[string]string{}
+	for name, job := range readCIJobs(t) {
+		for index, step := range job.Steps {
+			if artifact := step.With["name"]; strings.HasPrefix(step.Uses, "actions/upload-artifact@") && (artifact == "go-packages" || strings.HasPrefix(artifact, "agentd")) {
+				uploaded[name] = artifact
+				id, _, _ := strings.Cut(artifact, "-$")
+				pack := job.Steps[index-1]
+				if pack.ID != id || pack.If != "github.event_name == 'push' && github.ref == 'refs/heads/main'" || step.If != "steps."+id+".outcome == 'success'" {
+					t.Errorf("%s: %q after %q must run only on main, and only for a complete file", name, step.Name, pack.Name)
+				}
+				if pack.ContinueOnError != "true" || step.ContinueOnError != "true" {
+					t.Errorf("%s: %q and %q must not fail main", name, pack.Name, step.Name)
+				}
 			}
-		}
-		if value, ok := step.Env["OMNIGREX_MICROSANDBOX_AGENTD"]; ok {
-			uses++
-			if value != reused {
-				t.Errorf("step %q reuses agentd when %q, want %q", step.Name, value, reused)
+			if _, arguments, found := strings.Cut(step.Run, "sh scripts/ci-reuse-from-main.sh "); found {
+				reused[name] = strings.Fields(arguments)[0]
+				if reused[name] == `"$NAME"` {
+					reused[name] = step.Env["NAME"]
+				}
+				if step.If != "github.event_name == 'pull_request'" {
+					t.Errorf("%s: %q runs when %q, want only for Pull Requests", name, step.Name, step.If)
+				}
+			}
+			if _, ok := step.Env["OMNIGREX_MICROSANDBOX_AGENTD"]; ok {
+				t.Errorf("%s: %q names an agentd of its own", name, step.Name)
 			}
 		}
 	}
-	if caches != 2 || uses != 1 {
-		t.Errorf("found %d cache steps and %d uses of agentd, want 2 and 1", caches, uses)
+	if !reflect.DeepEqual(uploaded, uploads) || !reflect.DeepEqual(reused, reuses) {
+		t.Errorf("main uploads %v and Pull Requests reuse %v, want %v and %v", uploaded, reused, uploads, reuses)
 	}
 	dockerfile, err := os.ReadFile(filepath.Join(repositoryRoot(t), "Dockerfile.microsandbox"))
 	if err != nil {
@@ -230,7 +222,7 @@ func TestCIReusesAgentdOnlyFromTheSameSources(t *testing.T) {
 	if !found {
 		t.Fatal("Dockerfile.microsandbox has no agentd stage")
 	}
-	if strings.Contains(stages, "type=bind") {
+	if strings.Contains(stages, "--mount") {
 		t.Error("a mounted file goes into agentd, but its cache key does not cover it")
 	}
 	for _, line := range strings.Split(strings.ReplaceAll(stages, "\\\n", " "), "\n") {
@@ -246,60 +238,67 @@ func TestCIReusesAgentdOnlyFromTheSameSources(t *testing.T) {
 	}
 }
 
-func TestCIRefusesCachesOfThePullRequestItself(t *testing.T) {
-	const refusal = "sh scripts/ci-refuse-own-caches.sh"
-	jobs := readCIJobs(t)
-	// Only a job that runs after every restore, and again when one is repeated, sees each cache that was used.
-	last := jobs["check"].Steps[len(jobs["check"].Steps)-1]
-	if last.Run != refusal || last.If != "github.event_name == 'pull_request'" || last.ContinueOnError != "" {
-		t.Errorf("the check job must end with %q for every Pull Request, not with %+v", refusal, last)
-	}
-	var needs []string
-	needsOfCheck := jobs["check"].Needs
-	if err := needsOfCheck.Decode(&needs); err != nil {
-		t.Fatal(err)
-	}
-	for name, job := range jobs {
-		for _, step := range job.Steps {
-			if strings.HasPrefix(step.Uses, "actions/cache/restore@") && !slices.Contains(needs, name) {
-				t.Errorf("check does not wait for %s, which restores a cache", name)
-			}
-		}
+func TestReuseFromMainAcceptsOnlyArtifactsOfMain(t *testing.T) {
+	artifact := func(id int, branch string, headRepository int, expired bool) string {
+		return fmt.Sprintf(`{"id": %d, "expired": %t, "created_at": "2026-01-0%dT00:00:00Z", "workflow_run": {"head_sha": "commit", "head_branch": %q, "repository_id": 1, "head_repository_id": %d}}`, id, expired, id, branch, headRepository)
 	}
 	for name, tc := range map[string]struct {
-		base, head, cached string
-		refused            bool
+		artifacts []string
+		failure   string
+		want      string
+		fails     bool
 	}{
-		"no cache":                 {base: "main", head: "owner/name"},
-		"cache of main":            {base: "main", head: "owner/name", cached: "refs/heads/main"},
-		"cache of another branch":  {base: "main", head: "owner/name", cached: "refs/heads/other"},
-		"cache of the merge ref":   {base: "main", head: "owner/name", cached: "refs/pull/7/merge", refused: true},
-		"cache of the head branch": {base: "main", head: "owner/name", cached: "refs/heads/feature", refused: true},
-		"cache of the base branch": {base: "stacked", head: "owner/name", cached: "refs/heads/stacked", refused: true},
-		"same branch name in fork": {base: "main", head: "fork/name", cached: "refs/heads/feature"},
-		"merge ref of a fork":      {base: "main", head: "fork/name", cached: "refs/pull/7/merge", refused: true},
-		"GitHub does not answer":   {base: "main", head: "owner/name", cached: "failure", refused: true},
+		"nothing uploaded":            {},
+		"main":                        {artifacts: []string{artifact(1, "main", 1, false)}, want: "1"},
+		"newest of main":              {artifacts: []string{artifact(2, "main", 1, false), artifact(3, "main", 1, false), artifact(1, "main", 1, false)}, want: "3"},
+		"tag named main":              {artifacts: []string{artifact(1, "main", 1, false)}, failure: "tag"},
+		"GitHub does not compare":     {artifacts: []string{artifact(1, "main", 1, false)}, failure: "compare"},
+		"another branch":              {artifacts: []string{artifact(2, "feature", 1, false)}},
+		"main of a fork":              {artifacts: []string{artifact(2, "main", 9, false)}},
+		"expired":                     {artifacts: []string{artifact(2, "main", 1, true)}},
+		"newer from another branch":   {artifacts: []string{artifact(1, "main", 1, false), artifact(2, "feature", 1, false)}, want: "1"},
+		"GitHub does not list":        {artifacts: []string{artifact(1, "main", 1, false)}, failure: "list"},
+		"GitHub does not deliver":     {artifacts: []string{artifact(1, "main", 1, false)}, failure: "zip"},
+		"GitHub delivers a torn file": {artifacts: []string{artifact(1, "main", 1, false)}, failure: "torn", fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			stub := `#!/bin/sh
-[ "$CACHED" != failure ] || exit 1
-case " $* " in
-  *" repos/owner/name/actions/caches --raw-field ref=$CACHED "*) echo 2 ;;
-  *) echo 0 ;;
+			dir, target := t.TempDir(), t.TempDir()
+			for file, content := range map[string]string{
+				"list.json": `{"artifacts": [` + strings.Join(tc.artifacts, ",") + `]}`,
+				"gh": `#!/bin/sh
+set -eu
+case "$*" in
+  "api --method GET repos/owner/name/actions/artifacts --raw-field name=an-artifact --raw-field per_page=100")
+    test "$FAILURE" != list; cat "$FIXTURE/list.json" ;;
+  "api repos/owner/name/compare/commit...heads/main --jq .behind_by")
+    test "$FAILURE" != compare; if [ "$FAILURE" = tag ]; then echo 3; else echo 0; fi ;;
+  "api repos/owner/name/actions/artifacts/"*"/zip")
+    test "$FAILURE" != zip
+    if [ "$FAILURE" = torn ]; then echo torn; exit; fi
+    id="${2#*/artifacts/}"; mkdir "$FIXTURE/content"; echo "${id%/zip}" > "$FIXTURE/content/reused"
+    tar -C "$FIXTURE/content" -cf "$FIXTURE/packed.tar" reused
+    cd "$FIXTURE"; zip -q packed.zip packed.tar; cat packed.zip ;;
+  *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
-`
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o700); err != nil {
+`,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			command := exec.Command("sh", "scripts/ci-reuse-from-main.sh", "an-artifact", target)
+			command.Dir = repositoryRoot(t)
+			command.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "FIXTURE=" + dir, "FAILURE=" + tc.failure, "GITHUB_REPOSITORY=owner/name", "TMPDIR=" + dir}
+			output, err := command.CombinedOutput()
+			if (err != nil) != tc.fails {
+				t.Fatalf("result %v, want failure %t: %s", err, tc.fails, output)
+			}
+			got, err := os.ReadFile(filepath.Join(target, "reused"))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal(err)
 			}
-			command := exec.Command("sh", "-c", refusal)
-			command.Dir = repositoryRoot(t)
-			command.Env = []string{
-				"PATH=" + dir + ":" + os.Getenv("PATH"), "CACHED=" + tc.cached, "GITHUB_REPOSITORY=owner/name", "HEAD_REPOSITORY=" + tc.head,
-				"GITHUB_REF=refs/pull/7/merge", "GITHUB_HEAD_REF=feature", "GITHUB_BASE_REF=" + tc.base,
-			}
-			if output, err := command.CombinedOutput(); (err != nil) != tc.refused {
-				t.Errorf("result %v, want refused %t: %s", err, tc.refused, output)
+			if strings.TrimSpace(string(got)) != tc.want {
+				t.Errorf("reused artifact %q, want %q: %s", got, tc.want, output)
 			}
 		})
 	}
@@ -414,8 +413,8 @@ func cartesianProduct(dimensions ...[]string) [][]string {
 
 func TestCIAggregateFailsClosed(t *testing.T) {
 	job := readCIJobs(t)["check"]
-	if len(job.Steps) == 0 || job.Steps[0].Run == "" || job.Steps[0].If != "" || job.Steps[0].ContinueOnError != "" {
-		t.Fatal("expected an unconditional aggregate step first")
+	if len(job.Steps) != 1 || job.Steps[0].Run == "" {
+		t.Fatal("expected one executable aggregate step")
 	}
 	step := job.Steps[0]
 	// Each case gives one value per expression, in this order.
