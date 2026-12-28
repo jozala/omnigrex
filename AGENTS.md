@@ -32,6 +32,8 @@ Read the minimum repository context needed for the change.
 - Put any implementation plans or designs you prepare in `docs/plans/`.
 - When making or reviewing a consequential product, engineering, operations, Workflow, or architectural decision, load the `omnigrex-decision-records` skill and follow its recording guidance.
 - Do not modify `docs/plans/first-iteration.md`; it is an accepted specification.
+- Do not wait a fixed time in tests: it is bad design, because the test is always slow and still fails on a slow machine.
+  Wait for the condition itself with a deadline, or control the clock or the timeout of the code under test.
 - Capture implementation failures and regression behavior in tests when possible, rather than adding incident notes or implementation details to accepted specifications.
 - When tests are insufficient to explain an operational issue, use focused documentation under a dedicated `docs/` directory with one file per area.
 
