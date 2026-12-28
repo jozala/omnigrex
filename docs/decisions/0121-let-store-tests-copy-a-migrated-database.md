@@ -21,7 +21,7 @@ The rest of decision 0037 stays: each test has its own database with committed d
 ## Rationale
 
 A copy has exactly the schema that the migrations create, so a test of store behavior sees no difference.
-The explicit name keeps the choice visible in the test, while a changed default would silently take coverage from migration tests.
+Only `startMigratedPostgres` and the two helpers that call it give a copy, and each says so, while a changed default would silently take coverage from migration tests.
 The scenario tests already use such a template.
 
 ## Consequences
