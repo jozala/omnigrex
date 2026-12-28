@@ -97,6 +97,7 @@ type Turn interface {
 	BeginRecovery(context.Context) error
 	// PublishResult atomically publishes the immutable technical result and
 	// its result-ready delivery, transferring ownership to the consumer.
+	// Publishing the same result again succeeds and changes nothing.
 	PublishResult(context.Context, TechnicalResult) error
 }
 
