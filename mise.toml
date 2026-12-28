@@ -104,7 +104,7 @@ run = '''
 docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/microsandbox-golden-fixture:step08 .
 sh scripts/build-microsandbox-image.sh qualification omnigrex/microsandbox-qualification:step08
 set -o pipefail
-docker image save omnigrex/microsandbox-golden-fixture:step08 | docker run --rm --init -i \
+docker image save omnigrex/microsandbox-golden-fixture:step08 | docker run --rm -i \
   --label io.omnigrex.qualification=microsandbox-step08 \
   --device /dev/kvm --group-add "$OMNIGREX_MICROSANDBOX_KVM_GID" \
   --memory 6g --memory-swap 6g --cpus 2 --pids-limit 1024 \
@@ -179,7 +179,7 @@ run = '''
 : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the /dev/kvm group of the Docker host}"
 sh scripts/build-microsandbox-image.sh pi-qualification omnigrex/pi-qualification:step09
 set -o pipefail
-docker image save omnigrex/pi-diagnostic:step09 | docker run --rm --init -i \
+docker image save omnigrex/pi-diagnostic:step09 | docker run --rm -i \
   --label io.omnigrex.qualification=pi-step09 \
   --device /dev/kvm --group-add "$OMNIGREX_MICROSANDBOX_KVM_GID" \
   --memory 4g --memory-swap 4g --cpus 2 --pids-limit 1024 \
@@ -208,9 +208,8 @@ mise run test-pi-deployment
 
 [tasks.test-microsandbox]
 description = "Run the same release gates plus nested-container qualification on Linux/KVM"
-# Three groups run side by side. The two upgrade gates build the same image name, so they stay in one group.
-# --init lets the containers stop while they still load an image, when another group fails.
-depends = ["test-microsandbox-integration", "test-microsandbox-adapter-and-deployment", "test-microsandbox-workflow-and-upgrade"]
+# Three groups run side by side. A failure doesn't stop the other groups, because a stopped cleanup could leave a deployment running.
+run = "mise run --continue-on-error test-microsandbox-integration ::: test-microsandbox-adapter-and-deployment ::: test-microsandbox-workflow-and-upgrade"
 
 [tasks.test-microsandbox-adapter-and-deployment]
 hide = true
@@ -219,6 +218,7 @@ mise run test-pi-microsandbox-integration
 mise run test-pi-microsandbox-deployment
 '''
 
+# The two upgrade gates build the same image name, so they stay in one group.
 [tasks.test-microsandbox-workflow-and-upgrade]
 hide = true
 run = '''

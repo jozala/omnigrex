@@ -5,8 +5,7 @@ set -eu
 : "${OMNIGREX_PI_BUNDLE_OUTPUT:?provide an empty output directory}"
 test ! -e "$OMNIGREX_PI_BUNDLE_OUTPUT"
 work="$(mktemp -d)"
-container="omnigrex-pi-bundle-$(date +%s)-$$"
-trap 'docker rm --force "$container" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT HUP INT TERM
+trap 'rm -rf "$work"' EXIT HUP INT TERM
 go run ./scripts/pi-bundle validate-candidate > "$work/candidate.json"
 source_image="$(go run ./scripts/pi-bundle image)"
 target_image="$(jq -er .image "$work/candidate.json")"
@@ -17,9 +16,12 @@ version() {
   # Read the expected version without executing an unqualified image. The
   # integration gate still verifies the manifest/hash and actual locked SDK.
   rm -f "$work/package.json"
-  docker create --name "$container" --network none --entrypoint /bin/true "$1" >/dev/null || return 1
-  docker cp "$container:/opt/omnigrex/pi/package.json" "$work/package.json" || return 1
-  docker rm "$container" >/dev/null
+  id="$(docker create --network none --entrypoint /bin/true "$1")"
+  if ! docker cp "$id:/opt/omnigrex/pi/package.json" "$work/package.json"; then
+    docker rm "$id" >/dev/null
+    return 1
+  fi
+  docker rm "$id" >/dev/null
   if [ ! -f "$work/package.json" ] || [ -L "$work/package.json" ]; then return 1; fi
   jq -er '.dependencies["@earendil-works/pi-coding-agent"]' "$work/package.json"
 }
