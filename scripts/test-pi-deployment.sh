@@ -208,6 +208,13 @@ test "$(curl -sS -o /dev/null -w '%{http_code}' "$ui/")" = 401
 curl -fsS -H 'Remote-User: smoke' "$ui/" | grep -q '/assets/index-'
 curl -fsS -H 'Remote-User: smoke' "$ui/api/me" | grep -q '"user":"smoke"'
 curl -fsS -H 'Remote-User: smoke' "$ui/api/work-items" | grep -q '"work_items":\[\]'
+step='stylesheet and font of the UI'
+stylesheet="$(curl -fsS -H 'Remote-User: smoke' "$ui/" | grep -o '/assets/[^"]*\.css' | head -n 1)"
+test -n "$stylesheet"
+# The policy of the UI allows no font of another origin, so the image has it.
+font="$(curl -fsS -H 'Remote-User: smoke' "$ui$stylesheet" | grep -io '/assets/[^")]*inter[^")]*\.woff2' | head -n 1)"
+test -n "$font"
+curl -fsS -o /dev/null -H 'Remote-User: smoke' "$ui$font"
 # External GitHub fixture IDs intentionally fail. All independent operational
 # checks must pass, including disposable Pi/MCP initialization without prompts.
 step='doctor checks'
