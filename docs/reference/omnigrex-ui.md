@@ -93,6 +93,7 @@ What an agent ran with the tool, what the tool returned, and what the agent says
 | What a person can do, which asks GitHub | When a Stage or an Attempt started or ended, the state changed, somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again |
 
 Each model call that is stored is a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
+While the page of a Work Item cannot be read again, what a person can do there is not read either, and follows once the page is back.
 When what a person can do is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
 
 ### Reviews and new commits

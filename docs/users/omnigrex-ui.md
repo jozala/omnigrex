@@ -83,9 +83,12 @@ A completed Work Item whose Pull Request is still open stands here and under **N
 | Dormant | It was closed and reopened, and nothing was started since | Other Work Items |
 | Not started | It was created without a Workflow | Other Work Items |
 
+Once somebody answered the question of an agent, the pages say "Question answered" until the agent goes on.
+After the merge they say "No answer needed", because an answer does not continue the work any more.
+
 ## The page of a Work Item
 
-At the top stands what goes on: the state, a sentence such as "Waiting for CI, 4 min", and the latest Stages with how each one went and how long it took.
+At the top stands what goes on: the [state](#the-states), a sentence such as "Waiting for CI, 4 min", and the latest Stages with how each one went and how long it took.
 "Nothing needs you now." says that the work goes on without you.
 The link beside the Stages, such as "3 earlier", leads to the ones before them in the timeline.
 
