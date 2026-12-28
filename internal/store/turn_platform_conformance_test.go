@@ -980,6 +980,8 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 			t.Fatalf("Heartbeat() error = %v", err)
 		}
 		harness.PassTime(t, lease)
+		requireAuthorityLostError(t, "expired Heartbeat()", lost.Heartbeat(ctx, lease))
+		requireAuthorityLostError(t, "expired Acknowledge()", lost.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "expired"}))
 		recovered := awaitDelivery(t, harness, conformanceRoute, "consumer-2")
 		if recovered.Result().AgentTurnID != lost.Result().AgentTurnID || recovered.Result().Digest != lost.Result().Digest {
 			t.Fatalf("reclaimed delivery = %#v, want the same immutable result", recovered.Result())
