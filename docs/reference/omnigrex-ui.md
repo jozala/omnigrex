@@ -9,11 +9,14 @@ This page has the exact rules behind the pages of the UI.
 | --- | --- | --- |
 | Overview, which is Home in the navigation | `/` | The Work Items of all repositories, with their state, running Stage, and estimated cost |
 | Inbox | `/inbox` | The Work Items that need a person |
-| Work Item | `/work-items/W-12` for W-12 | Its state, Change Proposal, last CI outcome, description, plan revisions, tokens and cost by Stage, and its timeline |
+| Work Item | `/work-items/W-12` for W-12 | Its state, its latest Stages, description, timeline, Change Proposal, last CI outcome, plan revisions, and tokens and cost by Stage |
 | Usage | `/usage` | Tokens and estimated cost of every repository and Work Item |
 | New Work Item | `/work-items/new` | The form for a new Work Item |
 
-The timeline holds what people and agents said, and the starts and ends of the Attempts and Stages.
+The timeline holds what people and agents said, the starts and ends of the Attempts, and one entry for each run of a Stage.
+That entry has the last outcome of the run, how long it took, and everything that the agent reported in it.
+A Human Handoff repeats the report of the agent before it, and the timeline shows that report only once, in the entry of the Stage.
+The address `/work-items/W-12#R1` leads to the question round R1 on the page.
 
 The navigation of every page counts the Work Items that wait for a person beside "Home".
 It counts all entries of [the inbox](#the-inbox), whatever filters a page has.

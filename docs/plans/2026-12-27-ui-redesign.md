@@ -94,7 +94,7 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
 ### 3.3 Page of a Work Item
 
 - **Header**: title, state, one sentence that says what goes on, such as "Waiting for CI, 4 min", and the Stage strip.
-  It names no Pull Request, because the API does not tell whose checks a Stage waits for: those of the Change Proposal, of the Side Pull Request with a plan, or of the default branch after a merge.
+  It names no Pull Request, because the API does not tell whose checks a Stage waits for: those of the Change Proposal, of the Side Pull Request with a plan, or of the default branch.
   The sentence ends with "Nothing needs you now." while the Work Item is running, whether an agent works or a Stage waits, and while an answered question round waits for its agent (RD-14).
 - **Needs you**, only when a person has to act: the open question round with its form, or the Human Handoff with the whole report, the note, and Resume.
   Its heading says what to do, such as "Answer the developer", "Choose how to go on", or "Merge Pull Request #382".
@@ -139,6 +139,7 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
 
 A Human Handoff entry repeats the report of the agent in its text.
 The timeline leaves that text out when it ends with the report of the outcome before it, and shows it otherwise, such as for a failure that no agent reported.
+Omnigrex cuts that text after 4,000 characters and ends it with "...", so it may end within the report; it repeats the report then, too, and is left out.
 
 ### 3.4 What a Stage waits for
 
