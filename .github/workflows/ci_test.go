@@ -23,13 +23,14 @@ type ciJob struct {
 }
 
 type ciStep struct {
-	ID   string            `yaml:"id"`
-	Name string            `yaml:"name"`
-	Run  string            `yaml:"run"`
-	Env  map[string]string `yaml:"env"`
-	If   string            `yaml:"if"`
-	Uses string            `yaml:"uses"`
-	With map[string]string `yaml:"with"`
+	ID              string            `yaml:"id"`
+	Name            string            `yaml:"name"`
+	Run             string            `yaml:"run"`
+	Env             map[string]string `yaml:"env"`
+	If              string            `yaml:"if"`
+	Uses            string            `yaml:"uses"`
+	With            map[string]string `yaml:"with"`
+	ContinueOnError string            `yaml:"continue-on-error"`
 }
 
 func readCIJobs(t *testing.T) map[string]ciJob {
@@ -143,7 +144,6 @@ func TestCICancelsOnlyOutdatedPullRequestRuns(t *testing.T) {
 	}
 }
 
-// Only a run on main may write a cache, and only a Pull Request may read one, so nothing that a Pull Request built reaches main, and main builds and qualifies every release from scratch.
 // A cache does not say which run saved it, so no job of these workflows may use one.
 func TestCIUsesNoCache(t *testing.T) {
 	for _, file := range []string{"ci.yaml", "release-alpha.yaml", "release-stable.yaml"} {
@@ -185,11 +185,16 @@ func TestCIReusesOnlyWhatMainCompiled(t *testing.T) {
 	reuses := map[string]string{"docker-check": "go-packages", "postgres-scenarios": "go-packages", "microsandbox": agentd}
 	uploaded, reused := map[string]string{}, map[string]string{}
 	for name, job := range readCIJobs(t) {
-		for _, step := range job.Steps {
+		for index, step := range job.Steps {
 			if artifact := step.With["name"]; strings.HasPrefix(step.Uses, "actions/upload-artifact@") && (artifact == "go-packages" || strings.HasPrefix(artifact, "agentd")) {
 				uploaded[name] = artifact
-				if step.If != "github.event_name == 'push' && github.ref == 'refs/heads/main'" {
-					t.Errorf("%s: %q runs when %q, want only on main", name, step.Name, step.If)
+				id, _, _ := strings.Cut(artifact, "-$")
+				pack := job.Steps[index-1]
+				if pack.ID != id || pack.If != "github.event_name == 'push' && github.ref == 'refs/heads/main'" || step.If != "steps."+id+".outcome == 'success'" {
+					t.Errorf("%s: %q after %q must run only on main, and only for a complete file", name, step.Name, pack.Name)
+				}
+				if pack.ContinueOnError != "true" || step.ContinueOnError != "true" {
+					t.Errorf("%s: %q and %q must not fail main", name, pack.Name, step.Name)
 				}
 			}
 			if _, arguments, found := strings.Cut(step.Run, "sh scripts/ci-reuse-from-main.sh "); found {
@@ -217,7 +222,7 @@ func TestCIReusesOnlyWhatMainCompiled(t *testing.T) {
 	if !found {
 		t.Fatal("Dockerfile.microsandbox has no agentd stage")
 	}
-	if strings.Contains(stages, "type=bind") {
+	if strings.Contains(stages, "--mount") {
 		t.Error("a mounted file goes into agentd, but its cache key does not cover it")
 	}
 	for _, line := range strings.Split(strings.ReplaceAll(stages, "\\\n", " "), "\n") {
@@ -235,7 +240,7 @@ func TestCIReusesOnlyWhatMainCompiled(t *testing.T) {
 
 func TestReuseFromMainAcceptsOnlyArtifactsOfMain(t *testing.T) {
 	artifact := func(id int, branch string, headRepository int, expired bool) string {
-		return fmt.Sprintf(`{"id": %d, "expired": %t, "created_at": "2026-01-0%dT00:00:00Z", "workflow_run": {"head_branch": %q, "repository_id": 1, "head_repository_id": %d}}`, id, expired, id, branch, headRepository)
+		return fmt.Sprintf(`{"id": %d, "expired": %t, "created_at": "2026-01-0%dT00:00:00Z", "workflow_run": {"head_sha": "commit", "head_branch": %q, "repository_id": 1, "head_repository_id": %d}}`, id, expired, id, branch, headRepository)
 	}
 	for name, tc := range map[string]struct {
 		artifacts []string
@@ -246,6 +251,8 @@ func TestReuseFromMainAcceptsOnlyArtifactsOfMain(t *testing.T) {
 		"nothing uploaded":            {},
 		"main":                        {artifacts: []string{artifact(1, "main", 1, false)}, want: "1"},
 		"newest of main":              {artifacts: []string{artifact(2, "main", 1, false), artifact(3, "main", 1, false), artifact(1, "main", 1, false)}, want: "3"},
+		"tag named main":              {artifacts: []string{artifact(1, "main", 1, false)}, failure: "tag"},
+		"GitHub does not compare":     {artifacts: []string{artifact(1, "main", 1, false)}, failure: "compare"},
 		"another branch":              {artifacts: []string{artifact(2, "feature", 1, false)}},
 		"main of a fork":              {artifacts: []string{artifact(2, "main", 9, false)}},
 		"expired":                     {artifacts: []string{artifact(2, "main", 1, true)}},
@@ -263,6 +270,8 @@ set -eu
 case "$*" in
   "api --method GET repos/owner/name/actions/artifacts --raw-field name=an-artifact --raw-field per_page=100")
     test "$FAILURE" != list; cat "$FIXTURE/list.json" ;;
+  "api repos/owner/name/compare/commit...heads/main --jq .behind_by")
+    test "$FAILURE" != compare; if [ "$FAILURE" = tag ]; then echo 3; else echo 0; fi ;;
   "api repos/owner/name/actions/artifacts/"*"/zip")
     test "$FAILURE" != zip
     if [ "$FAILURE" = torn ]; then echo torn; exit; fi

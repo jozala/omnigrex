@@ -154,12 +154,16 @@ jobs:
       - name: Compile live GitHub App gate
         run: go test -tags=live ./internal/github -run '^$'
 
+      # These files only help Pull Requests, so main does not fail without them.
       - name: Pack the Go packages for Pull Requests
+        id: go-packages
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
         run: tar -C "$HOME" -cf "$RUNNER_TEMP/go-packages.tar" .cache/go-build go/pkg/mod
 
       - name: Upload the Go packages for Pull Requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.go-packages.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
         with:
           name: go-packages
@@ -283,13 +287,17 @@ jobs:
         run: |
           mise install
           mise run test-microsandbox
+      # This file only helps Pull Requests, so main does not fail without it.
       - name: Pack the compiled agentd for Pull Requests
+        id: agentd
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
         run: |
           docker build --file Dockerfile.microsandbox --target agentd --output "$RUNNER_TEMP/agentd" .
           tar -C "$RUNNER_TEMP/agentd" -cf "$RUNNER_TEMP/agentd.tar" agentd
       - name: Upload the compiled agentd for Pull Requests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.agentd.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
         with:
           name: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}

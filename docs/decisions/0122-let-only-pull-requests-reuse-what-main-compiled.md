@@ -13,7 +13,7 @@ Sharing the compiled files saves this work, but files that a Pull Request can su
 ## Decision
 
 A run on `main` uploads two artifacts after its tests pass: the Go build and module caches of `docker-check`, and the compiled `agentd` of `microsandbox`.
-Only Pull Requests reuse them, only in the qualification jobs, and only when GitHub records that a run on `main` of this repository made them.
+Only Pull Requests reuse them, only in the qualification jobs, and only when GitHub records that a run on `main` of this repository made them, from a commit that is on `main`.
 A Pull Request reuses `agentd` only when `Dockerfile.microsandbox` and the files in `agent/microsandbox/` are the same as on `main`; otherwise it compiles and tests `agentd` itself.
 Runs on `main` reuse nothing, and neither do the jobs that publish or smoke-test a release.
 The CI and release workflows use no GitHub Actions cache and set `cache-mode: none`, so GitHub refuses one that a later change adds by accident.
@@ -34,7 +34,8 @@ Publishing `agentd` as an image of its own would also speed up `main`, but it ad
 `main` stays the slower, independent proof that everything builds from its sources.
 The first Pull Requests after a change of these sources take longer, until a run on `main` has uploaded the new artifact.
 When `main` has no run for a week, its Go artifact expires and Pull Requests compile everything themselves.
-`TestCIUsesNoCache` and `TestCIReusesOnlyWhatMainCompiled` enforce these rules.
+A run on `main` does not fail when it cannot upload an artifact, because only Pull Requests need it.
+`TestCIUsesNoCache`, `TestCIReusesOnlyWhatMainCompiled`, and `TestReuseFromMainAcceptsOnlyArtifactsOfMain` enforce these rules.
 
 ## Links
 
