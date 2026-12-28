@@ -117,6 +117,8 @@ test('an update that fails leaves what there is, and comes later', async ({ page
   await expect(page.getByRole('alert')).toHaveCount(0);
   await answer(page, { inbox: [{ work_item: { ...greeting, title: 'Add a goodbye' }, needed: [] }] });
   await expect(page.getByText('Add a goodbye')).toBeVisible({ timeout: 15_000 });
+  // The page began its stream again after each read that failed, and left none open.
+  await expect.poll(events.open).toBe(1);
 });
 
 test('a tab that is shown again without a stream reads once', async ({ page, events }) => {

@@ -35,6 +35,9 @@ const everything: Parameters<typeof answer>[1] = {
 const allFail = (page: Page) =>
   page.route('**/api/inbox', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
 
+/** The clock of a page goes on in many short steps, between which the answers can come. */
+const steps = { intervals: [50], timeout: 20_000 };
+
 const behind = (page: Page) => page.getByText('This page does not update by itself now.');
 
 /** Checks how many Work Items Home lists under "Needs you". */
@@ -215,31 +218,35 @@ test('one list of Home that cannot be read anew is enough to say that it does no
   await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
   await expect.poll(events.open).toBe(1);
 
-  await page.route('**/api/work-items', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
+  await page.route('**/api/work-items', async (route) => {
+    // The inbox is read well before, while the stream is open.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await route.fulfill({ status: 500, json: { error: 'It failed.' } });
+  });
   events.changed('W-3');
   await expect
     .poll(async () => {
       await page.clock.runFor(1000);
-      return events.asked();
-    })
-    .toBeGreaterThan(3);
-  await page.clock.runFor(30_000);
-  await expect(behind(page)).toBeVisible();
+      return behind(page).count();
+    }, steps)
+    .toBe(1);
   // The stream opens again, and the inbox is read well each time, but the page is still behind.
   const asked = events.asked();
-  for (let seconds = 0; seconds < 150; seconds += 10) {
-    await page.clock.runFor(10_000);
-    await expect(behind(page)).toBeVisible({ timeout: 500 });
-  }
-  expect(events.asked()).toBeGreaterThan(asked + 1);
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(2000);
+      expect(await behind(page).count()).toBe(1);
+      return events.asked();
+    }, steps)
+    .toBeGreaterThan(asked + 2);
   await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
 
   await answer(page, { ...everything, inbox: [waits(licence)] });
   await expect
     .poll(async () => {
-      await page.clock.runFor(20_000);
+      await page.clock.runFor(2000);
       return behind(page).count();
-    })
+    }, steps)
     .toBe(0);
 });
 
