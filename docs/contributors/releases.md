@@ -14,7 +14,8 @@ All existing jobs must pass, including `check`, development qualification, both 
 It also publishes the development image against that selected Pi base, but does not publish a new Pi candidate.
 Use the separate [explicit candidate build and qualification dispatches](runtime-qualification.md#qualify-an-unselected-bundle-before-adoption) when preparing a new runtime; neither dispatch adopts it.
 Both product smoke jobs verify and extract that payload and use its packaged Compose files with those captured digests.
-Only afterward does `release-candidate` record job IDs and upload `release-candidate-RUN-ATTEMPT` with a machine-readable `candidate.json`, deployment payload, and checksums.
+CI publishes beside the tests, so published images and a payload can also exist for a commit that fails them.
+Only after `check` and all smoke jobs have passed does `release-candidate` record job IDs and upload `release-candidate-RUN-ATTEMPT` with a machine-readable `candidate.json`, deployment payload, and checksums.
 Main CI creates no version tag or GitHub Release.
 
 The early **Build/publication output — not deployment approval** summary separates selected production Pi from any newly published, unselected Pi candidate.
@@ -40,7 +41,8 @@ The release workflow verifies the run's repository, workflow ID/path, push event
 Required artifacts have 14-day retention; unavailable, expired, skipped, failed, cancelled, or incomplete evidence is not eligible.
 Older qualified main commits are allowed while this evidence exists.
 If a run is rerun, use **Re-run all jobs** so every required job and payload belongs to that attempt.
-A partial rerun cannot reuse old qualification evidence; it fails closed.
+A partial rerun that does not repeat `publish` fails closed, because the payload belongs to the earlier attempt.
+This also applies when only a test failed, because `publish` runs beside the tests.
 A rerun can republish commit image tags; release operations never resolve those tags.
 After evidence expires, select a newly qualified build rather than bypassing validation or rebuilding inside a release workflow.
 

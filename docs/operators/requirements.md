@@ -9,7 +9,8 @@ Disposable Pi Runtime Processes run on one installation-selected Docker or Micro
 Pi is the coding-agent runtime.
 
 Production hosts use published `linux/amd64` images and commit-pinned deployment files without cloning the repository.
-Select a commit whose matching images passed publication and both-backend exact-digest deployment smoke.
+Select a release, or a commit whose CI run on `main` passed `release-candidate`.
+Published images alone are not enough, because CI also publishes the images of a commit that fails its tests.
 A source build or synthetic fixture alone does not establish release qualification.
 
 ## Host prerequisites

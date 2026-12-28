@@ -144,7 +144,7 @@ func bundleQualification(ctx context.Context, api githubAPI, b Build) error {
 	names := []string{"qualify-pi-bundle-docker", "qualify-pi-bundle-microsandbox"}
 	if p.Version == 1 {
 		commit = p.SourceCommit
-		names = []string{"deploy-smoke", "deploy-smoke-microsandbox"}
+		names = []string{"deploy-smoke", "deploy-smoke-microsandbox", "check"} // The smokes do not imply passed tests.
 	}
 	origin := Build{Commit: commit, RunID: p.Qualification.RunID, Attempt: p.Qualification.Attempt}
 	evidence, err := qualification(ctx, api, origin, names)

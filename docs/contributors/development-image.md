@@ -36,8 +36,8 @@ The base must provide supported `pi-rpc/v2` storage under `/home/omnigrex/.local
 
 Only the `development` target is published.
 Cache, browser, and repository qualification targets add disposable fixtures excluded from the production image.
-Before publication, the independent CI `development-qualification` job must pass the module-source check, Chromium launch/rendering check, and unit suite with the selected-bundle-derived image's actual system tools, including jq-based deployment fixtures.
-The required `check` job waits for this qualification, Docker checks, and Microsandbox qualification before publication.
+Before a release candidate, the independent CI `development-qualification` job must pass the module-source check, Chromium launch/rendering check, and unit suite with the selected-bundle-derived image's actual system tools, including jq-based deployment fixtures.
+The required `check` job waits for this qualification, Docker checks, and Microsandbox qualification, and the release candidate waits for `check`.
 
 ## Chromium system libraries
 
@@ -88,8 +88,9 @@ It checks what only this environment can show:
 - The Pi Session continues in the second microVM, nested background containers end with it, and Pi initializes against the diagnostic MCP server.
 
 It does not run the repository's own suites, which other CI jobs run; see [decision 0120](../decisions/0120-check-only-the-environment-in-the-development-smoke.md).
-Only a successful job emits the digest-pinned `development-environment` artifact for repository promotion.
-After product release readiness also succeeds, the `release-candidate` job reuses this artifact in its qualified deployment guidance summary and `deployment-guidance-RUN-ATTEMPT` Markdown artifact.
+The job runs beside the tests of the same commit, so it uploads the digest-pinned environment only as `development-environment-unqualified-RUN-ATTEMPT`.
+After product release readiness also succeeds, the `release-candidate` job uploads the same file as the `development-environment` artifact for repository promotion.
+It also uses the file in its qualified deployment guidance summary and `deployment-guidance-RUN-ATTEMPT` Markdown artifact.
 The development YAML is specific to the Omnigrex repository and independently adopted, not an automatic update for every managed repository or part of the product release payload.
 
 To repeat qualification on a Linux/amd64 Docker host with KVM:

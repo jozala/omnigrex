@@ -341,10 +341,10 @@ func TestCIQualificationDependencies(t *testing.T) {
 	if got := jobs["check"].If; got != "always()" {
 		t.Errorf("aggregate must run even when a qualification fails or is skipped, got %q", got)
 	}
-	if got := ciNeeds(t, jobs["publish"]); !reflect.DeepEqual(got, []string{"check"}) {
-		t.Errorf("publication must require the aggregate, got %v", got)
+	if got := ciNeeds(t, jobs["publish"]); len(got) != 0 {
+		t.Errorf("publication must run beside the qualifications, got needs %v", got)
 	}
-	if got := jobs["publish"].If; got != afterNeedsSucceed([]string{"check"}, "github.event_name == 'push' && github.ref == 'refs/heads/main'") {
+	if got := jobs["publish"].If; got != "github.event_name == 'push' && github.ref == 'refs/heads/main'" {
 		t.Errorf("publication must remain main-push-only, got %q", got)
 	}
 }
