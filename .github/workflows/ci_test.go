@@ -22,6 +22,8 @@ type ciJob struct {
 	Needs yaml.Node         `yaml:"needs"`
 	Env   map[string]string `yaml:"env"`
 	Steps []ciStep          `yaml:"steps"`
+
+	ContinueOnError string `yaml:"continue-on-error"`
 }
 
 type ciStep struct {
@@ -322,6 +324,9 @@ func TestCIQualificationDependencies(t *testing.T) {
 		if needs := ciNeeds(t, job); !reflect.DeepEqual(needs, []string{"changes"}) || job.If != "needs.changes.outputs.code_qualification == 'required'" {
 			t.Errorf("%s must run independently whenever code qualification is required, got needs %v, if %q", name, needs, job.If)
 		}
+		if job.ContinueOnError != "" {
+			t.Errorf("%s must not hide a failure", name)
+		}
 	}
 	nonCode := jobs["non-code-qualification"]
 	if needs := ciNeeds(t, nonCode); !reflect.DeepEqual(needs, []string{"changes"}) || nonCode.If != "needs.changes.outputs.code_qualification == 'not-required'" {
@@ -444,18 +449,25 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 		}
 	}
 	results := []string{"success", "failure", "cancelled", "skipped", ""}
-	// Every combination of three results of the six jobs, and each other result of one job beside those that pass.
-	three := []string{"success", "failure", "skipped"}
-	jobResults := cartesianProduct(three, three, three, three, three, three)
+	// All combinations of all results would take minutes. These find each check that forgives one bad result in any
+	// number of jobs, or two different ones in two jobs.
+	var jobResults [][]string
+	bad := []string{"failure", "cancelled", ""}
+	for _, result := range bad {
+		values := []string{"success", "skipped", result}
+		jobResults = append(jobResults, cartesianProduct(values, values, values, values, values, values)...)
+	}
 	for _, passing := range [][]string{
 		{"success", "success", "success", "success", "success", "skipped"},
 		{"skipped", "skipped", "skipped", "skipped", "skipped", "success"},
 	} {
-		for job := range passing {
-			for _, result := range []string{"cancelled", ""} {
-				jobs := slices.Clone(passing)
-				jobs[job] = result
-				jobResults = append(jobResults, jobs)
+		for first := range passing {
+			for second := range first {
+				for _, pair := range cartesianProduct(bad, bad) {
+					jobs := slices.Clone(passing)
+					jobs[first], jobs[second] = pair[0], pair[1]
+					jobResults = append(jobResults, jobs)
+				}
 			}
 		}
 	}
@@ -1307,27 +1319,21 @@ func TestCIChecksTheUI(t *testing.T) {
 	}
 	version, major := pinned[1], pinned[2]
 	var commands strings.Builder
-	jobs := readCIJobs(t)
-	// docker-check needs Node too: it embeds the UI's build.
-	for _, name := range []string{"ui", "docker-check"} {
-		node := ""
-		for _, step := range jobs[name].Steps {
-			if name == "ui" {
-				commands.WriteString(step.Run + "\n")
-				if step.Background || step.ContinueOnError != "" || step.If != "" {
-					t.Errorf("ui: step %q must always run and must not hide a failure", step.Name)
-				}
-			}
-			if strings.HasPrefix(step.Uses, "actions/setup-node@") {
-				node = step.With["node-version"]
-			}
+	node := ""
+	for _, step := range readCIJobs(t)["ui"].Steps {
+		commands.WriteString(step.Run + "\n")
+		if step.Background || step.ContinueOnError != "" || step.If != "" {
+			t.Errorf("ui: step %q must always run and must not hide a failure", step.Name)
 		}
-		if node != version {
-			t.Errorf("%s sets up Node %q, want %s of mise.toml", name, node, version)
+		if strings.HasPrefix(step.Uses, "actions/setup-node@") {
+			node = step.With["node-version"]
 		}
 	}
-	for _, command := range []string{"npm ci ", "npm run check\n", "npm run build\n", "playwright install --with-deps --only-shell chromium\n", "npm run test:browser\n"} {
-		if !strings.Contains(commands.String(), command) {
+	if node != version {
+		t.Errorf("ui sets up Node %q, want %s of mise.toml", node, version)
+	}
+	for _, command := range []string{"npm ci ", "npm run check\n", "npm run build\n", "npx playwright install --with-deps --only-shell chromium\n", "npm run test:browser\n"} {
+		if !strings.Contains("\n"+commands.String(), "\n"+command) {
 			t.Errorf("ui does not run %q", strings.TrimSpace(command))
 		}
 	}

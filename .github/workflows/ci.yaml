@@ -83,11 +83,6 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.22.2'
-
       - name: Validate Docker Compose
         env:
           OMNIGREX_DOCKER_GID: "0"
@@ -110,13 +105,6 @@ jobs:
 
       - name: Build test timing tool
         run: go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings
-
-      # Go embeds this build, so it must be complete before any group compiles.
-      - name: Build the UI
-        working-directory: ui
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
 
       # The rest of the job runs in three groups side by side, because the tests mostly wait.
       # The unit tests are not here: development-qualification runs them in the development image.
@@ -219,7 +207,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Browser tests that open many pages run out of time next to other work, so the UI has a machine of its own.
+  # Browser tests that open many pages can run out of time next to other work, so the UI has a machine of its own.
   ui:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
