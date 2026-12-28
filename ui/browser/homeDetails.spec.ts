@@ -354,7 +354,10 @@ test.describe('an inbox whose last read failed hides nothing and claims nothing'
     await page.goto('/');
     await expect(needsYou(page).getByRole('listitem')).toHaveText([/W-5/]);
     await expect.poll(events.open).toBe(1);
-    await answer(page, { workItems: [{ ...before, state: 'running', workflow: 'delivery' }] });
+    await answer(page, {
+      workItems: [{ ...before, state: 'running', workflow: 'delivery' }],
+      inbox: [waits(before)],
+    });
     await fails(page, wholeInbox);
     events.changed('W-5');
     await expect(page.getByLabel('Workflow').getByRole('option')).toHaveText(['All Workflows', 'delivery', 'triage']);
