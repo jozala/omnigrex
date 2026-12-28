@@ -391,7 +391,7 @@ test.describe('until the page read what a person can do after the Work Item chan
   const used = 'the Stage used up its runs.';
   const again = /The timeline tells when something that waited did not start/;
   const impossible = declared('redraft', { admissible: false, merged: true, reason: 'it was merged.' });
-  for (const { what, shown, texts, path = 'actions' } of [
+  for (const { what, shown, texts, path = 'actions', hindered } of [
     { what: 'missing actions', shown: idle({ actions: [close], unavailable }), texts: [unavailable] },
     { what: 'nothing to choose', shown: idle({ actions: [close] }), texts: [/The Workflow declares no action/] },
     {
@@ -408,6 +408,12 @@ test.describe('until the page read what a person can do after the Work Item chan
       what: 'why no changes can be asked for',
       shown: completed({ actions: [close], review_unavailable: outage }),
       texts: [outage],
+      hindered: { name: 'Ask for changes', reason: 'What you can do now is not known' },
+    },
+    {
+      what: 'what a resume starts',
+      shown: handedOver({ actions: [resume, close] }),
+      texts: ['Starts a new Attempt at the Stage drafting.'],
     },
     {
       what: 'what the side column says of all actions',
@@ -426,10 +432,18 @@ test.describe('until the page read what a person can do after the Work Item chan
       texts: [used],
       path: 'workflows',
     },
-  ] satisfies { what: string; shown: Shown; texts: (string | RegExp)[]; path?: 'actions' | 'workflows' }[]) {
+  ] satisfies {
+    what: string;
+    shown: Shown;
+    texts: (string | RegExp)[];
+    path?: 'actions' | 'workflows';
+    /** The button of the panel that cannot be used once the read failed, and why. */
+    hindered?: { name: string; reason: string };
+  }[]) {
     test(`nobody sees what was so before, and it goes when the read fails: ${what}`, async ({ page, events }) => {
       const at = (from: number): Shown => ({ ...shown, timeline: [...(shown.timeline ?? []), said(from)] });
-      const icon = main(page).locator('.lucide-triangle-alert');
+      // The header and the timeline have the same icon for a Human Handoff.
+      const icon = panel(page).or(column(page)).locator('.lucide-triangle-alert');
       const seen = async (visible: boolean) => {
         for (const text of texts) {
           await expect(main(page).getByText(text)).toBeVisible({ visible });
@@ -458,6 +472,11 @@ test.describe('until the page read what a person can do after the Work Item chan
       await expect(main(page).getByRole('alert').first()).toContainText(failing);
       for (const text of texts) {
         await expect(main(page).getByText(text)).toHaveCount(0);
+      }
+      if (hindered) {
+        await expectHindered(buttonOf(panel(page), hindered.name), hindered.reason);
+        // The side column has a heading with the same words.
+        await expect(panel(page).getByText(hindered.reason)).toBeVisible();
       }
     });
   }
@@ -530,6 +549,34 @@ test.describe('until the page read what a person can do after the Work Item chan
       });
     }
   }
+
+  test('"Give a Review" keeps the place that it had last, and not one in the panel from before', async ({
+    page,
+    events,
+  }) => {
+    const review = { review_commit: commit, review_starts: starts };
+    const impossible = { ...implement, admissible: false, reason: early };
+    await shows(page, idle({ actions: [impossible, close], ...review }));
+    await page.goto('/work-items/W-3');
+    await expect.poll(events.open).toBe(1);
+    await expect(buttonOf(panel(page), 'Give a Review')).toBeEnabled();
+    await shows(page, running({ actions: [impossible, close], ...review }));
+    events.changed('W-3');
+    await expectNoPanel(page);
+    await expect(main(page).getByText('Loading…')).toHaveCount(0);
+    const button = buttonOf(column(page), 'Give a Review');
+    await expect(button).toBeEnabled();
+    await button.focus();
+    const after = idle({ actions: [implement, close], ...review }, { timeline: [...drafted, said(20)] });
+    const letGo = await showsLate(page, after, 'actions', events.changed);
+    await expect(panel(page)).toContainText('Loading…');
+    await expect(button).toBeFocused();
+    await expect(buttonOf(main(page), 'Give a Review')).toHaveCount(1);
+    letGo();
+    await expect(panel(page)).not.toContainText('Loading');
+    await expect(button).toBeFocused();
+    await expect(buttonOf(main(page), 'Give a Review')).toHaveCount(1);
+  });
 
   test('no Workflow starts', async ({ page, events }) => {
     const offered = (key: string) => [{ name: 'delivery', admissible: true, key }];
