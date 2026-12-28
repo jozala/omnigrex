@@ -11,6 +11,7 @@ With a Linked Issue, the shipped Workflows also show `omnigrex:needs-human` ther
 ## Read the cause
 
 Open the Work Item: under **Resume the work** you find why it stopped, in one sentence, and the details, such as the agent's own reason.
+After the Pull Request was merged, nothing resumes the work any more, and the cause stands in the **Timeline** alone.
 Treat an agent's reason as a claim to check, not as proof that nothing else failed.
 
 | What the page says | Cause in the log | What to do |

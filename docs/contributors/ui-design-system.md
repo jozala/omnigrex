@@ -55,7 +55,7 @@ The build contains its Latin characters in all weights, and other characters hav
 | `OutcomeMark` | How a run of a Stage went or goes: `Mark` shows words with their icon, and `outcomeLook` tells the icon and the colour of an outcome |
 | `StageStrip` | The latest steps of the work, with the current one marked: four, or two where it is narrow |
 | `Disclosure` | Contents of which only the name, and maybe the beginning, are there until a person opens them, such as the report of a Stage |
-| `Dialog` | A question or a form over the page, in the dialog of the browser, which keeps the focus and gives it back to what opened it |
+| `Dialog` | A question or a form over the page, in the dialog of the browser, which keeps the focus and gives it back to what opened it, or to the element `#actions` when that is gone |
 | `TextField` | A field for a text of several lines with its label. With a `name`, the focus and the selection follow it when it moves to another place on the page |
 | `Notice` | What went wrong or needs a word in place of contents, with a button to try again. It lies in `ui/src/` |
 | `ExternalLink` | Every link that leaves Omnigrex, with its icon and a description for who hears the page |

@@ -117,7 +117,7 @@ At the right, or at the end on a narrow screen:
 - **Usage**: the estimated cost, and under **Tokens by Stage** what each Stage used.
 - **Actions**: what else you can do; see [Actions](#actions).
 - **Start a Workflow**: starts another one after the last has ended.
-  It is there only while one can start.
+  It is there only while one can start, or to say why the Workflows cannot be read.
 
 When two people do the same thing at the same time, it happens once, and the second one learns who did it.
 
@@ -132,12 +132,15 @@ When two people do the same thing at the same time, it happens once, and the sec
 | **Close the Work Item** | The Pull Request was merged, and the work did not end | That no agent goes on, and **Close** |
 
 When no action is possible, the panel says so in place of **Choose how to go on**, with the reasons.
+It then offers **Give a Review** if a Review would still move the work on, or says why nobody can tell that now.
 **Add a note** beside an action opens a field for what the agent should know.
 What an action would stop, or wait for first, stands beside its button.
 
 What you began to write stays when the work moves on: it goes to the right side, with the reason why it cannot be sent.
 
 ### Actions
+
+While the page reads again what you can do, because the Work Item changed, the buttons wait.
 
 - An action of the Workflow that takes a text opens its field first; a second click sends it.
   One that is not possible now says why.
