@@ -146,7 +146,7 @@ The timeline leaves that text out when it ends with the report of the outcome be
 | Member | Value |
 | --- | --- |
 | `for` | `checks` when the active Stage waits for the checks of the Code Host, `free_agent` when its Agent Turn is queued because all agents are busy |
-| `since` | When the active Stage started |
+| `since` | When the active Stage started, absent when that was not recorded |
 
 It is absent for anything else, also when an agent works, and in a Human Handoff.
 The UI then shows the Stage and what the event stream tells about its agent, as today.
@@ -171,7 +171,7 @@ A plan revision keeps its own page, in the new layout.
 - The timeline of `GET /api/work-items/{reference}` holds the start and end of every Stage and Attempt with times, so strip, rows, and durations need nothing new.
 - `started_at` is the start of the latest Attempt, and no list tells since when a Stage runs.
 - The state `running` also covers a queued Stage; `OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT` is 2 by default, and a further Turn stays `QUEUED` in `agent_turns`.
-- `repository.Activation.Checks` tells a Stage that waits for checks from one that runs an agent.
+- `repository.Activation.Checks` tells a Stage that the provider evaluates from one that runs an agent, and only the kind of the Stage tells whether it waits for checks, because one that merges or publishes is evaluated, too.
 - The event stream knows a running Turn from its prompt on, and claiming a Turn is no write of the ports that `repository.Announcing` watches.
 - `internal/ui/content-security-policy.txt` allows only own origins, so inline `<style>` elements are blocked, and the browser suite runs under this policy.
   Base UI documents a `CSPProvider` that leaves such elements out.
