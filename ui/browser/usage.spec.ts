@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { answer, expect, type Schemas, test } from './api';
+import { answer, expect, expectTables, type Schemas, test } from './api';
 
 // M9 slice U7, usage and cost (UI-Q23, Q34, Q42; M9 plan section 2.6): the scenario work-item-cost-sums-its-turns as a
 // person sees it. The scenarios of internal/scenario/configurabletarget cover the sums that the API answers.
@@ -64,8 +64,10 @@ test('the overview tells the estimated cost of each Work Item', async ({ page })
       workItem('W-4', 'Add a logo'),
     ],
   });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
 
+  await expectTables(page, 'tables');
   await expect(page.getByRole('columnheader', { name: /estimated cost/i })).toBeVisible();
   await expect(rowOf(page, 'W-1')).toContainText('$4.20');
   await expect(rowOf(page, 'W-2')).toContainText(noPrice);

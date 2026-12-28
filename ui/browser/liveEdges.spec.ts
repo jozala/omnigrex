@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { answer, decides, expect, type Schemas } from './api';
+import { answer, decides, expect, expectTables, type Schemas } from './api';
 import { readsOf, test } from './events';
 
 // What the page does when the event stream or a read does not work (M9 slice U6), and what an update leaves alone, beyond
@@ -44,23 +44,30 @@ for (const { what, answered } of [
   });
 }
 
-test('a page that is not current for long says so quietly, until it is', async ({ page, events }) => {
-  await page.clock.install();
-  events.answers('with an error');
-  await answer(page, { workItems: [greeting] });
-  await page.goto('/');
-  await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
-  const behind = page.getByText('This page does not update by itself now.');
-  await page.clock.runFor(20_000);
-  await expect(behind).toHaveCount(0);
-  await page.clock.runFor(15_000);
-  await expect(behind).toBeVisible();
-  await expect(page.getByText('It catches up once Omnigrex answers again.')).toBeVisible();
-  await expect(page.getByRole('alert')).toHaveCount(0);
-  events.answers('at once');
-  await page.clock.runFor(60_000);
-  await expect(behind).toHaveCount(0);
-});
+for (const path of ['/', '/usage', '/work-items/W-3']) {
+  test(`a page that is not current for long says so quietly, until it is, on ${path}`, async ({ page, events }) => {
+    await page.clock.install();
+    events.answers('with an error');
+    const usage = used(100);
+    await answer(page, {
+      workItems: [greeting],
+      pages: [pageOf(greeting)],
+      usage: [{ repository: 'acme/widgets', usage, work_items: [{ reference: 'W-3', title: greeting.title, usage }] }],
+    });
+    await page.goto(path);
+    await expect(page.getByRole('main')).toContainText('Add a farewell');
+    const behind = page.getByText('This page does not update by itself now.');
+    await page.clock.runFor(20_000);
+    await expect(behind).toHaveCount(0);
+    await page.clock.runFor(15_000);
+    await expect(behind).toBeVisible();
+    await expect(page.getByText('It catches up once Omnigrex answers again.')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    events.answers('at once');
+    await page.clock.runFor(60_000);
+    await expect(behind).toHaveCount(0);
+  });
+}
 
 test('a connection that died without a word is replaced', async ({ page, events }) => {
   await page.clock.install();
@@ -589,9 +596,11 @@ test('the activity stays on its lines beside the cost, and the table within the 
   await answer(page, {
     workItems: [{ ...greeting, title, change_proposal: proposal, ci_outcome: 'failed', usage: partly }],
   });
-  for (const width of [1152, 1280]) {
+  // The first one is the narrowest window with a table.
+  for (const width of [1376, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
+    await expectTables(page, 'tables');
     for (const text of ['bash running', '17 of 40 steps']) {
       const part = page.getByRole('row').getByText(text);
       await expect(part).toBeVisible();
@@ -657,11 +666,12 @@ test('no page scrolls sideways with a wide font and long names, on either side o
     }, size);
   runs(usual, 'bash');
   await answer(page, { workItems: [usual] });
-  await page.setViewportSize({ width: 1152, height: 900 });
+  await page.setViewportSize({ width: 1376, height: 900 });
   await page.goto('/');
   await expect(page.getByText('117 of 400 steps')).toBeVisible();
   // Usual names need no scrolling in the table either.
   await wide('100%');
+  await expectTables(page, 'tables');
   const table = page.locator('.table');
   expect(await table.evaluate((box) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
 
@@ -688,8 +698,12 @@ test('no page scrolls sideways with a wide font and long names, on either side o
       await expect(page.getByText('starts once the Stage')).toHaveCount(2);
     }
     await wide('120%');
-    for (const width of [320, 390, 1151, 1152, 1280, 1440]) {
+    // With the larger font, the tables begin at 1652.
+    for (const width of [320, 390, 1375, 1376, 1440, 1650, 1652, 1800]) {
       await page.setViewportSize({ width, height: 900 });
+      if (path !== '/inbox') {
+        await expectTables(page, width < 1652 ? 'cards' : 'tables');
+      }
       const needed = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(needed, `${path} at ${width}`).toBeLessThanOrEqual(width);
     }

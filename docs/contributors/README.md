@@ -4,6 +4,7 @@ Start with [CONTRIBUTING.md](../../CONTRIBUTING.md) for the local gate and contr
 These guides concern Omnigrex's implementation rather than configuring another repository to use it.
 
 - [Development](development.md): source checkout, builds, and local deployment.
+- [Design system of the UI](ui-design-system.md): which component is for what, and how to add one.
 - [Testing](testing.md): choose focused, integration, backend, and live gates.
 - [Runtime qualification](runtime-qualification.md): protocol diagnostics, controlled Workflows, release images, and state recovery.
 - [Development image](development-image.md): build and promote Omnigrex's own agent environment.
