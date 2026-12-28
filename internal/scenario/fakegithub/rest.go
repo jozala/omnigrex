@@ -501,7 +501,7 @@ func (server *Server) routePullRequest(call *request, target *item, rest []strin
 			}
 			payload["mergeable"], payload["mergeable_state"] = mergeable, state
 			if mergeable == true {
-				payload["merge_commit_sha"] = server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA)
+				payload["merge_commit_sha"] = server.pullTestMerge(target)
 			}
 		}
 		return ok(payload)

@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,11 +63,12 @@ type contractCounter struct {
 	executions []string
 	reads      int
 	entered    chan string
+	cancelled  chan string
 	blocked    map[string]chan struct{}
 }
 
 func newContractCounter() *contractCounter {
-	return &contractCounter{entered: make(chan string, 64), blocked: map[string]chan struct{}{}}
+	return &contractCounter{entered: make(chan string, 64), cancelled: make(chan string, 64), blocked: map[string]chan struct{}{}}
 }
 
 // block makes the mutation with operationID wait, ignoring cancellation, until
@@ -106,6 +108,19 @@ func (counter *contractCounter) awaitEntered(t *testing.T, operationID string) {
 	}
 }
 
+// awaitCancelled waits until the blocked mutation with operationID was cancelled.
+func (counter *contractCounter) awaitCancelled(t *testing.T, operationID string) {
+	t.Helper()
+	select {
+	case cancelled := <-counter.cancelled:
+		if cancelled != operationID {
+			t.Fatalf("mutation %s was cancelled, want %s", cancelled, operationID)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("mutation %s was never cancelled", operationID)
+	}
+}
+
 type contractIncrementCapability struct{ counter *contractCounter }
 
 func (contractIncrementCapability) Definition() mcp.ToolDefinition {
@@ -125,7 +140,7 @@ func (contractIncrementCapability) PlanMutation(context.Context, mcp.Invocation)
 	return mcp.MutationMetadata{ExternalService: "counter", ExternalResourceID: "counter-1"}, nil
 }
 
-func (capability contractIncrementCapability) Execute(_ context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
+func (capability contractIncrementCapability) Execute(ctx context.Context, invocation mcp.Invocation) (json.RawMessage, error) {
 	var arguments struct {
 		OperationID string `json:"operation_id"`
 		Amount      int64  `json:"amount"`
@@ -140,7 +155,9 @@ func (capability contractIncrementCapability) Execute(_ context.Context, invocat
 	counter.mutex.Unlock()
 	counter.entered <- arguments.OperationID
 	if release != nil {
+		stop := context.AfterFunc(ctx, func() { counter.cancelled <- arguments.OperationID })
 		<-release // Deliberately non-cooperative: drain must wait for it.
+		stop()
 	}
 	counter.mutex.Lock()
 	defer counter.mutex.Unlock()
@@ -832,6 +849,13 @@ type contractPlatform struct {
 	platform    *memory.Platform
 	launcher    *turnexecution.Launcher
 	sessions    map[string]string
+	passed      *atomic.Int64
+}
+
+// passTime makes elapsed pass for the leases of the platform, so that no test
+// waits for one to expire.
+func (fixture *contractPlatform) passTime(elapsed time.Duration) {
+	fixture.passed.Add(int64(elapsed))
 }
 
 type contractOptions struct {
@@ -854,7 +878,11 @@ func newContractPlatform(t *testing.T) *contractPlatform {
 	}
 	runtime := newContractRuntime(t, gateway)
 	coordinator := &contractCoordinator{t: t, gateway: gateway, generation: 1, materializing: make(chan string, 4)}
-	platform, err := memory.New(memory.Config{Routes: []turnexecution.ResultRoute{contractRoute, contractOtherRoute}, Applications: coordinator})
+	passed := &atomic.Int64{}
+	platform, err := memory.New(memory.Config{
+		Routes: []turnexecution.ResultRoute{contractRoute, contractOtherRoute}, Applications: coordinator,
+		Now: func() time.Time { return time.Now().Add(time.Duration(passed.Load())) },
+	})
 	if err != nil {
 		t.Fatalf("memory.New() error = %v", err)
 	}
@@ -867,7 +895,7 @@ func newContractPlatform(t *testing.T) *contractPlatform {
 	}
 	return &contractPlatform{
 		t: t, counter: counter, gateway: gateway, runtime: runtime, coordinator: coordinator,
-		platform: platform, launcher: launcher, sessions: map[string]string{},
+		platform: platform, launcher: launcher, sessions: map[string]string{}, passed: passed,
 	}
 }
 

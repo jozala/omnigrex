@@ -99,7 +99,14 @@ For `insufficient_permissions`, confirm the exact [App and installation permissi
 Retry rate-limited or transient observations after the provider recovers; do not treat them as no requirements.
 A protected branch returning inaccessible classic protection remains incomplete even if effective rules were readable.
 Unknown required workflow/rule mappings remain unresolved and require direct human interpretation of GitHub policy.
-A stale head/base/merge mapping grants no new test-merge diagnostic access; it does not retarget the Reviewer or require rebasing the Change Proposal.
+A verified mapping may use an earlier-base test merge: `base_sha` is the independently observed live base tip, while `test_merge_base_sha` is the merge's actual first parent, freshly proven to be an ancestor of that tip.
+Only the live PR's exact reported two-parent merge is authorized, with the current head second; this does not assert testing against the newest base or permission to merge.
+A stale or unverified head/base/merge mapping grants no new test-merge diagnostic access; it does not retarget the Reviewer or require rebasing the Change Proposal.
+For a waiting CI Stage, inspect the coordinator's `waiting_reason` log with its Work Item, activation, Stage, and head context.
+It reports mapping state and a safe structured reason, such as `base_ancestry_mismatch`, `ancestry_unavailable`, `ancestry_malformed`, `mapping_changed`, or `mergeability_pending`, without raw GitHub error bodies.
+The initial blocker and reason changes are logged, and a blocker still present at the absolute deadline is included in the `CHECKS_TIMED_OUT` handoff or the defined `timed_out` outcome summary alongside other unread sources.
+A mapping rejection is not by itself proof of a real merge conflict; restore read permissions or retry pending/transient evidence as appropriate, and inspect live PR/history changes for ancestry mismatches.
+Recovery uses fresh verification of the retained merge, not a mandatory branch update; independent merge requirements still apply.
 Restart a stale continuation from the first page to observe a coherent current result set.
 See the [CI read contract](../contributors/ci-evidence.md) for states, bounds and target semantics.
 
