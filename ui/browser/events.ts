@@ -106,20 +106,26 @@ export const test = base.extend<{ events: Events }>({
   },
 });
 
+const isStream = (request: Request) => new URL(request.url()).pathname === '/api/events';
+
 /** What page reads from the API from now on, without the event stream. */
 export function readsOf(page: Page) {
   let paths: string[] = [];
   const unanswered = new Set<Request>();
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
-    if (request.method() === 'GET' && pathname.startsWith('/api/') && pathname !== '/api/events') {
-      paths.push(pathname);
+    if (request.method() === 'GET' && pathname.startsWith('/api/')) {
       unanswered.add(request);
+      if (!isStream(request)) {
+        paths.push(pathname);
+      }
     }
   });
+  // An open stream does not finish, but its answer began.
+  page.on('response', (response) => isStream(response.request()) && unanswered.delete(response.request()));
   page.on('requestfinished', (request) => unanswered.delete(request));
   page.on('requestfailed', (request) => unanswered.delete(request));
-  /** Waits until page has the answers to its reads. */
+  /** Waits until page has the answers to its reads, and to its request for the event stream. */
   const answered = async () => {
     await base.expect.poll(() => unanswered.size, { intervals: [10] }).toBe(0);
     await page.evaluate(turns);

@@ -263,12 +263,12 @@ for (const { place, path, shown } of [
 }
 
 test('the inbox is read again when a person wants to see all of it', async ({ page }) => {
-  await page.clock.install();
   await answer(page, everything);
   const reads = readsOf(page);
   await page.goto('/?involving_me=true');
   await expectNeeding(page, 1);
-  await reads.forget();
+  await expectWaiting(page, 2);
+  const before = reads.of('/api/inbox');
 
   // Nobody tells that anything changed.
   await answer(page, {
@@ -277,5 +277,5 @@ test('the inbox is read again when a person wants to see all of it', async ({ pa
   });
   await page.getByRole('checkbox', { name: /involving me/i }).uncheck();
   await expectNeeding(page, 3);
-  expect(reads.of('/api/inbox')).toBe(1);
+  expect(reads.of('/api/inbox')).toBe(before + 1);
 });
