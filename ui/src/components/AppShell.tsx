@@ -44,7 +44,7 @@ export function AppShell({ children, ...props }: Props) {
         <Menu instead={home}>{navigation}</Menu>
         <div className="hidden grow md:flex">{navigation}</div>
       </header>
-      <main className="min-w-0 grow">{children}</main>
+      <main className="mx-auto max-w-360 min-w-0 grow px-4 py-6 wrap-anywhere md:px-10 md:py-8">{children}</main>
     </div>
   );
 }

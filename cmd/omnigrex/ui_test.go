@@ -93,8 +93,9 @@ func TestTheUIGetsItsAddress(t *testing.T) {
 // go-build-works-without-ui-build (UI-Q35; M9 plan section 2.4): the
 // orchestrator compiles from the sources alone, without the output of the
 // application's build, which is in a directory named dist, as .gitignore has it,
-// and without its node_modules. It is a guard: it was green before the
-// application existed.
+// and without its node_modules. It leaves out Playwright's test-results too,
+// because a browser suite that runs at the same time deletes files there. It is
+// a guard: it was green before the application existed.
 func TestGoBuildWorksWithoutTheApplication(t *testing.T) {
 	source, clean := filepath.Join("..", ".."), t.TempDir()
 	copied := map[string]bool{"cmd": true, "internal": true, "agent": true, "ui": true, "api": true, "go.mod": true, "go.sum": true}
@@ -107,7 +108,7 @@ func TestGoBuildWorksWithoutTheApplication(t *testing.T) {
 			return err
 		}
 		top, _, _ := strings.Cut(filepath.ToSlash(relative), "/")
-		if !copied[top] || entry.Name() == "dist" || entry.Name() == "node_modules" {
+		if !copied[top] || entry.Name() == "dist" || entry.Name() == "node_modules" || entry.Name() == "test-results" {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}

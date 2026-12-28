@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { answer, answerWrites, expect, type Schemas, test } from './api';
+import { openReview, openText } from './forms';
 
 // M9 slice U4, moving work forward (UI-Q10, Q11, Q12, Q26, Q40, Q41, Q45; M9 plan sections 2.4 and 4.1).
 // The scenarios of internal/scenario/configurabletarget cover what the API answers.
@@ -92,6 +93,7 @@ test('inadmissible-action-disabled-with-reason', async ({ page }) => {
 
   // Each has the text field that its input asks for.
   await expect(field(page, /revisit/i)).toHaveCount(0);
+  await openText(page, 'polish');
   await field(page, /polish/i).fill('Mention the licence, too.');
   await button(page, 'polish').click();
   await expect
@@ -113,7 +115,7 @@ test('a refused action says why', async ({ page }) => {
   await show(page, 'idle', { actions: [polish, resume, close, reopen] });
   await answerWrites(page, { accepted: false, reason: 'Attempt 2 of the Work Item is active.' });
   await page.goto('/work-items/W-1');
-  await expect(button(page, 'polish')).toBeEnabled();
+  await openText(page, 'polish');
   await field(page, /polish/i).fill('Mention the licence, too.');
   await button(page, 'polish').click();
 
@@ -311,9 +313,10 @@ test('while the Code Host is away only what needs it cannot be done', async ({ p
   await expect(button(page, 'check')).toBeDisabled();
   await expect(page.getByText('the Code Host cannot be reached now, which this action needs.')).toBeVisible();
   await expect(button(page, /^close/i)).toBeEnabled();
-  // In place of the form the page says why there is none.
+  // The page says why a person cannot open the form.
   await expect(page.getByText(unknown)).toBeVisible();
-  await expect(page.getByRole('form', { name: /review/i })).toHaveCount(0);
+  await expect(button(page, 'Give a Review')).toBeDisabled();
+  await expect(button(page, 'Give a Review')).toHaveAccessibleDescription(unknown);
 
   await button(page, 'polish').click();
   await expect.poll(() => writes.map(({ key }) => key)).toEqual(['polish-1']);
@@ -350,7 +353,7 @@ test('ui-review-starts-fix-stage', async ({ page }) => {
   await page.goto('/work-items/W-1');
 
   // The form tells which commit the person reviews.
-  const form = page.getByRole('form', { name: /review/i });
+  const form = await openReview(page);
   await expect(form).toContainText(reviewed.slice(0, 12));
   await expect(form.getByRole('radio', { name: /approve/i })).toBeVisible();
   await expect(form.getByRole('radio', { name: /comment/i })).toBeVisible();
@@ -390,7 +393,9 @@ test('ui-review-starts-fix-stage', async ({ page }) => {
     ]);
   expect(writes[0]?.key).toMatch(/\S/);
   expect(writes[1]?.key).toBe(writes[0]?.key);
-  // The Review was given, so the form is empty again.
+  // The Review was given, so the dialog closes, and the form is empty again.
+  await expect(form).toHaveCount(0);
+  await openReview(page);
   await expect(form.getByRole('textbox', { name: /^(text|review)/i })).toHaveValue('');
 });
 
@@ -398,5 +403,5 @@ test('without a Change Proposal there is no form for a Review', async ({ page })
   await show(page, 'idle', { actions: [resume, close, reopen] });
   await page.goto('/work-items/W-1');
   await expect(button(page, /^close/i)).toBeEnabled();
-  await expect(page.getByRole('form', { name: /review/i })).toHaveCount(0);
+  await expect(button(page, 'Give a Review')).toHaveCount(0);
 });

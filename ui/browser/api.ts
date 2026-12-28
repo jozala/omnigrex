@@ -188,7 +188,7 @@ export async function withoutScrollAnchoring(page: Page): Promise<void> {
  * that measures the one would pass on the other without looking at it.
  */
 export async function expectTables(page: Page, as: 'tables' | 'cards'): Promise<void> {
-  const tables = page.locator('main table.work-items');
+  const tables = page.locator('main table');
   await expect(tables.first()).toBeVisible();
   for (const table of await tables.all()) {
     await expect(table, `shown as ${as}`).toHaveCSS('display', as === 'tables' ? 'table' : 'block');

@@ -9,7 +9,8 @@ This page has the exact rules behind the pages of the UI.
 | --- | --- | --- |
 | Home | `/` | The Work Items of all repositories: those that need a person, those that run, and on request the others |
 | Work Item | `/work-items/W-12` for W-12 | Its state, its latest Stages, description, timeline, Change Proposal, last CI outcome, plan revisions, and tokens and cost by Stage |
-| Usage | `/usage` | Tokens and estimated cost of every repository and Work Item |
+| Plan revision | `/work-items/W-12?plan=P1` for P1 of W-12 | The whole plan, when it was written, and whether it was published |
+| Usage | `/usage` | The estimated cost in all, and that of every repository and Work Item, with their token counts on request |
 | New Work Item | `/work-items/new` | The form for a new Work Item |
 
 The timeline holds what people and agents said, the starts and ends of the Attempts, and one entry for each run of a Stage.
@@ -18,7 +19,8 @@ It says "no outcome" when the run ended without one, also when the agent asked a
 The API does not tell which outcome only asked, so when a person answered or instructed the agent before it declared that it needs input, that outcome can stand there instead.
 When an agent was blocked, the Human Handoff repeats its report, and the timeline shows that report only once, in the entry of the Stage.
 Any other Human Handoff tells its details itself.
-The address `/work-items/W-12#R1` leads to the question round R1 on the page.
+The address `/work-items/W-12#actions` leads to what a person can do, which is the panel while the Work Item needs a person.
+The address `/work-items/W-12#R1` leads to the question round R1 in the timeline.
 
 The navigation of every page counts the Work Items that wait for a person beside "Home".
 It counts all entries of [the inbox](#needs-you-the-inbox), whatever filters Home has.
@@ -62,6 +64,7 @@ So an entry can be wrong when GitHub's event is lost or late:
 
 The cost is an estimate in US dollars at the list prices that Pi knows, and not what is paid with a subscription.
 A model without a price has tokens and no cost.
+The page "Usage" adds up the exact costs of the repositories and rounds only the sum, so it can differ by some cents from the sum of the rounded amounts.
 The figures stay empty with an Agent Image that does not [report usage](../operators/omnigrex-ui.md#usage-and-cost).
 
 Omnigrex stores no more than 10,000 calls and 20 different models of a Turn, and gives up those that the database does not take in time.
@@ -94,6 +97,7 @@ What an agent ran with the tool, what the tool returned, and what the agent says
 | What a person can do, which asks GitHub | When a Stage or an Attempt started or ended, the state changed, somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again |
 
 Each model call that is stored is a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
+Until what a person can do was read again after the Work Item changed, the page sends no action and no Review, and keeps what the person writes.
 While the page of a Work Item cannot be read again, what a person can do there is not read either, and follows once the page is back.
 When what a person can do is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
 
@@ -101,7 +105,7 @@ When what a person can do is out of date for another reason, such as a new commi
 
 A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it.
 After a refusal for any reason, the page reads the Change Proposal again.
-When that is at another commit, the form says so and the button to submit the Review names it; only this button takes the new commit, and the text and the comments on lines stay.
+When that is at another commit, the dialog says so and the button to submit the Review names it; only this button takes the new commit, and the text and the comments on lines stay.
 Until the page knows the new commit, the button stays as it was, and Omnigrex refuses the next click again.
 
 When a write got no answer and the person repeats it, the page sends it as the same one, also after it updated itself, so nothing is done twice.

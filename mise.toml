@@ -222,24 +222,29 @@ mise run test-pi-deployment
 
 [tasks.test-microsandbox]
 description = "Run the same release gates plus nested-container qualification on Linux/KVM"
-# Three groups run side by side. A failure doesn't stop the other groups, because a stopped cleanup could leave a deployment running.
-run = "mise run --continue-on-error test-microsandbox-integration ::: test-microsandbox-adapter-and-deployment ::: test-microsandbox-workflow-and-upgrade"
+run = "mise run --continue-on-error --jobs 1 test-microsandbox-backend ::: test-microsandbox-pi"
 
-[tasks.test-microsandbox-adapter-and-deployment]
+# CI runs these two parts on two machines. The groups of a part run side by side.
+# A failure doesn't stop the other groups, because a stopped cleanup could leave a deployment running.
+[tasks.test-microsandbox-backend]
+hide = true
+run = "mise run --continue-on-error test-microsandbox-integration ::: test-microsandbox-upgrades ::: test-pi-microsandbox-deployment"
+
+[tasks.test-microsandbox-pi]
+hide = true
+run = "mise run --continue-on-error test-pi-microsandbox-integration ::: test-microsandbox-workflow"
+
+# Both gates build the same image name, so they run one after the other.
+[tasks.test-microsandbox-upgrades]
 hide = true
 run = '''
-mise run test-pi-microsandbox-integration
-mise run test-pi-microsandbox-deployment
-'''
-
-# The two upgrade gates build the same image name, so they stay in one group.
-[tasks.test-microsandbox-workflow-and-upgrade]
-hide = true
-run = '''
-OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' mise run test-pi-microsandbox-workflow
 OMNIGREX_PI_UPGRADE_MODE=bundle mise run test-pi-microsandbox-upgrade
 OMNIGREX_PI_BACKEND=microsandbox sh scripts/test-pi-bundle-requalification.sh
 '''
+
+[tasks.test-microsandbox-workflow]
+hide = true
+run = "OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' mise run test-pi-microsandbox-workflow"
 
 [tasks.test-pi-deployment]
 description = "Smoke-test the Pi image-only Docker bundle on the daemon host, using disposable fixture secrets"

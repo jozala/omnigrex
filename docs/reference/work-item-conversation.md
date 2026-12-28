@@ -29,10 +29,10 @@ What Omnigrex adds to an Issue is no part of the description that agents read: i
 
 A Review is an entry of the conversation with a verdict, `approved`, `changes_requested`, or `commented` for a review without one, the commit that it judged, a text, and inline comments, each with its file, its lines, and the side of the change it is on.
 Omnigrex records every review that is submitted on the Work Item's Change Proposal, whoever submits it, and the Reviewer's own reviews once GitHub accepted them.
-A person can also give a Review [in Omnigrex itself](acting-in-omnigrex.md), which needs no repository role, on the head of its Change Proposal; the form names that commit, and when the Change Proposal moved on before the person submitted the Review, Omnigrex refuses it, so that nobody judges a change that they did not see.
-The form says of each verdict which Stage it starts, or that it starts nothing and why, or that it stops the work because the Stage used up its budget.
-After the merge it says that no agent reads a Review any more, although one may still start a Stage that runs no agent, and a closed Work Item offers no form.
-The form takes comments on single lines of the new file.
+A person can also give a Review [in Omnigrex itself](acting-in-omnigrex.md), which needs no repository role, on the head of its Change Proposal; the dialog for it names that commit, and when the Change Proposal moved on before the person submitted the Review, Omnigrex refuses it, so that nobody judges a change that they did not see.
+The dialog says of each verdict which Stage it starts, or that it starts nothing and why, or that it stops the work because the Stage used up its budget.
+After the merge it says that no agent reads a Review any more, although one may still start a Stage that runs no agent, and a closed Work Item offers no Review.
+The dialog takes comments on single lines of the new file.
 Omnigrex shows it on the pull request in a comment under the person's name, with the verdict, the commit, the text, and every inline comment with its file and lines; it is never a native review, so it counts for no approval that GitHub requires.
 Agents read all of them with `list_reviews`, which returns the newest ones that fit 64,000 characters and reads older ones with its `before` argument, as `list_conversation` does; it reads nothing from GitHub.
 A Dispatcher does not have that tool and reads them with `list_conversation`, which returns every Review too.

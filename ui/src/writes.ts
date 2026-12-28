@@ -29,7 +29,8 @@ export function useWrites() {
   const [sending, setSending] = useState(false);
   const [decision, setDecision] = useState<Decision>();
   const busy = useRef(false);
-  const submitted = useRef<{ content: string; key: string }>(undefined);
+  // The latest submission of each thing that was not accepted yet.
+  const submitted = useRef(new Map<string, { content: string; key: string }>());
   // The writes without an answer by what they do, with what was sent, so that a later answer may be about it.
   const unanswered = useRef(new Map<string, { key: string; contents: string[] }>());
 
@@ -62,20 +63,22 @@ export function useWrites() {
 
   /**
    * Sends content. The same content keeps its key until it is accepted, so it acts once also when the answer to an
-   * earlier try was lost. Other content is another submission.
+   * earlier try was lost. Other content is another submission. `what` tells apart what the forms of several things submit.
    */
-  async function submit(content: unknown, send: Send): Promise<Decision | undefined> {
+  async function submit(content: unknown, send: Send, what = ''): Promise<Decision | undefined> {
     if (busy.current) {
       return undefined;
     }
     const text = JSON.stringify(content);
-    if (submitted.current?.content !== text) {
-      submitted.current = { content: text, key: newKey() };
+    let submission = submitted.current.get(what);
+    if (submission?.content !== text) {
+      submission = { content: text, key: newKey() };
+      submitted.current.set(what, submission);
     }
-    const { key } = submitted.current;
+    const { key } = submission;
     const decided = await write(key, key, send, content);
     if (decided?.status === 'accepted') {
-      submitted.current = undefined;
+      submitted.current.delete(what);
     }
     return decided;
   }

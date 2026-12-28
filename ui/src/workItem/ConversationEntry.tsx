@@ -53,7 +53,7 @@ type Props = {
   entry: TimelineEntry;
   /** The questions that an answer is about. */
   asked: Question[];
-  /** What a person can write to the entry. For a round it shows the questions, too. */
+  /** What a person can write to the entry. */
   writing?: ReactNode;
 };
 
@@ -88,7 +88,7 @@ export function ConversationEntry({ id, entry, asked, writing }: Props) {
       {entry.deleted && <p className="text-muted-foreground">This was deleted on the Code Host.</p>}
       {entry.cause && <p className="text-muted-foreground">{entry.cause}</p>}
       {entry.text && <Markdown text={entry.text} />}
-      {entry.questions && !writing && <Questions questions={entry.questions} />}
+      {entry.questions && <Questions questions={entry.questions} />}
       {entry.answers && <Answers answers={entry.answers} asked={asked} />}
       {entry.review && <ReviewDetails review={entry.review} />}
       {writing}

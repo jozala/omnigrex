@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 
 /**
  * The contrast of each text that page shows in the elements of selector with what is behind it, as WCAG defines it, the
- * luminance of what is behind it, and whether the page is light.
+ * luminance of what is behind it, whether the page is light, and the luminance of the page itself.
  */
 export const contrasts = (page: Page, selector: string) =>
   page.evaluate((selector) => {
@@ -61,5 +61,6 @@ export const contrasts = (page: Page, selector: string) =>
         const { contrast, behind } = measure(element);
         return { text, contrast, behind };
       });
-    return { texts, light: measure(document.body).light };
+    const { light, behind } = measure(document.body);
+    return { texts, light, behind };
   }, selector);

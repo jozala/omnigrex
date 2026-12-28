@@ -141,6 +141,17 @@ test('the page "Usage" lists cost and tokens by repository and Work Item', async
   await expect(page).toHaveTitle('Usage - Omnigrex');
   await expect(page.getByRole('heading', { name: 'Usage', level: 1 })).toBeVisible();
   await expect(page.getByRole('main')).toContainText(/estimate/i);
+  // The cost is there at once, and the tokens on request.
+  for (const [what, cost] of [
+    ['acme/widgets', '$4.20'],
+    ['W-1', '$4.20'],
+    ['W-2', 'No price'],
+    ['acme/gadgets', '< $0.01'],
+    ['W-3', '< $0.01'],
+  ] as const) {
+    await expect(costOf(page, what)).toContainText(cost);
+  }
+  await page.getByRole('button', { name: 'Show token counts' }).click();
   for (const [what, seen] of [
     ['acme/widgets', ['$4.20', /29,?500/, /5,?655/, noPrice]],
     ['W-1', ['Add the greeting', '$4.20', /22,?100/, /4,?425/, /90,?100/]],

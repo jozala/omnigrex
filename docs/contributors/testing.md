@@ -38,6 +38,8 @@ The pages have the Content Security Policy that Omnigrex sends, from `internal/u
 The tests in `ui/browser/` answer the API themselves, with fixtures that have the types of the generated client.
 `ui/browser/api.ts` holds the shared `test`, which fails when the page raises an error or asks the API for something that the test does not answer.
 `ui/browser/events.ts` extends it with an event stream that the test plays, for the pages that update by themselves; the other tests leave the stream without an answer on purpose, so they show that a page works without it.
+With that stream, the test controls the clock of the page, so it does not wait for the pauses that the page makes between two reads.
+`events.changed` lets such a pause go by before it tells of a change, and `readsOf(page).passes` lets time go by while the page gets its answers; use it to show that nothing more is read, and not `waitForTimeout`.
 What the orchestrator answers is not their subject: the second suite, the scenarios, and the deployment smoke cover it.
 Put here what one page does, such as a refusal, an empty list, or a text that is too long.
 
@@ -160,9 +162,9 @@ On that host, obtain the group with `stat -c '%g' /dev/kvm`.
 From macOS, use an existing authorized remote `DOCKER_HOST=ssh://USER@HOST` and that host's numeric KVM group.
 Most source gates transfer fixtures over stdin rather than mounting client-side files.
 Image-only deployment smoke must run on the daemon host because Compose secrets are host files.
-The Microsandbox gate runs its test groups side by side.
-The memory limits of their containers add up to more than 16 GB, but in CI they left 11 GB of a 16 GB machine free.
-On a smaller host, `MISE_JOBS=1 mise run test-microsandbox` runs them one after another.
+The Microsandbox gate has two parts that run one after the other, and the test groups of a part run side by side.
+In CI trials each part left 12 GB of a 16 GB machine free.
+On a smaller host, `MISE_JOBS=1 mise run test-microsandbox` runs the groups one after another too.
 
 | Focus | Docker task | Microsandbox task |
 | --- | --- | --- |
@@ -203,14 +205,16 @@ Never substitute real credentials into ordinary fixture gates.
 
 ## Release evidence
 
-CI runs `docker-check`, `ui`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
+CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM jobs `microsandbox` and `microsandbox-pi` independently.
+The last two run one part of `mise run test-microsandbox` each, because one machine is too slow for both ([decision 0126](../decisions/0126-run-the-microvm-tests-on-two-machines.md)).
 Pull Requests reuse the Go packages and the `agentd` that `main` compiled, while runs on `main` build everything from scratch ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
 The unit tests run once, in the development image of `development-qualification` ([decision 0124](../decisions/0124-run-the-unit-tests-once-in-the-development-image.md)).
 A test that skips there, for example because a tool is missing or too old, must also run by name in `docker-check`.
 `docker-check` runs three groups side by side: Go checks, the database tests, and the tests that start containers.
 The last group runs one command after another, because Omnigrex recovers every Runtime Process on its Docker host.
 A new store test that starts a Runtime Process belongs in `STORE_CONTAINER_TESTS` in `ci.yaml`.
-The checks and the browser suite of the UI run in `ui`, on a machine of their own ([decision 0125](../decisions/0125-run-the-ui-checks-in-their-own-job.md)).
+The checks and the browser suite of the UI run in `development-qualification` after the unit tests.
+Nothing else may run beside the browser suite, because tests that open many pages can then run out of time.
 The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
 It succeeds only when all five pass, except as described next.
 A Pull Request that changes only documentation or website sources skips those five jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).

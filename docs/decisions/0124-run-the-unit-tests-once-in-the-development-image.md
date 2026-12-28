@@ -5,7 +5,7 @@ decision-makers: [Mariusz]
 ---
 # Run the unit tests once, in the development image
 
-Its four groups are amended by [decision 0125](0125-run-the-ui-checks-in-their-own-job.md): the UI checks have their own job, and `docker-check` keeps three groups.
+Its four groups are amended by [decision 0126](0126-run-the-microvm-tests-on-two-machines.md): the UI checks run in `development-qualification`, after the unit tests, and `docker-check` keeps three groups.
 
 ## Context
 

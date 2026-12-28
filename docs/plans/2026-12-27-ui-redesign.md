@@ -2,7 +2,13 @@
 
 ## Document status
 
-**Status: plan written on 2026-12-27; Mariusz authorized the implementation on 2026-12-28.**
+**Status: delivered on `main` through slices D1 to D6 and qualified there at 36ddf987 on 2026-12-28.**
+Mariusz authorized the implementation on 2026-12-28.
+The slices were merged as D1 (#394), D2 (#389), D3 (#402), D4 (#403), D5 (#413), and D6 (#415).
+CI passed on every pull request and on `main` at 36ddf987, with the browser suites, the scenarios on PostgreSQL, the tests on microVMs, and the deployment smoke tests for Docker and microVMs.
+On macOS, `mise run test-ui-browser`, `mise run docs-check`, the scenarios on PostgreSQL, and the builds of both orchestrator images passed at 36ddf987.
+`mise run check` and `mise run test-integration` failed there only in tests of `internal/runtime`, `internal/workspace`, and `internal/store` that do not pass on that host at 06861405 either, before the redesign.
+Mariusz reviews New Work Item and Usage in the running application (RD-13).
 Mariusz settled the design on 2026-12-27 in a conversation and in comments on a design canvas, and amended it on 2026-12-28 with RD-14 to RD-16; section 2 records what he said, and this document cites it as "(RD-3)".
 The [design record of the UI](native-work-items-and-ui-design-record.md) stays in force, cited as "(UI-Q12)", except where section 2 changes it.
 Releases and deployments are not authorized.
@@ -199,8 +205,8 @@ A plan revision keeps its own page, in the new layout.
 | D6 Other pages and guides | New Work Item, Usage, plan revision, user guides, removal of the old stylesheet | RD-2, RD-13 | D3, D5 | `work-item-created-from-new-form`, `usage-shows-total-first`, `no-old-stylesheet-left` | M |
 
 `working-agent-needs-nothing` of D4 covers the header, and `actions-stay-closed-while-an-agent-works` of D5 the actions.
-"Choose", "Answer", and "Resume" on Home lead to `#actions` on the page of the Work Item, which D5 keeps as the address of the panel.
-Until D5, "Answer" leads to the round itself, such as `#R1`, because its form is still in the timeline.
+"Choose", "Answer", and "Resume" on Home lead to `#actions` on the page of the Work Item, which is the address of the panel.
+The address of a question round, such as `#R1`, leads to the round in the timeline.
 
 D1 begins with a check of the risks before anything is built on them: the dialog, the sheet, and the select under the Content Security Policy, and the build in both images without install scripts.
 If Base UI fails there, the native `<dialog>` that the UI uses today takes its place, and the rest of the plan stands.

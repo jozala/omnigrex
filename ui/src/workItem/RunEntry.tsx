@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { TimelineEntry } from '../api/client';
 import { Disclosure } from '../components/Disclosure';
 import { textLink } from '../components/links';
@@ -8,42 +8,20 @@ import { At } from './At';
 import { By } from './ConversationEntry';
 import { EntryLine, entryLook } from './Entry';
 import type { Progress } from './progress';
-import type { Run } from './runs';
+import { type Run, reportOf } from './runs';
 
 /**
- * One run of a Stage, with how it went and how long it took. What it reported last stands there with its first two lines,
- * and all that it reported once a person opens it (RD-4), or when the address names it.
+ * One run of a Stage, with how it went and how long it took. What it reported stands there shortened, and as a whole also
+ * when the address names the run.
  */
 export function RunEntry({ run, progress }: { run: Run; progress: Progress }) {
-  const { id, stage, started, ended, said } = run;
-  const { look, words, duration, current } = progress;
+  const { id, started, ended, said } = run;
   const [open, setOpen] = useNamed(id);
-  const at = ended ?? (current ? started : (said.at(-1)?.at ?? started));
-  const line = (
-    <EntryLine beside={at && <At time={at} />}>
-      <span className="flex min-w-0 flex-wrap gap-x-2.5">
-        <strong className="min-w-0 font-semibold wrap-anywhere">{stage}</strong>{' '}
-        {words && <Mark look={look}>{words}</Mark>}{' '}
-        {duration && <span className="text-muted-foreground">{duration}</span>}
-      </span>
-    </EntryLine>
-  );
-  const texts = said.filter(({ text }) => text);
-  const report = texts.findLast(({ kind }) => kind === 'outcome') ?? texts.at(-1);
+  const at = ended ?? (progress.current ? started : (said.at(-1)?.at ?? started));
   const plans = said.filter(({ plan_revision }) => plan_revision);
   return (
     <article id={id} className={entryLook}>
-      {report?.text ? (
-        <Disclosure name={line} preview={<Words text={report.text} />} open={open} onOpen={setOpen}>
-          {texts.map((entry, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: what was said stays in its order.
-            <Said key={index} entry={entry} />
-          ))}
-        </Disclosure>
-      ) : (
-        // It has nothing to open, and stands in line with the ones that do.
-        <div className="py-3 pr-4 pl-10">{line}</div>
-      )}
+      <RunReport run={run} progress={progress} beside={at && <At time={at} />} open={open} onOpen={setOpen} />
       {plans.map(({ author, plan_revision }) => (
         <p key={plan_revision} className="pr-4 pb-3 pl-10">
           {author && <By author={author} />} wrote{' '}
@@ -53,6 +31,43 @@ export function RunEntry({ run, progress }: { run: Run; progress: Progress }) {
         </p>
       ))}
     </article>
+  );
+}
+
+type ReportProps = {
+  run: Run;
+  progress: Progress;
+  beside: ReactNode;
+  /** Whether it stands on its own, and not in the box of the timeline. */
+  bare?: boolean;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+};
+
+/** How a run went, with the first two lines of its last report, and all that it reported once a person opens it (RD-4). */
+export function RunReport({ run: { stage, said }, progress, beside, bare = false, open, onOpen }: ReportProps) {
+  const { look, words, duration } = progress;
+  const line = (
+    <EntryLine beside={beside}>
+      <span className="flex min-w-0 flex-wrap gap-x-2.5">
+        <strong className="min-w-0 font-semibold wrap-anywhere">{stage}</strong>{' '}
+        {words && <Mark look={look}>{words}</Mark>}{' '}
+        {duration && <span className="text-muted-foreground">{duration}</span>}
+      </span>
+    </EntryLine>
+  );
+  const texts = said.filter(({ text }) => text);
+  const report = reportOf(said);
+  return report ? (
+    <Disclosure name={line} preview={<Words text={report} />} bare={bare} open={open} onOpen={onOpen}>
+      {texts.map((entry, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: what was said stays in its order.
+        <Said key={index} entry={entry} />
+      ))}
+    </Disclosure>
+  ) : (
+    // It has nothing to open, and stands in line with the ones that do.
+    <div className={bare ? undefined : 'py-3 pr-4 pl-10'}>{line}</div>
   );
 }
 
