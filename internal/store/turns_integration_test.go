@@ -1603,6 +1603,32 @@ func TestAgentTurnCleanupFenceAllowsSettlingTurnButRejectsLostOwner(t *testing.T
 	}
 }
 
+type competingAcquire struct {
+	acquired bool
+	err      error
+}
+
+// competingAgentTurns prepares two Agent Turns. The first holds the only slot for a minute.
+func competingAgentTurns(t *testing.T, ctx context.Context) ([]*store.Store, *pgxpool.Pool, store.AgentTurnLease) {
+	t.Helper()
+	databases, pool := openPhaseFiveStores(t, 2)
+	firstFixture := seedAgentSession(t, pool, 1)
+	secondFixture := seedAgentSession(t, pool, 2)
+	firstTurn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, firstFixture.turnSpec())
+	if err != nil {
+		t.Fatalf("first PrepareAgentTurn() error = %v", err)
+	}
+	if _, err := prepareFixtureAgentTurn(t, databases[1], pool, ctx, secondFixture.turnSpec()); err != nil {
+		t.Fatalf("second PrepareAgentTurn() error = %v", err)
+	}
+	firstJob := agentTurnExecutionJob(t, pool, ctx, firstTurn)
+	firstLease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, firstJob, firstTurn.ControlRevision, "runtime-a", time.Minute, 1)
+	if err != nil {
+		t.Fatalf("first ClaimAndAcquireAgentTurn() error = %v", err)
+	}
+	return databases, pool, firstLease
+}
+
 func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -1615,31 +1641,13 @@ func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) 
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			databases, pool := openPhaseFiveStores(t, 2)
-			firstFixture := seedAgentSession(t, pool, 1)
-			secondFixture := seedAgentSession(t, pool, 2)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			firstTurn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, firstFixture.turnSpec())
-			if err != nil {
-				t.Fatalf("first PrepareAgentTurn() error = %v", err)
-			}
-			if _, err := prepareFixtureAgentTurn(t, databases[1], pool, ctx, secondFixture.turnSpec()); err != nil {
-				t.Fatalf("second PrepareAgentTurn() error = %v", err)
-			}
-			firstJob := agentTurnExecutionJob(t, pool, ctx, firstTurn)
-			firstLease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, firstJob, firstTurn.ControlRevision, "runtime-a", time.Minute, 1)
-			if err != nil {
-				t.Fatalf("first ClaimAndAcquireAgentTurn() error = %v", err)
-			}
+			databases, pool, firstLease := competingAgentTurns(t, ctx)
 			passTime(t, pool, ctx, test.elapsed)
 
 			start := make(chan struct{})
 			heartbeatResult := make(chan error, 1)
-			type competingAcquire struct {
-				acquired bool
-				err      error
-			}
 			acquireResult := make(chan competingAcquire, 1)
 			go func() {
 				<-start
@@ -1664,6 +1672,65 @@ func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) 
 				t.Errorf("competing acquisition = (%t, %v), want %t", acquire.acquired, acquire.err, !test.heartbeatWins)
 			}
 		})
+	}
+}
+
+func TestAgentTurnHeartbeatKeepsItsSlotWhenTheOldLeaseEndsBeforeItCommits(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	databases, pool, firstLease := competingAgentTurns(t, ctx)
+	passTime(t, pool, ctx, time.Minute-2*time.Second)
+
+	// The heartbeat reads this table only after its lease was accepted, so it stays open
+	// while the table is locked here.
+	held, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin the blocking transaction: %v", err)
+	}
+	defer func() { _ = held.Rollback(context.Background()) }()
+	if _, err := held.Exec(ctx, `LOCK TABLE agent_turn_requests IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatalf("lock the Turn requests: %v", err)
+	}
+	var slotExpiresAt time.Time
+	if err := held.QueryRow(ctx, `SELECT lease_expires_at FROM agent_turn_slots WHERE agent_turn_id = $1`, firstLease.ID).Scan(&slotExpiresAt); err != nil {
+		t.Fatalf("read the end of the slot's lease: %v", err)
+	}
+	heartbeatResult := make(chan error, 1)
+	acquireResult := make(chan competingAcquire, 1)
+	// waitBlocked returns once count sessions wait for a lock, or one side has finished.
+	waitBlocked := func(count int) {
+		t.Helper()
+		for blocked := 0; blocked < count && len(heartbeatResult)+len(acquireResult) == 0; {
+			if err := pool.QueryRow(ctx, `
+SELECT count(*) FROM pg_stat_activity
+WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`).Scan(&blocked); err != nil {
+				t.Fatalf("wait for %d blocked sessions: %v", count, err)
+			}
+		}
+	}
+
+	go func() {
+		_, err := databases[0].RefreshAgentTurnLease(ctx, firstLease, time.Minute)
+		heartbeatResult <- err
+	}()
+	waitBlocked(1)
+	if _, err := pool.Exec(ctx, `SELECT pg_sleep_until($1)`, slotExpiresAt); err != nil {
+		t.Fatalf("wait for the end of the old lease: %v", err)
+	}
+	go func() {
+		_, acquired, err := databases[1].ClaimAndAcquireAgentTurn(ctx, "runtime-b", time.Minute, 1)
+		acquireResult <- competingAcquire{acquired: acquired, err: err}
+	}()
+	waitBlocked(2)
+	if err := held.Rollback(ctx); err != nil {
+		t.Fatalf("release the heartbeat: %v", err)
+	}
+	if err := <-heartbeatResult; err != nil {
+		t.Errorf("heartbeat error = %v, want a renewed lease", err)
+	}
+	if acquire := <-acquireResult; acquire.err != nil || acquire.acquired {
+		t.Errorf("competing acquisition = (%t, %v), want no work", acquire.acquired, acquire.err)
 	}
 }
 
