@@ -15,6 +15,7 @@ import (
 )
 
 func TestFreshBaselineContainsOnlyCurrentRuntimeStructures(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	pool := openPool(t, postgres.databaseURL(true))
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -47,6 +48,7 @@ func TestFreshBaselineContainsOnlyCurrentRuntimeStructures(t *testing.T) {
 }
 
 func TestFreshBackendOwnershipHasOneImmutableWinner(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	var count int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM execution_backend_binding`).Scan(&count); err != nil {

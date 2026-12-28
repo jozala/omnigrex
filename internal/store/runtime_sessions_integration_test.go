@@ -17,6 +17,7 @@ import (
 )
 
 func TestDurableRuntimeSessionReservationAndActivationAreFenced(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

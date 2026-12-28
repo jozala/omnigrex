@@ -169,6 +169,12 @@ func (server *Server) CreateDatabase(ctx context.Context, name string) error {
 	return server.createDatabase(ctx, name, "template0")
 }
 
+// CopyDatabase creates the database name as a copy of a template that
+// PrepareTemplate made.
+func (server *Server) CopyDatabase(ctx context.Context, name, template string) error {
+	return server.createDatabase(ctx, name, template)
+}
+
 func (server *Server) createDatabase(ctx context.Context, name, template string) error {
 	_, err := server.Admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+pgx.Identifier{template}.Sanitize())
 	return err
@@ -249,22 +255,27 @@ func (shared *Shared) prepareTemplate(server *Server, prepare func(ctx context.C
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	name := fmt.Sprintf("template_%d", shared.databases.Add(1))
+	return name, server.PrepareTemplate(ctx, name, prepare)
+}
+
+// PrepareTemplate creates database name, fills it with prepare, and makes it
+// a template for CopyDatabase that accepts no connections, so it stays
+// unchanged.
+func (server *Server) PrepareTemplate(ctx context.Context, name string, prepare func(ctx context.Context, databaseURL string) error) error {
 	if err := server.CreateDatabase(ctx, name); err != nil {
-		return "", err
+		return err
 	}
 	if err := prepare(ctx, URL(server.HostPort, name, true)); err != nil {
-		return "", err
+		return err
 	}
 	// Copying a database needs it to have no connections; refuse new ones and
 	// end any that prepare's pool still closes in the background.
 	identifier := pgx.Identifier{name}.Sanitize()
 	if _, err := server.Admin.Exec(ctx, "ALTER DATABASE "+identifier+" WITH ALLOW_CONNECTIONS false IS_TEMPLATE true"); err != nil {
-		return "", err
+		return err
 	}
-	if _, err := server.Admin.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", name); err != nil {
-		return "", err
-	}
-	return name, nil
+	_, err := server.Admin.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", name)
+	return err
 }
 
 // Close removes the shared Server if one was started, also after a failed

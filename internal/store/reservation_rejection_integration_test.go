@@ -52,6 +52,7 @@ func completeRecoveryFixture(t *testing.T, database *store.Store, lease store.Ag
 }
 
 func TestRecoveryDiagnosticsCountSelectedSuccessfulEffectsSeparately(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	for i, recorded := range []bool{false, true} {
