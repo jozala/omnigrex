@@ -10,8 +10,8 @@ go run ./scripts/pi-bundle validate-candidate > "$work/candidate.json"
 source_image="$(go run ./scripts/pi-bundle image)"
 target_image="$(jq -er .image "$work/candidate.json")"
 go run ./scripts/pi-bundle profile > "$work/source-profile.json"
-docker pull --platform linux/amd64 "$source_image"
-docker pull --platform linux/amd64 "$target_image"
+sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$source_image"
+sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$target_image"
 version() {
   # Read the expected version without executing an unqualified image. The
   # integration gate still verifies the manifest/hash and actual locked SDK.

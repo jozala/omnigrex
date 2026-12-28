@@ -27,14 +27,16 @@ RUN npm ci --no-audit --no-fund
 COPY ui ./
 RUN npm run build
 
-FROM toolchain AS build
+FROM toolchain AS source
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-COPY --from=ui /src/internal/ui/application/dist ./internal/ui/application/dist
 COPY agent/pi ./agent/pi
+
+FROM source AS build
+COPY --from=ui /src/internal/ui/application/dist ./internal/ui/application/dist
 ARG VERSION=dev
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=1 go build -tags=microsandbox -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/omnigrex ./cmd/omnigrex
 
@@ -43,7 +45,7 @@ WORKDIR /src
 COPY internal/runtime/microsandbox/testdata/catalog-v076/ ./
 RUN CGO_ENABLED=1 go build -mod=readonly -trimpath -o /out/catalog-v076 .
 
-FROM build AS test-build
+FROM source AS test-build
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=1 go test -c -race -tags=integration,microsandbox -o /out/microsandbox.test ./internal/runtime/microsandbox
 
 FROM build AS pi-test-build
@@ -83,10 +85,12 @@ ENV HOME=/tmp OMNIGREX_MICROSANDBOX_INTEGRATION=1
 ENTRYPOINT ["/usr/local/bin/microsandbox.test"]
 CMD ["-test.v", "-test.timeout", "30m"]
 
-FROM qualification AS development-qualification
+# CI replaces the runtime stage with the image that it has just published, so
+# this target needs nothing of the program's build.
+FROM runtime AS development-qualification
+COPY --from=test-build /out/microsandbox.test /usr/local/bin/microsandbox.test
+ENV HOME=/tmp OMNIGREX_MICROSANDBOX_INTEGRATION=1
 COPY . /fixtures/development
-# The normal context excludes docs; qualification checks public docs and examples.
-COPY --from=development-docs / /fixtures/development/docs/
 ENTRYPOINT ["/usr/local/bin/microsandbox.test"]
 
 FROM runtime AS pi-qualification
