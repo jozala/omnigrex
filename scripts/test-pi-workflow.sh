@@ -48,7 +48,7 @@ if [ "$backend" = docker ]; then
     --env "OMNIGREX_PI_WORKFLOW_WORKSPACES=$workspaces" --env "OMNIGREX_PI_WORKFLOW_STATES=$states" --env "OMNIGREX_PI_WORKFLOW_TOOLS=$tools" \
     omnigrex/pi-workflow-qualification:step12 -test.v -test.run "$pattern" -test.timeout 30m
 else
-  docker image save omnigrex/pi-workflow:step12 | docker run --rm -i --network "$network" --device /dev/kvm --group-add "$OMNIGREX_MICROSANDBOX_KVM_GID" \
+  docker image save omnigrex/pi-workflow:step12 | docker run --rm --init -i --network "$network" --device /dev/kvm --group-add "$OMNIGREX_MICROSANDBOX_KVM_GID" \
     --memory 6g --memory-swap 6g --cpus 4 --pids-limit 4096 \
     --mount "type=volume,src=$workspaces,dst=/data/workspaces" --mount "type=volume,src=$states,dst=/data/state" --mount "type=volume,src=$tools,dst=/data/tools" --mount "type=volume,src=$publication,dst=/data/publication" \
     --env OMNIGREX_PI_WORKFLOW_INTEGRATION=1 --env OMNIGREX_PI_BACKEND=microsandbox --env OMNIGREX_PI_WORKFLOW_ROOT=/data \
