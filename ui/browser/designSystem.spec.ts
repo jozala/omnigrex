@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { answer, expect, type Schemas, test } from './api';
 import { expectWaiting, navigation, openMenu, phone, seen } from './appShell';
+import { contrasts } from './contrast';
 
 // Slice D1 of the redesign, what the design system gives every page (RD-1, RD-6, RD-10, RD-13; redesign plan section
 // 3.1). How it looks is reviewed on screenshots.
@@ -141,7 +142,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         if (viewport === phone) {
           await openMenu(page);
         }
-        for (const name of ['Home', 'Inbox', 'Usage', 'New Work Item']) {
+        for (const name of ['Home', 'Usage', 'New Work Item']) {
           await expect(navigation(page).getByRole('link', { name }), `${name} on ${path}`).toBeVisible();
         }
         const { loaded, used } = await fontsOf(page);
@@ -151,8 +152,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       for (const { path, shown } of [
         { path: '/', shown: names.title },
-        { path: '/?state=dormant', shown: 'No Work Item matches these filters' },
-        { path: '/inbox', shown: farewell.title },
+        { path: '/', shown: farewell.title },
+        { path: '/?state=dormant', shown: 'No Work Item is dormant.' },
         ...pages.map(({ page, shown }) => ({ path: `/work-items/${page.work_item.reference}`, shown })),
         { path: '/work-items/W-2?plan=P1', shown: 'the guide' },
         { path: '/work-items/new', shown: 'Create Work Item' },
@@ -180,7 +181,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         }
         await expectWaiting(page, 3);
         await expect(seen(page, 'Ann Nowak')).toBeVisible();
-        const { texts, light } = await contrasts(page);
+        const { texts, light } = await contrasts(page, 'body *:not(main, main *)');
         const measured = texts.map(({ text }) => text).join(' ');
         for (const text of ['Home', '3', 'Usage', 'New Work Item', 'Ann Nowak']) {
           expect(measured).toContain(text);
@@ -195,60 +196,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
-/** The contrast of each text that page shows outside of its own content, as WCAG defines it, and whether the page is light. */
-const contrasts = (page: Page) =>
-  page.evaluate(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 1;
-    canvas.height = 1;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) {
-      throw new Error('there is no canvas to mix the colours on');
-    }
-    // A colour can be translucent and in any notation, so the browser itself paints them over each other.
-    const paint = (colour: string, opacity = 1) => {
-      context.globalAlpha = opacity;
-      context.fillStyle = colour;
-      context.fillRect(0, 0, 1, 1);
-    };
-    const luminance = () => {
-      const [red = 0, green = 0, blue = 0] = [...context.getImageData(0, 0, 1, 1).data].map((value) => {
-        const share = value / 255;
-        return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-    };
-    const measure = (element: Element) => {
-      const around: Element[] = [];
-      for (let box: Element | null = element; box; box = box.parentElement) {
-        around.unshift(box);
-      }
-      paint(matchMedia('(prefers-color-scheme: dark)').matches ? 'black' : 'white');
-      let opacity = 1;
-      for (const box of around) {
-        const style = getComputedStyle(box);
-        opacity *= Number(style.opacity);
-        paint(style.backgroundColor, opacity);
-      }
-      const behind = luminance();
-      paint(getComputedStyle(element).color, opacity);
-      const text = luminance();
-      return { contrast: (Math.max(text, behind) + 0.05) / (Math.min(text, behind) + 0.05), light: behind > text };
-    };
-    const texts = [...document.querySelectorAll('body *:not(main, main *)')]
-      .filter((element) => element.checkVisibility())
-      .map((element) => ({
-        element,
-        text: [...element.childNodes]
-          .filter((node) => node.nodeType === Node.TEXT_NODE)
-          .map((node) => node.textContent?.trim())
-          .join(''),
-      }))
-      .filter(({ text }) => text !== '')
-      .map(({ element, text }) => ({ text, contrast: measure(element).contrast }));
-    return { texts, light: measure(document.body).light };
-  });
-
 test('a link that leaves Omnigrex says so with one icon and in words, and no other link does', async ({ page }) => {
   const addressesOf = (links: Locator) =>
     links.evaluateAll((all) => all.map((link) => (link as HTMLAnchorElement).href));
@@ -262,7 +209,6 @@ test('a link that leaves Omnigrex says so with one icon and in words, and no oth
   const icons = new Set<string | undefined>();
   for (const { path, leaving } of [
     { path: '/', leaving: ['/pull/7'] },
-    { path: '/inbox', leaving: ['/pull/7', '/guide', '/sketch.png'] },
     { path: '/work-items/W-1', leaving: ['/guide', '/sketch.png', '/tickets/12'] },
     { path: '/work-items/W-3', leaving: ['/issues/5#comment-1'] },
     { path: '/work-items/W-4', leaving: ['/pull/7', '/guide', '/sketch.png'] },

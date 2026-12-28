@@ -5,7 +5,7 @@ package configurabletarget_test
 // and Q43; decision 0111). The scenarios run on every target (memory, and postgres in
 // the integration tier) and act and read through the API alone, as those of U1
 // and U2 do. They are written from the plan and the record before the
-// implementation. ui/browser/inbox.spec.ts and ui/browser/answering.spec.ts cover
+// implementation. ui/browser/home.spec.ts and ui/browser/answering.spec.ts cover
 // what only the page does, unanswered-questions-ask-first among it.
 //
 // The reading of the record that they take:
@@ -25,7 +25,6 @@ package configurabletarget_test
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -842,17 +841,4 @@ func TestSingleUserModeAcceptsOnlyItsOwnHosts(t *testing.T) {
 			run.wantOfPeople(want...)
 		})
 	}
-}
-
-// The inbox has an address of its own, at which the listener serves the
-// application (UI-Q22).
-func TestTheInboxHasAnAddress(t *testing.T) {
-	t.Parallel()
-	uiScenario(t, "the-inbox-has-an-address", workflowFile(nativeWorkflow), func(t *testing.T, run *uiRun) {
-		const index = "<!doctype html><title>The built application</title>"
-		response := run.request(proxied, fstest.MapFS{"index.html": {Data: []byte(index)}}, http.MethodGet, "/inbox", signedIn(ann))
-		if body, _ := io.ReadAll(response.Body); response.Code != http.StatusOK || string(body) != index {
-			t.Errorf("GET /inbox = %d %q, want 200 with the application", response.Code, body)
-		}
-	})
 }

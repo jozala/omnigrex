@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { elapsed } from '../src/overview/elapsed.ts';
+import { elapsed } from '../src/elapsed.ts';
 
 test('the elapsed time has its two largest units', () => {
   const minutes = 60_000;

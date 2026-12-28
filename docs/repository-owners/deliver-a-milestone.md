@@ -77,7 +77,7 @@ These steps work in the UI and on GitHub: `dispatch` and `redesign` are buttons 
    When the milestone has an Issue, each slice gets one, too, a moment later, as a sub-issue that says "Started from #N".
 7. Each slice runs on its own Work Item.
    When a slice asks a question, answer it on the slice's page or Issue; when a slice stops in a Human Handoff, resolve the cause and resume the slice.
-   The inbox lists both.
+   Home lists both under **Needs you**.
    It also lists the milestone while it waits for its slices, because it is idle then, too.
    When its entry shows an update of the Dispatcher and not a new plan, do nothing: neither `dispatch` nor `redesign` is needed, and the milestone goes on by itself.
    The exception is a `redesign` whose plan you did not dispatch yet: it still waits for your `dispatch`, also when a later update of the Dispatcher stands in the entry.

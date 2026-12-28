@@ -10,8 +10,8 @@ An installation can offer one of the two ways or both; ask your operator for the
 
 ## Start here
 
-1. [Your first Work Item](first-work-item.md): from an empty overview to a merged Pull Request.
-2. [The Omnigrex UI](omnigrex-ui.md): the overview, the inbox, the page of a Work Item, usage and cost, and working from a phone.
+1. [Your first Work Item](first-work-item.md): from an empty Home page to a merged Pull Request.
+2. [The Omnigrex UI](omnigrex-ui.md): Home, the page of a Work Item, usage and cost, and working from a phone.
 3. [Questions and instructions](clarification.md): answer an agent, correct an answer, and change the direction of running work.
 4. [Human handoffs](human-handoffs.md): find out why work stopped, and resume it.
 5. [Planning](planning.md): let a Planner write a plan, give feedback, and start the implementation.

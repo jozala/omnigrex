@@ -33,7 +33,13 @@ export const test = base.extend<{ events: Events }>({
     let how: Parameters<Events['answers']>[0] = 'at once';
     let asked = 0;
     const begin = (response: ServerResponse) => {
-      response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      // Chromium holds a connection that it can use again for 5 seconds after the page ended a request on it whose answer
+      // was just coming in. A stream that nobody has any more would count as open for so long.
+      response.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-store',
+        Connection: 'close',
+      });
       response.write(written('running_turns', { turns }));
       streams.add(response);
     };

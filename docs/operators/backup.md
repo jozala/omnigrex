@@ -27,7 +27,7 @@ A backup needs the orchestrator stopped, because the database and the Agent Sess
   Every night is a good start for a team that works daily.
 - **Also before** every [update](upgrades.md) and before you change the storage or the host.
 - **When**: at a time when no agent works.
-  The overview of the UI shows which Work Items are **Running**.
+  Home in the UI shows the Work Items at work under **Running**.
   A stop interrupts their agents, as [Maintain the host](host-maintenance.md#before-you-stop-anything) describes.
 - **Where**: copy each set to another machine, encrypted, because it holds your code and what people and agents wrote.
 - **How long**: keep several sets, so that you can go back behind a problem that you notice late.
