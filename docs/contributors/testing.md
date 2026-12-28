@@ -215,7 +215,7 @@ The last group runs one command after another, because Omnigrex recovers every R
 A new store test that starts a Runtime Process belongs in `STORE_CONTAINER_TESTS` in `ci.yaml`.
 The checks and the browser suite of the UI run in `development-qualification` after the unit tests.
 Nothing else may run beside the browser suite, because tests that open many pages can then run out of time.
-The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
+The stable `check` job preserves the required branch-protection context and requires every qualification.
 It succeeds only when all five pass, except as described next.
 A Pull Request that changes only documentation or website sources skips those five jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
 Such a Pull Request runs `non-code-qualification` instead, and `check` requires that job to pass.
@@ -224,7 +224,8 @@ The development job pulls the exact selected golden digest, verifies the cold/of
 To check the dependency contract locally, run `mise exec -- go test -race ./.github/workflows`.
 CI runs these tests explicitly because `go test ./...` excludes hidden directories.
 They execute the aggregate shell against success, failure, cancellation, skipped, and missing results, and check isolated development-build ordering and failure propagation with disposable stubs.
-After publication, CI repeats image-only smoke against actual published registry digests.
+On `main`, CI publishes the images beside these jobs, and then repeats image-only smoke against the actual published registry digests ([decision 0127](../decisions/0127-publish-main-beside-the-qualifications.md)).
+`release-candidate` requires `check`, the publication, and every smoke, so published images alone do not mean that the commit passed its tests.
 The development image has additional exact-digest native qualification before repository promotion.
 Only after release readiness succeeds does `release-candidate` render backend-specific deployment guidance from verified packaged metadata and the qualified `development-environment` artifact.
 The early publication summary is unqualified build information, not a deployment recommendation.

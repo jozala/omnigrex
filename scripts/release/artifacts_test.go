@@ -11,9 +11,38 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
+
+// CI publishes beside the tests, so a successful publication does not imply that the tests passed.
+func TestEvidenceNamesEveryJobThatTheCandidateNeeds(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/ci.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Needs yaml.Node `yaml:"needs"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	var needs []string
+	candidate := workflow.Jobs["release-candidate"]
+	if err := candidate.Needs.Decode(&needs); err != nil || len(needs) == 0 {
+		t.Fatalf("release-candidate needs %q: %v", needs, err)
+	}
+	for _, need := range needs {
+		if !slices.Contains(requiredJobs, need) {
+			t.Errorf("the release evidence does not name %s", need)
+		}
+	}
+}
 
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()

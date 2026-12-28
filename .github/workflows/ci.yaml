@@ -446,7 +446,7 @@ jobs:
               test "$NON_CODE_QUALIFICATION" = skipped
               ;;
             not-required)
-              # Only Pull Requests may skip code qualification; publication always follows it.
+              # Only Pull Requests may skip code qualification; a release candidate always needs it.
               test "$EVENT_NAME" = pull_request
               test "$NON_CODE_QUALIFICATION" = success
               test "$DOCKER_CHECK" = skipped
@@ -460,9 +460,10 @@ jobs:
 
   # GitHub's implicit success() skips a job when any ancestor was skipped, even if its own needs succeeded.
   # Qualifications are skipped by design, so every job downstream of a conditional job states !cancelled() and each need's result.
+  # Publication and the smokes run beside the qualifications, so images of a commit that fails `check` exist too.
+  # Only release-candidate says that a commit passed everything (docs/decisions/0127).
   publish:
-    needs: check
-    if: ${{ !cancelled() && needs.check.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -614,7 +615,7 @@ jobs:
       - name: Prepare qualified repository environment configuration
         run: |
           sh scripts/write-development-environment.sh "$OMNIGREX_DEVELOPMENT_IMAGE" > development-environment.yaml
-          printf '## Qualified development environment\n\nImage: `%s`\n\nPromote the `development-environment` artifact to `.omnigrex/environment.yaml` after provisioning.\n' "$OMNIGREX_DEVELOPMENT_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Qualified development environment\n\nImage: `%s`\n\nOnce `release-candidate` of this run has passed, promote the `development-environment` artifact to `.omnigrex/environment.yaml` after provisioning.\n' "$OMNIGREX_DEVELOPMENT_IMAGE" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload qualified repository environment configuration
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -623,8 +624,8 @@ jobs:
           if-no-files-found: error
 
   release-candidate:
-    needs: [publish, deploy-smoke, deploy-smoke-microsandbox, development-smoke-microsandbox]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.deploy-smoke.result == 'success' && needs.deploy-smoke-microsandbox.result == 'success' && needs.development-smoke-microsandbox.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [check, publish, deploy-smoke, deploy-smoke-microsandbox, development-smoke-microsandbox]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.publish.result == 'success' && needs.deploy-smoke.result == 'success' && needs.deploy-smoke-microsandbox.result == 'success' && needs.development-smoke-microsandbox.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

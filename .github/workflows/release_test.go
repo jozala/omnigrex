@@ -54,7 +54,7 @@ func TestReleaseWorkflowBoundaries(t *testing.T) {
 		}
 	}
 	jobs := readCIJobs(t)
-	if got := ciNeeds(t, jobs["release-candidate"]); !reflect.DeepEqual(got, []string{"publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}) {
+	if got := ciNeeds(t, jobs["release-candidate"]); !reflect.DeepEqual(got, []string{"check", "publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}) {
 		t.Fatal(got)
 	}
 	for _, name := range []string{"deploy-smoke", "deploy-smoke-microsandbox"} {
@@ -121,8 +121,8 @@ func TestAppCreatedTagsCannotTriggerReleaseOrCIBuildLoops(t *testing.T) {
 
 func TestDeploymentGuidanceFollowsReadiness(t *testing.T) {
 	job := readCIJobs(t)["release-candidate"]
-	if job.If != afterNeedsSucceed([]string{"publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}, "github.event_name == 'push' && github.ref == 'refs/heads/main'") {
-		t.Fatal("guidance must remain main-push only")
+	if job.If != afterNeedsSucceed([]string{"check", "publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}, "github.event_name == 'push' && github.ref == 'refs/heads/main'") {
+		t.Fatal("guidance must remain main-push only and follow every qualification and smoke")
 	}
 	ready, download, render, upload := -1, -1, -1, -1
 	for i, step := range job.Steps {

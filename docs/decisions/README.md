@@ -25,7 +25,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0015: Reserve exact Pi Sessions and replay bounded append-order history](0015-reserve-exact-pi-sessions-and-replay-bounded-history.md) | Accepted | 2026-10-09 |
 | [0016: Qualify Pi Agent Turns with existing settlement policy](0016-qualify-pi-turns-with-existing-settlement-policy.md) | Accepted | 2026-10-10 |
 | [0017: Bind Pi qualification to backend contracts](0017-bind-pi-qualification-to-backend-contracts.md) | Accepted | 2026-10-10 |
-| [0018: Gate Pi publication on both backend deployments](0018-gate-pi-publication-on-both-backend-deployments.md) | Superseded by [0020](0020-finish-pi-only-runtime-and-neutral-outcome-evidence.md); publication gates retained | 2026-10-11 |
+| [0018: Gate Pi publication on both backend deployments](0018-gate-pi-publication-on-both-backend-deployments.md) | Superseded by [0020](0020-finish-pi-only-runtime-and-neutral-outcome-evidence.md); publication gates retained, amended by [0127](0127-publish-main-beside-the-qualifications.md) | 2026-10-11 |
 | [0019: Separate Pi startup readiness from ordinary RPC deadlines](0019-separate-pi-startup-readiness-from-rpc-deadlines.md) | Proposed | 2026-10-12 |
 | [0020: Finish Pi-only runtime selection and neutral outcome evidence](0020-finish-pi-only-runtime-and-neutral-outcome-evidence.md) | Accepted; later changes noted in the record | 2026-10-13 |
 | [0021: Activate from the current Change Proposal](0021-activate-from-current-change-proposal.md) | Accepted; amended by [0108](0108-trigger-stages-by-hand-through-omnigrex-action.md) | 2026-10-04 |
@@ -42,7 +42,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0032: Own ChatGPT subscription credentials in the orchestrator](0032-own-chatgpt-subscription-credentials-in-the-orchestrator.md) | Accepted | 2026-10-20 |
 | [0033: Resolve orchestrator packages from signed distribution repositories](0033-resolve-orchestrator-packages-from-signed-alpine-repositories.md) | Accepted | 2026-10-20 |
 | [0034: Preserve Microsandbox failure evidence without changing cleanup policy](0034-microsandbox-diagnostics.md) | Accepted | 2026-10-20 |
-| [0036: Aggregate independent CI qualification behind the existing required check](0036-aggregate-parallel-ci-qualification.md) | Accepted; amended by [0105](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md), [0124](0124-run-the-unit-tests-once-in-the-development-image.md), and [0126](0126-run-the-microvm-tests-on-two-machines.md) | 2026-10-21 |
+| [0036: Aggregate independent CI qualification behind the existing required check](0036-aggregate-parallel-ci-qualification.md) | Accepted; amended by [0105](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md), [0124](0124-run-the-unit-tests-once-in-the-development-image.md), [0126](0126-run-the-microvm-tests-on-two-machines.md), and [0127](0127-publish-main-beside-the-qualifications.md) | 2026-10-21 |
 | [0037: Reuse PostgreSQL test processes while isolating databases](0037-reuse-postgres-processes-with-isolated-test-databases.md) | Accepted; amended by [0121](0121-let-store-tests-copy-a-migrated-database.md) | 2026-10-21 |
 | [0038: Derive publication read targets without rebinding Turn authority](0038-derive-publication-read-targets-from-the-turn-ledger.md) | Accepted; later changes noted in the record | 2026-10-24 |
 | [0039: Project Pi events at the owned RPC subscription](0039-project-pi-control-events.md) | Accepted | 2026-10-25 |
@@ -134,6 +134,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0124: Run the unit tests once, in the development image](0124-run-the-unit-tests-once-in-the-development-image.md) | Accepted; amends [0036](0036-aggregate-parallel-ci-qualification.md); amended by [0126](0126-run-the-microvm-tests-on-two-machines.md) | 2026-12-28 |
 | [0125: Run the UI checks in their own job](0125-run-the-ui-checks-in-their-own-job.md) | Superseded by [0126](0126-run-the-microvm-tests-on-two-machines.md) | 2026-12-28 |
 | [0126: Run the microVM tests on two machines](0126-run-the-microvm-tests-on-two-machines.md) | Accepted; supersedes [0125](0125-run-the-ui-checks-in-their-own-job.md); amends [0036](0036-aggregate-parallel-ci-qualification.md) and [0124](0124-run-the-unit-tests-once-in-the-development-image.md) | 2026-12-28 |
+| [0127: Publish main beside the qualifications](0127-publish-main-beside-the-qualifications.md) | Accepted; amends [0018](0018-gate-pi-publication-on-both-backend-deployments.md) and [0036](0036-aggregate-parallel-ci-qualification.md) | 2026-12-28 |
 
 ## Architectural decision records
 
