@@ -4,7 +4,7 @@ import { cn } from '../components/cn';
 
 /** What every entry of the timeline is, below the one before it. The address can name it. */
 export const entryLook =
-  'min-w-0 border-0 border-solid border-border not-last:border-b target:outline-2 target:-outline-offset-2 target:outline-ring';
+  'min-w-0 border-border not-last:border-b target:outline-2 target:-outline-offset-2 target:outline-ring';
 
 type Props = { id: string; icon: LucideIcon; colour?: string; children: ReactNode };
 

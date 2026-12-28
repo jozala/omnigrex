@@ -72,7 +72,7 @@ export function ReviewForm({ workItem, actions, readAgain }: Props) {
     // The outcome of the Review that was sent last stays, though there may be nothing to review any more.
     return unknown || decision ? (
       <section className="grid min-w-0 gap-3">
-        <h2>Give a Review</h2>
+        <h2 className="text-base font-semibold">Give a Review</h2>
         {unknown && (
           <p className="meaning reason">
             <Words text={unknown} />
@@ -138,7 +138,9 @@ export function ReviewForm({ workItem, actions, readAgain }: Props) {
           give();
         }}
       >
-        <h2 id="give-review">Give a Review</h2>
+        <h2 id="give-review" className="text-base font-semibold">
+          Give a Review
+        </h2>
         {unknown ? (
           <p className="meaning reason">
             <Words text={unknown} />

@@ -1,5 +1,6 @@
 import { type ReactNode, useId, useState } from 'react';
 import { api, type TimelineEntry, type TimelineEntryKind, type WorkItem } from '../api/client';
+import { aloneLink } from '../components/links';
 import { Decided } from '../Decided';
 import { HeadingsUnder, Words } from '../Markdown';
 import type { Decision } from '../writes';
@@ -118,10 +119,7 @@ export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent 
             Timeline
           </h2>
           {latest && (
-            <a
-              href={`#${latest}`}
-              className="inline-flex min-h-11 items-center text-sm text-primary md:pointer-fine:min-h-0"
-            >
+            <a href={`#${latest}`} className={`${aloneLink} text-sm`}>
               Jump to latest
             </a>
           )}
@@ -132,7 +130,7 @@ export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent 
           {attempts.map(({ id, started, items }) => (
             <div key={id} className="grid min-w-0 gap-2.5">
               {started && (
-                <h3 id={id} className="m-0 text-sm font-semibold text-muted-foreground">
+                <h3 id={id} className="text-sm font-semibold text-muted-foreground">
                   Attempt {started.attempt}
                   <span className="font-normal">
                     , started <At time={started.at} />
@@ -148,7 +146,9 @@ export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent 
       </section>
       {/* What the person began to write here is there again after an amendment. */}
       <section aria-labelledby="write" className="grid min-w-0 gap-3" hidden={amended !== undefined}>
-        <h2 id="write">Write</h2>
+        <h2 id="write" className="text-base font-semibold">
+          Write
+        </h2>
         <CommentForm workItem={name} steeringRefusal={steeringRefusal} merged={merged} onSent={onSent} />
       </section>
     </>

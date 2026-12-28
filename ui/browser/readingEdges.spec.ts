@@ -286,3 +286,51 @@ test('the strip has as many steps as have room, and the link says how many there
     await expect(page.locator(':target')).toBeInViewport();
   }
 });
+
+test.describe('with a finger', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  const site = 'https://code.example/acme/widgets';
+  const waits = {
+    state: 'waiting_for_input',
+    active_stage: 'planning',
+    change_proposal: { name: 'Pull Request #7', url: `${site}/pull/7` },
+  } as const;
+  const tokens = { input_tokens: 100, output_tokens: 20, cache_read_tokens: 0, cache_write_tokens: 0 };
+  const said = { kind: 'message', at: minute(3), author: ann, text: 'Hello.', url: `${site}/issues/5#c1` } as const;
+  const wrote = { ...declared(2, 'planned', 'Wrote it.'), kind: 'stage_output', plan_revision: 'P1' } as const;
+
+  // One that is held sideways or a tablet is as wide as a window.
+  for (const viewport of [phone, { width: 844, height: 390 }, { width: 1280, height: 800 }]) {
+    test(`every control outside of a text is high enough to hit, ${viewport.width} wide`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      const done = ['one', 'two', 'three', 'four', 'five'].flatMap((stage) =>
+        run(stage, { from: 0, to: 0, outcome: 'published', text: 'Did it.' }),
+      );
+      await show(
+        page,
+        { ...waits, usage: { ...tokens, cost: '4.2', models: [] } },
+        [attempt(1, 0), ...done, planning, wrote, said, asks(4, true)],
+        {
+          mirror: { kind: 'Ticket', name: 'Ticket #5', url: `${site}/issues/5` },
+          plan_revisions: [{ reference: 'P1', written_at: minute(2), published: true }],
+        },
+      );
+      await page.goto('/work-items/W-3');
+      const main = page.getByRole('main');
+      for (const name of ['Home', /earlier/, 'Answer R1', 'Pull Request #7', 'Ticket #5', 'Plan P1', 'Original']) {
+        await expect(main.getByRole('link', { name, exact: true }).filter({ visible: true })).toHaveCount(1);
+      }
+      const low = await main.locator('a, button, summary').evaluateAll((controls) =>
+        controls
+          .filter((control) => control.checkVisibility())
+          .map((control) => ({
+            name: control.textContent,
+            height: Math.round(control.getBoundingClientRect().height),
+          }))
+          .filter(({ height }) => height < 44),
+      );
+      expect(low, 'the controls lower than 44 pixels').toEqual([]);
+    });
+  }
+});

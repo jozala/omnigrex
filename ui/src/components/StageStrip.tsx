@@ -22,7 +22,7 @@ export function StageStrip({ steps }: { steps: Step[] }) {
       <div className="flex flex-col gap-x-4 @2xl:flex-row @2xl:items-center">
         <Earlier steps={steps.slice(0, -2)} className="@2xl:hidden" />
         <Earlier steps={steps.slice(0, -4)} className="@max-2xl:hidden" />
-        <ol aria-label="Stages so far" className="m-0 flex min-w-0 grow list-none gap-1.5 p-0">
+        <ol aria-label="Stages so far" className="flex min-w-0 grow gap-1.5">
           {steps
             .slice(-4)
             .map(({ id, name, look: { icon: Icon, colour }, duration, words, current }, index, { length }) => (
@@ -30,7 +30,7 @@ export function StageStrip({ steps }: { steps: Step[] }) {
                 key={id}
                 aria-current={current ? 'step' : undefined}
                 className={cn(
-                  'min-w-0 flex-1 border-0 border-t-3 border-solid border-input pt-2.5',
+                  'min-w-0 flex-1 border-t-3 border-input pt-2.5',
                   current && ['border-current', colour],
                   index < length - 2 && '@max-2xl:hidden',
                 )}
@@ -59,7 +59,10 @@ function Earlier({ steps, className }: { steps: Step[]; className: string }) {
     last && (
       <a
         href={`#${last.id}`}
-        className={cn('inline-flex min-h-11 shrink-0 items-center gap-1 text-sm text-primary', className)}
+        className={cn(
+          'inline-flex min-h-11 shrink-0 items-center gap-1 text-sm text-primary hover:underline',
+          className,
+        )}
       >
         <ChevronLeft className="size-4" />
         {steps.length} earlier

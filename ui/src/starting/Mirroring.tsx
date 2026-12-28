@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type ActionResult, api, type Mirror, type MirrorFailure } from '../api/client';
 import { ExternalLink } from '../components/ExternalLink';
+import { aloneLink } from '../components/links';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
 import { Notice } from '../Notice';
@@ -50,7 +51,9 @@ export function MirroredTo(props: { reference: string; mirror: Mirror; readAgain
       </h2>
       {mirror.url && (
         <p className="font-medium wrap-anywhere">
-          <ExternalLink href={mirror.url}>{mirror.name}</ExternalLink>
+          <ExternalLink href={mirror.url} className={aloneLink}>
+            {mirror.name}
+          </ExternalLink>
         </p>
       )}
       {mirror.pending && <p>The {mirror.kind} is being created.</p>}

@@ -51,9 +51,9 @@ The build contains its Latin characters in all weights, and other characters hav
 | --- | --- |
 | `AppShell` | What every page has around its contents: the navigation with the count of the Work Items that wait, and the person |
 | `StateMark`, `StateIcon` | The state of a Work Item: its icon and its name in the colour of what it means, or the icon alone where words beside it say the state |
-| `OutcomeMark` | How a run of a Stage went or goes, as words with an icon. `outcomeLook` tells the icon and the colour of its outcome |
+| `OutcomeMark` | How a run of a Stage went or goes: `Mark` shows words with their icon, and `outcomeLook` tells the icon and the colour of an outcome |
 | `StageStrip` | The latest steps of the work, with the current one marked: four, or two where it is narrow |
-| `Disclosure` | Contents of which only the name and the beginning are there until a person opens them, such as the report of a Stage |
+| `Disclosure` | Contents of which only the name, and maybe the beginning, are there until a person opens them, such as the report of a Stage |
 | `Notice` | What went wrong or needs a word in place of contents, with a button to try again. It lies in `ui/src/` |
 | `ExternalLink` | Every link that leaves Omnigrex, with its icon and a description for who hears the page |
 
@@ -71,6 +71,7 @@ Add one with its first use, and not before.
 2. Copy its source into `ui/src/components/ui/`, keep only the parts and variants that a page uses, and take its colours from the theme.
    A component that knows terms of Omnigrex goes into `ui/src/components/` instead.
 3. Make every control at least 44 pixels high for a finger, such as with `min-h-11 md:pointer-fine:min-h-9`.
+   For a link in a line, `ui/src/components/links.ts` has classes that do it without moving what stands around the link.
    The width alone does not tell a phone, because one that is held sideways is as wide as `md`.
 4. Name the file and the revision under "Components of shadcn/ui" in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and there also each new npm package.
 5. Add a row to this page.
@@ -81,9 +82,9 @@ The policy blocks inline `<style>` elements.
 
 ## The old stylesheet
 
-`ui/src/style.css` and `ui/src/starting/starting.css` style the contents of the pages that do not use the design system yet.
+`ui/src/style.css` and `ui/src/starting/starting.css` style the contents of the pages that do not use the design system yet, and the forms and the texts in Markdown on those that do.
 They lie in the cascade layer `old`, between the reset and the utilities of Tailwind, so a class of a component always wins over them.
 Only `theme.css` imports them: a stylesheet that a component imports itself has no layer, so its rules win over everything.
 Inside of `main` they take back the reset, which means that a component there finds the defaults of the browser, such as the margin of a paragraph.
-A page that moves to the design system takes its rules out of these files, and its outermost element gets the class `redesigned`, for which the reset stays.
+A page that moves to the design system takes its rules out of these files, and its outermost element gets the class `redesigned`, for which the reset stays, except in a text in Markdown and in a dialog.
 The old rules for headings and links still reach such a page, so give each heading its size and each link its colour.

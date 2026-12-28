@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { CIOutcome, WorkItem } from './api/client';
-import { ExternalLink } from './components/ExternalLink';
 import { elapsed } from './elapsed';
 
 // The facts of a Work Item, as its own page and Home show them.
@@ -13,10 +12,6 @@ export const needsNoAnswer = ({ state, merged }: Pick<WorkItem, 'state' | 'merge
 
 export function LastCI({ outcome }: { outcome: CIOutcome }) {
   return <span className={`ci ${outcome}`}>{outcomes[outcome]}</span>;
-}
-
-export function ChangeProposal({ proposal }: { proposal: NonNullable<WorkItem['change_proposal']> }) {
-  return <ExternalLink href={proposal.url}>{proposal.name}</ExternalLink>;
 }
 
 export function Started({ at, now }: { at: string; now: number }) {

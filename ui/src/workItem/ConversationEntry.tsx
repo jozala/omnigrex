@@ -2,6 +2,7 @@ import { Bot, CircleQuestionMark, Info, type LucideIcon, TriangleAlert, User } f
 import type { ReactNode } from 'react';
 import type { Author, Question, TimelineEntry } from '../api/client';
 import { ExternalLink } from '../components/ExternalLink';
+import { aloneLink, textLink } from '../components/links';
 import { Markdown } from '../Markdown';
 import { Answers } from './Answers';
 import { At } from './At';
@@ -65,7 +66,11 @@ export function ConversationEntry({ id, entry, asked, writing }: Props) {
         beside={
           <>
             {entry.edited && <span>Edited</span>}
-            {entry.url && <ExternalLink href={entry.url}>Original</ExternalLink>}
+            {entry.url && (
+              <ExternalLink href={entry.url} className={aloneLink}>
+                Original
+              </ExternalLink>
+            )}
             <At time={entry.at} />
           </>
         }
@@ -93,7 +98,11 @@ export function ConversationEntry({ id, entry, asked, writing }: Props) {
 
 /** What the author did, after the name. A message and a human action tell that themselves. */
 function did(entry: TimelineEntry): ReactNode {
-  const target = <a href={`#${entry.target}`}>{entry.target}</a>;
+  const target = (
+    <a href={`#${entry.target}`} className={textLink}>
+      {entry.target}
+    </a>
+  );
   switch (entry.kind) {
     case 'question_round':
       return `asked ${entry.reference}`;

@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 import type { TimelineEntry, WorkItemPage } from '../api/client';
+import { ExternalLink } from '../components/ExternalLink';
+import { textLink } from '../components/links';
 import { StageStrip, type Step } from '../components/StageStrip';
 import { lookOf, StateMark } from '../components/StateMark';
-import { ChangeProposal, needsNoAnswer } from '../facts';
+import { needsNoAnswer } from '../facts';
 import { Activity } from '../live/Activity';
 import { useRunningTurns } from '../live/useCurrent';
 import { states } from '../states';
@@ -38,7 +40,7 @@ export function Standing({ page, runs }: Props) {
   }
   return (
     <>
-      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground">
         <StateMark of={workItem} answered={roundOf(timeline).answered} />
         <p className="min-w-0 wrap-anywhere">{sentence(page, runs)}</p>
         <Activity turns={turns} stage={workItem.active_stage} />
@@ -75,7 +77,9 @@ function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
       return (
         <>
           {round.author ? `The ${round.author.name}` : 'An agent'} waits for your answer, <Since at={round.at} />.{' '}
-          <a href={`#${round.reference}`}>Answer {round.reference}</a>
+          <a href={`#${round.reference}`} className={textLink}>
+            Answer {round.reference}
+          </a>
         </>
       );
     case 'idle':
@@ -109,7 +113,11 @@ function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
           {afterMerge && proposal && (
             <>
               {' '}
-              A person now merges <ChangeProposal proposal={proposal} /> on the Code Host.{' '}
+              A person now merges{' '}
+              <ExternalLink href={proposal.url} className={textLink}>
+                {proposal.name}
+              </ExternalLink>{' '}
+              on the Code Host.{' '}
               {afterMerge === 'closes' ? 'Omnigrex then closes the Work Item.' : 'The Work Item then stays open.'}
             </>
           )}

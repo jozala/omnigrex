@@ -1,13 +1,14 @@
 import { type ReactNode, useSyncExternalStore } from 'react';
 import type { RunningTurn, WorkItem } from '../api/client';
 import { ExternalLink } from '../components/ExternalLink';
+import { aloneLink } from '../components/links';
 import { lookOf, StateIcon } from '../components/StateMark';
 import { elapsed } from '../elapsed';
 import { Started } from '../facts';
 import { Activity } from '../live/Activity';
 import { useRunningTurns } from '../live/useCurrent';
 import type { Loaded } from '../useLoaded';
-import { box, finger, Listed, PartHeading, Title, whyEmpty } from './Part';
+import { box, Listed, PartHeading, Title, whyEmpty } from './Part';
 
 type Props = {
   active: Loaded<unknown>;
@@ -120,7 +121,7 @@ function Table({ rows, now }: ShownProps) {
               </td>
               <td className={cell}>
                 {item.change_proposal ? (
-                  <ExternalLink href={item.change_proposal.url} className={`${finger} text-primary hover:underline`}>
+                  <ExternalLink href={item.change_proposal.url} className={aloneLink}>
                     {item.change_proposal.name}
                   </ExternalLink>
                 ) : (
@@ -161,7 +162,7 @@ function List({ rows, now }: ShownProps) {
             <p className="flex flex-wrap gap-x-3 text-muted-foreground">
               <span>{item.repository}</span>{' '}
               {item.change_proposal && (
-                <ExternalLink href={item.change_proposal.url} className={`${finger} text-primary hover:underline`}>
+                <ExternalLink href={item.change_proposal.url} className={aloneLink}>
                   {item.change_proposal.name}
                 </ExternalLink>
               )}

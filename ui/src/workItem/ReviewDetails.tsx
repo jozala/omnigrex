@@ -18,10 +18,10 @@ export function ReviewDetails({ review }: { review: Review }) {
         </p>
       )}
       {review.comments && (
-        <ul className="m-0 grid list-none gap-3 p-0">
+        <ul className="grid gap-3">
           {review.comments.map((comment, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a comment has no ID, and none moves.
-            <li key={index} className="min-w-0 border-0 border-l-2 border-solid border-border pl-3">
+            <li key={index} className="min-w-0 border-l-2 border-border pl-3">
               <p className="text-muted-foreground">
                 <code>{comment.path}</code>, {linesOf(comment)}
               </p>

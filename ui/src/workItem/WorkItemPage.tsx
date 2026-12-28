@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef } from 'react';
 import { api, type WorkItemPage as Page, type TimelineEntryKind } from '../api/client';
+import { finger } from '../components/links';
 import { useCurrent } from '../live/useCurrent';
 import { LoadingFailed } from '../Notice';
 import { Description } from '../starting/Description';
@@ -61,10 +62,10 @@ export function WorkItemPage({ reference }: { reference: string }) {
   }, [parts]);
   const attempts = attemptsOf(shown?.timeline ?? []);
   return (
-    <div className="@container/page grid min-w-0 gap-8 text-base md:px-6 md:py-2 md:text-sm">
+    <div className="redesigned @container/page grid min-w-0 gap-8 text-base md:px-6 md:py-2 md:text-sm">
       <header className="grid min-w-0 gap-2">
         <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
-          <a href="/" className="inline-flex min-h-11 items-center text-muted-foreground md:pointer-fine:min-h-0">
+          <a href="/" className={`${finger} text-muted-foreground underline`}>
             Home
           </a>{' '}
           / {reference}

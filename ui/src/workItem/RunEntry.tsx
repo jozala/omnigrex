@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { TimelineEntry } from '../api/client';
 import { Disclosure } from '../components/Disclosure';
+import { textLink } from '../components/links';
 import { Mark } from '../components/OutcomeMark';
 import { Markdown, Words } from '../Markdown';
 import { At } from './At';
@@ -45,7 +46,10 @@ export function RunEntry({ run, progress }: { run: Run; progress: Progress }) {
       )}
       {plans.map(({ author, plan_revision }) => (
         <p key={plan_revision} className="pr-4 pb-3 pl-10">
-          {author && <By author={author} />} wrote <a href={`?plan=${plan_revision}`}>plan {plan_revision}</a>
+          {author && <By author={author} />} wrote{' '}
+          <a href={`?plan=${plan_revision}`} className={textLink}>
+            plan {plan_revision}
+          </a>
         </p>
       ))}
     </article>

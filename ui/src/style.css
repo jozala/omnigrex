@@ -1,9 +1,13 @@
 /*
  * The old stylesheet, for the contents of the pages alone (docs/contributors/ui-design-system.md). It was written for
  * elements as the browser shows them, so it takes back the reset of Tailwind there, except for icons and for a page that
- * has the design system, whose box has the class "redesigned".
+ * has the design system, whose box has the class "redesigned". A text in Markdown and a dialog have the old look there, too.
  */
-:where(main, main *):where(:not(svg, svg *, .redesigned, .redesigned *)) {
+:where(main, main *):where(:not(svg, svg *)):where(
+  :not(.redesigned, .redesigned *),
+  :is(.markdown, dialog),
+  :is(.markdown, dialog) *
+) {
   all: revert;
 }
 
