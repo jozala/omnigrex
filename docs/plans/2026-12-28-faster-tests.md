@@ -98,10 +98,13 @@ These are estimates from the measurements, not promises.
 
 The work was done on 2026-12-28.
 
+"Before" is the state right before the slice, so it already has the gains of earlier slices.
+The "After" of slices 1, 6 and 7 and of the browser tests comes from runs of the final layout, and the others come from the trial of the slice.
+
 | Slice | Pull Request | Before | After |
 | --- | --- | --- | --- |
 | 1 Development smoke | #391 | `development-smoke-microsandbox` 39-67 minutes, after the deployment smokes | 9-12 minutes, beside them |
-| 2 Store tests | #395 | 387 s | 61-103 s |
+| 2 Store tests | #395 | 387 s | 61-103 s; 68-230 s in the final layout, where other groups of `docker-check` use the machine too |
 | 3 Pi cases on microVMs | #398 | 9 minutes | 4 minutes |
 | 4 Slow and flaky tests | #393, #399, #405 | Dependency tests 46 s, health check test 21 s, browser suite 172 s | 3 s, no wait, 112 s; store tests move the time of their database instead of sleeping |
 | 5 Reuse from `main` | #396 | 185 s for the microVM image, 195 s for vet and compiling | 43 s and 84 s, on Pull Requests only |
@@ -122,12 +125,13 @@ Four things differ from the plan or came up on the way:
 
 ### Complete runs
 
-All times are from the push, including the wait for a free runner.
+All times are from the push, including the wait for a free runner, and only green runs count.
+One more Pull Request run of the final layout failed, probably because of the race that #414 fixes.
 
 | Run | Before | Final layout | Target |
 | --- | --- | --- | --- |
-| Pull Request, to a green `check` | about 34 minutes | 10.8-15.8 minutes, half of them in 13.4 or less (10 runs) | under 15 minutes |
-| `main`, to `release-candidate` | 88-109 minutes (the last 3 green runs) | 30.3-33.7 minutes (5 runs) | under 30 minutes |
+| Pull Request, to a green `check` | about 34 minutes | 10.8-15.8 minutes, half of them in 13.4 or less (10 green runs) | under 15 minutes |
+| `main`, to `release-candidate` | 88-114 minutes (the last 5 green runs before #391) | 30.3-33.7 minutes (5 runs) | under 30 minutes |
 
 GitHub assigns machines with different processors, and the same tests take up to 1.7 times as long on the slowest.
 The browser suite of the UI is part of `development-qualification` and grows with the UI: it had 298 tests in the morning of that day and 591 in the evening.
@@ -162,7 +166,7 @@ Every fault was tried in both runs, and both noticed the same ones.
 | Only one of them | 0 |
 | Neither | 12 |
 
-- In this sample the scenarios on PostgreSQL showed nothing about the coordinator that the scenarios in memory did not show in half a minute instead of ten.
+- In this sample the scenarios on PostgreSQL showed nothing about the coordinator that the scenarios in memory did not show in much less time: half a minute instead of ten on the computer of the measurement.
   The sample is small, so rare differences are still possible.
 - Their own value is the connection between the coordinator and the store, where they caught 2 faults of 119 alone.
 - Both runs stay, as decided in Q4.
