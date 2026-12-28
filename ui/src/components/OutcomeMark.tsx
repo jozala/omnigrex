@@ -1,27 +1,27 @@
 import { CircleCheck, CircleDot, type LucideIcon, TriangleAlert } from 'lucide-react';
-import type { TimelineEntry } from '../api/client';
 import { cn } from './cn';
 
 export type Look = { icon: LucideIcon; colour: string };
 
 export const neutral: Look = { icon: CircleDot, colour: 'text-muted-foreground' };
 
-/** The outcomes that only a Stage without an agent has, whose names Omnigrex defines, and that are what it was there for. */
-const reached = ['passed', 'merged', 'published'];
+const good: Look = { icon: CircleCheck, colour: 'text-success' };
 
 /**
- * How the outcome of a Stage looks. A Workflow names the outcomes of its agents, and may want one with any name, so only
- * those that Omnigrex decided itself look good. `blocked` needs a person.
+ * The outcomes with a look of their own. A Workflow gives its outcomes any names, but these say the same in each: a
+ * success, or that a person is needed. It may want any other one, also `failed`, such as of tests that nothing fulfills yet.
  */
-export function outcomeLook(declared?: Pick<TimelineEntry, 'outcome' | 'author'>): Look {
-  const { outcome = '', author } = declared ?? {};
-  if (outcome === 'blocked') {
-    return { icon: TriangleAlert, colour: 'text-attention' };
-  }
-  return author?.kind === 'omnigrex' && reached.includes(outcome)
-    ? { icon: CircleCheck, colour: 'text-success' }
-    : neutral;
-}
+const outcomes: Record<string, Look> = {
+  published: good,
+  approved: good,
+  passed: good,
+  merged: good,
+  blocked: { icon: TriangleAlert, colour: 'text-attention' },
+};
+
+/** How the outcome of a Stage looks. A Stage can also end without one. */
+export const outcomeLook = (outcome = ''): Look =>
+  Object.hasOwn(outcomes, outcome) ? (outcomes[outcome] as Look) : neutral;
 
 /** Words with the icon of their look. */
 export function Mark({ look: { icon: Icon, colour }, children }: { look: Look; children: string }) {

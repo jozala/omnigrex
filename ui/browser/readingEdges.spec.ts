@@ -127,28 +127,33 @@ test('a run that ended without an outcome says so, also when it asked before', a
   await expect(steps(page).filter({ hasText: 'planning' })).toContainText('20 min, no outcome');
 });
 
-test('the name of an outcome that the Workflow chose has no colour, unless it is blocked', async ({ page }) => {
+test('only an outcome whose name says a success is green, whoever declared it, and blocked needs a person', async ({
+  page,
+}) => {
   await page.setViewportSize(desktop);
-  const [checked, passed] = [run('checks', { from: 40, to: 41, outcome: 'failed' }), { from: 41, to: 42 }];
+  const outcomes = ['published', 'approved', 'passed', 'merged', 'blocked', 'failed', 'planned'];
+  // Without a text, Omnigrex declared it (reading.ts).
+  const declaredBy = (who: string, from: number, text?: string) =>
+    outcomes.flatMap((outcome, index) =>
+      run(`${outcome}_${who}`, { from: from + index, to: from + index + 1, outcome, text }),
+    );
   await show(page, { state: 'idle' }, [
     attempt(1, 0),
-    ...run('writing', { from: 0, to: 34, outcome: 'published', text: 'Wrote it.' }),
-    ...run('proofreading', { from: 34, to: 40, outcome: 'blocked', text: 'I need help.' }),
-    ...checked,
-    ...run('merging', { ...passed, outcome: 'merged' }),
+    ...declaredBy('agent', 0, 'Did it.'),
+    ...declaredBy('omnigrex', 10),
   ]);
   await page.goto('/work-items/W-3');
-  const colour = (stage: string, outcome: string) =>
-    rowsOf(page, stage)
-      .getByText(outcome, { exact: true })
-      .evaluate((element) => getComputedStyle(element).color);
-  const quiet = await rowsOf(page, 'writing')
-    .getByText('34 min')
-    .evaluate((element) => getComputedStyle(element).color);
-  expect(await colour('writing', 'published')).toBe(quiet);
-  expect(await colour('checks', 'failed')).toBe(quiet);
-  const [blocked, merged] = [await colour('proofreading', 'blocked'), await colour('merging', 'merged')];
-  expect(new Set([quiet, blocked, merged]).size).toBe(3);
+  await expect(page.getByRole('article')).toHaveCount(2 * outcomes.length);
+  const colourOf = (text: Locator) => text.evaluate((element) => getComputedStyle(element).color);
+  const quiet = await colourOf(rowsOf(page, 'planned_agent').getByText('1 min', { exact: true }));
+  for (const who of ['agent', 'omnigrex']) {
+    const [published, approved, passed, merged, blocked, failed, planned] = await Promise.all(
+      outcomes.map((outcome) => colourOf(rowsOf(page, `${outcome}_${who}`).getByText(outcome, { exact: true }))),
+    );
+    expect([approved, passed, merged], `successes of ${who}`).toEqual([published, published, published]);
+    expect([failed, planned], `other outcomes of ${who}`).toEqual([quiet, quiet]);
+    expect(new Set([published, blocked, quiet]).size, `the colours of ${who}`).toBe(3);
+  }
 });
 
 const stopped = (text?: string): Schemas['TimelineEntry'] => ({

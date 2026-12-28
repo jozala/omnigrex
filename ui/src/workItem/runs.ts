@@ -125,11 +125,9 @@ export function repeats(text?: string, report?: string): boolean {
   return text.endsWith(report) || (begin >= 0 && text.endsWith('...') && report.startsWith(text.slice(begin, -3)));
 }
 
-/** What a run declared last, since an agent that asked a person goes on after that. Nothing else came of one that ended then. */
-export const resultOf = ({ said, ended, asked }: Run): TimelineEntry | undefined =>
-  ended && asked ? undefined : (said.findLast(({ kind }) => kind === 'outcome') ?? said.at(-1));
-
-export const outcomeOf = (run: Run): string | undefined => resultOf(run)?.outcome;
+/** The outcome that a run declared last, since an agent that asked a person goes on after that. One that ended then has none. */
+export const outcomeOf = ({ said, ended, asked }: Run): string | undefined =>
+  ended && asked ? undefined : (said.findLast(({ kind }) => kind === 'outcome') ?? said.at(-1))?.outcome;
 
 export const runsOf = (attempts: AttemptItems[]): Run[] =>
   attempts.flatMap(({ items }) => items.flatMap((item) => ('run' in item ? [item.run] : [])));

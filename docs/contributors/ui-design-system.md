@@ -55,11 +55,11 @@ The build contains its Latin characters in all weights, and other characters hav
 | `StageStrip` | The latest steps of the work, with the current one marked: four, or two where it is narrow |
 | `ExternalLink` | Every link that leaves Omnigrex, with its icon and a description for who hears the page |
 
-A Workflow names the outcomes of its agents, and may want any of them: a Stage that checks new tests wants them to fail.
-So an outcome has a neutral look, with two exceptions:
+The name of an outcome decides its look, whoever declared it:
 
-- `blocked` looks like what needs a person.
-- `passed`, `merged`, and `published` look good when Omnigrex decided them itself, in a Stage without an agent.
+- `published`, `approved`, `passed`, and `merged` have the green check, because they say a success in any Workflow.
+- `blocked` is amber, because it needs a person.
+- Every other name is neutral, also `failed`, because a Workflow may want it: a Stage that checks new tests wants them to fail.
 
 ## Add a component
 
