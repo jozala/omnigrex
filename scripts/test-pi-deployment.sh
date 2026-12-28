@@ -35,8 +35,10 @@ ensure_fixture_registry() {
   # Source-built Pi targets publish through this disposable registry.
   # Linux gives outgoing connections ports from 32768, so stay below them.
   registry_port="$((20000 + $$ % 10000))"
+  registry_image=registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+  sh "$(dirname "$0")/docker-pull.sh" --quiet "$registry_image"
   docker run --detach --rm --name "$registry" --network host \
-    --env "REGISTRY_HTTP_ADDR=127.0.0.1:$registry_port" registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
+    --env "REGISTRY_HTTP_ADDR=127.0.0.1:$registry_port" "$registry_image" >/dev/null
   registry_started=1
   attempt=0
   until docker exec "$registry" wget -q -O /dev/null "http://127.0.0.1:$registry_port/v2/"; do
@@ -67,7 +69,7 @@ orchestrator="${OMNIGREX_PI_DEPLOY_ORCHESTRATOR_IMAGE:-}"
 pi="${OMNIGREX_PI_DEPLOY_IMAGE:-}"
 if [ -z "$orchestrator" ] && [ -z "$pi" ]; then
   pi="$(go run ./scripts/pi-bundle image)"
-  sh scripts/docker-pull.sh --platform linux/amd64 "$pi"
+  sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$pi"
   if [ "$backend" = docker ]; then
     docker build --quiet --tag omnigrex/orchestrator:dev .
     sh scripts/check-orchestrator-image.sh omnigrex/orchestrator:dev
@@ -88,14 +90,14 @@ elif [ -z "$orchestrator" ] || [ -z "$pi" ]; then
   exit 2
 else
   case "$orchestrator,$pi" in *@sha256:*,*@sha256:*) ;; *) exit 2 ;; esac
-  sh scripts/docker-pull.sh --platform linux/amd64 "$orchestrator"
-  sh scripts/docker-pull.sh --platform linux/amd64 "$pi"
+  sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$orchestrator"
+  sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$pi"
 fi
 step='fixture preparation'
 arch="$(docker image inspect "$pi" --format '{{.Architecture}}')"
 payload_deploy=${OMNIGREX_PI_DEPLOY_FILES:-deploy}
 # Compose would pull PostgreSQL itself, but only once.
-sh scripts/docker-pull.sh --quiet "$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' "$payload_deploy/compose.pi.yaml")"
+sh "$(dirname "$0")/docker-pull.sh" --quiet "$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' "$payload_deploy/compose.pi.yaml")"
 cp "$payload_deploy/compose.pi.yaml" "$payload_deploy/compose.pi-$backend.yaml" "$directory/"
 mkdir "$directory/secrets"
 openssl rand -hex 32 > "$directory/secrets/database-password"

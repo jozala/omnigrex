@@ -16,7 +16,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 selected="$(go run ./scripts/pi-bundle image)"
-sh scripts/docker-pull.sh --platform linux/amd64 "$selected"
+sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$selected"
 docker build --quiet --platform linux/amd64 --file agent/pi/Dockerfile --build-arg "OMNIGREX_SELECTED_PI=$selected" --target selected-workflow-fixture --tag omnigrex/pi-workflow:step12 .
 if [ "$backend" = microsandbox ]; then
   : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the approved Docker host KVM group}"
@@ -24,8 +24,10 @@ if [ "$backend" = microsandbox ]; then
 else
   docker build --quiet --file Dockerfile.pi-qualification --tag omnigrex/pi-workflow-qualification:step12 .
 fi
+postgres=postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+sh "$(dirname "$0")/docker-pull.sh" --quiet "$postgres"
 docker network create "$network" >/dev/null
-docker run --detach --rm --name "$database" --network "$network" --env POSTGRES_PASSWORD=qualification-only-password --env POSTGRES_DB=qualification postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873 >/dev/null
+docker run --detach --rm --name "$database" --network "$network" --env POSTGRES_PASSWORD=qualification-only-password --env POSTGRES_DB=qualification "$postgres" >/dev/null
 for volume in "$workspaces" "$states" "$tools" "$publication"; do docker volume create "$volume" >/dev/null; done
 docker run --rm --user 0:0 --entrypoint /bin/sh --mount "type=volume,src=$workspaces,dst=/data/workspaces" --mount "type=volume,src=$states,dst=/data/state" --mount "type=volume,src=$tools,dst=/data/tools" --mount "type=volume,src=$publication,dst=/data/publication" omnigrex/pi-workflow:step12 -ec 'chown 10001:10001 /data/workspaces /data/state /data/tools /data/publication'
 attempt=0
