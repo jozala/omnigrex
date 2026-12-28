@@ -37,14 +37,17 @@ import (
 )
 
 func TestMemoryNeverStartedRecoveryConformance(t *testing.T) {
+	t.Parallel()
 	runNeverStartedRecoveryConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryNeverStartedProofRefusedAfterPromptActivityConformance(t *testing.T) {
+	t.Parallel()
 	runNeverStartedProofRefusedAfterPromptActivityConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryPromptEvidenceClosureConformance(t *testing.T) {
+	t.Parallel()
 	runPromptEvidenceClosureConformance(t, newMemoryPlatformHarness)
 }
 

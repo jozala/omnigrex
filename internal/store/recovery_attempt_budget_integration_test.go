@@ -23,6 +23,7 @@ import (
 )
 
 func TestStopRecoveryLeaseExpiryBeyondAttemptBudgetRetainsAuthorityAndEventuallySettles(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -62,6 +63,7 @@ func TestStopRecoveryLeaseExpiryBeyondAttemptBudgetRetainsAuthorityAndEventually
 }
 
 func TestStopRecoveryFailuresBeyondAttemptBudgetRetainAuthorityAndEventuallySettle(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -127,6 +129,7 @@ func TestStopRecoveryFailuresBeyondAttemptBudgetRetainAuthorityAndEventuallySett
 }
 
 func TestMutationRecoveryLeaseExpiryBeyondAttemptBudgetRetainsAuthorityAndEventuallySettles(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

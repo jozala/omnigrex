@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jozala/omnigrex/internal/store/migrations"
 	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
@@ -56,10 +58,51 @@ func (postgresSuiteLogger) Logf(format string, args ...any) {
 	fmt.Printf(format+"\n", args...)
 }
 
+// migratedTemplate is the database that startMigratedPostgres copies.
+var migratedTemplate struct {
+	once sync.Once
+	err  error
+}
+
+const migratedTemplateName = "template_migrated"
+
 // startPostgres gives each caller an empty database, never a pre-migrated
 // template or a transaction shared with another fixture. Only the process is
 // reused, and each application's pools still belong to its own test.
 func startPostgres(t *testing.T) postgresFixture {
+	t.Helper()
+	return startSharedDatabase(t, (*postgresServer).CreateDatabase)
+}
+
+// startMigratedPostgres is startPostgres, but the database already has the
+// current schema: it is a copy of a template that the migrations fill once.
+// A test of migrations or of the first start of a store needs startPostgres.
+func startMigratedPostgres(t *testing.T) postgresFixture {
+	t.Helper()
+	return startSharedDatabase(t, func(server *postgresServer, ctx context.Context, name string) error {
+		migratedTemplate.once.Do(func() {
+			// The template outlives the test that happens to need it first.
+			prepare, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			migratedTemplate.err = server.PrepareTemplate(prepare, migratedTemplateName, migrateDatabase)
+		})
+		if migratedTemplate.err != nil {
+			return fmt.Errorf("prepare the migrated template: %w", migratedTemplate.err)
+		}
+		return server.CopyDatabase(ctx, name, migratedTemplateName)
+	})
+}
+
+func migrateDatabase(ctx context.Context, databaseURL string) error {
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return migrations.Run(ctx, pool)
+}
+
+func startSharedDatabase(t *testing.T, create func(server *postgresServer, ctx context.Context, name string) error) postgresFixture {
 	t.Helper()
 	sharedPostgres.once.Do(func() {
 		sharedPostgres.server, sharedPostgres.err = startPostgresServer(t)
@@ -86,7 +129,7 @@ func startPostgres(t *testing.T) postgresFixture {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	finish := beginFixturePhase(t, fixture.fixture, "postgres_database_create")
-	err := server.CreateDatabase(ctx, fixture.database)
+	err := create(server, ctx, fixture.database)
 	finish(err)
 	if err != nil {
 		t.Fatalf("create isolated PostgreSQL database: %v", err)

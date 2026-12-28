@@ -431,6 +431,7 @@ func runLedgerLineageConformance(t *testing.T, harness lineageHarness) {
 }
 
 func TestMemoryMCPLedgerConformance(t *testing.T) {
+	t.Parallel()
 	harness := &memoryLedgerHarness{ledgers: memoryledger.New()}
 	runLedgerConformance(t, harness)
 	runLedgerLineageConformance(t, harness)

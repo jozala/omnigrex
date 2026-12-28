@@ -5,6 +5,8 @@ decision-makers: [OpenCode implementation agent]
 ---
 # Reuse PostgreSQL test processes while isolating databases
 
+Its rule against cloned schemas and its remark on test parallelism are amended by [decision 0121](0121-let-store-tests-copy-a-migrated-database.md): a store test may ask by name for a copy of a migrated template, and store tests run in parallel.
+
 ## Context
 
 The instrumented PR CI store suite created 340 PostgreSQL containers and spent 9m 32s of measured work on container lifecycle, including 7m 36s waiting for readiness.

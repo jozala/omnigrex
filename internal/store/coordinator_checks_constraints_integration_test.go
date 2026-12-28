@@ -26,6 +26,7 @@ type constraintCase struct{ name, activation, set, constraint string }
 const checksActivationID, developmentActivationID = "activation-2", "activation-1"
 
 func TestPostgresChecksEvaluationConstraints(t *testing.T) {
+	t.Parallel()
 	wantViolations(t, []constraintCase{
 		{"a provider evaluation state on an agent activation", developmentActivationID, `checks_state = '{}'`, "coordinator_activations_checks_check"},
 	}, `checks_state = '{"required":[]}'`)

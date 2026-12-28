@@ -27,6 +27,7 @@ import (
 // through two Stores, concurrently and redelivered, serialize into the
 // durable state.
 func TestClarificationDurableWaitAndInputFences(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
 	admit := database.CoordinatorRepositories().Collaboration.AdmitHumanInput
@@ -136,6 +137,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 // waits for, and is delivered to, the Participant's first Turn that
 // prepares.
 func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -160,6 +162,7 @@ func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
 // evidence that fences the Turn's handoff in the coordinator, and is
 // delivered to the next Turn of the same retained Session.
 func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -186,6 +189,7 @@ func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 }
 
 func TestKnownFailedQuestionPublicationDoesNotStrandClarificationRecovery(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -222,6 +226,7 @@ func TestKnownFailedQuestionPublicationDoesNotStrandClarificationRecovery(t *tes
 // A question round whose tool response was lost is proved absent only when it
 // was not published: a published one stays, for the recovery to find.
 func TestOnlyAnUnpublishedRoundIsProvedAbsent(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -274,6 +279,7 @@ func TestOnlyAnUnpublishedRoundIsProvedAbsent(t *testing.T) {
 }
 
 func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -328,6 +334,7 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 }
 
 func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -447,6 +454,7 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 }
 
 func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -491,6 +499,7 @@ func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
 }
 
 func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -642,6 +651,7 @@ func preparedCollaborationInputs(t *testing.T, database *store.Store, ctx contex
 // part of the Issue's channel (identity.IssueChannel), so a claim under
 // another number is the same channel and conflicts the same way.
 func TestWorkItemCollaborationHasOneOwnerPerIssue(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -731,6 +741,7 @@ func requireOneCollaborationOwner(t *testing.T, database *store.Store, pool *pgx
 // today through the owner lock; it guards the identity that collaboration
 // reads rely on.
 func TestWorkItemCollaborationOwnerIdentityIsUniqueAcrossKinds(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

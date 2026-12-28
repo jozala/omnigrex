@@ -45,6 +45,7 @@ import (
 )
 
 func TestMemoryPreLaunchFinalizationConformance(t *testing.T) {
+	t.Parallel()
 	runPreLaunchFinalizationConformance(t, newMemoryPlatformHarness)
 }
 
@@ -308,6 +309,7 @@ func (preLaunchWorkspace) TerminalCapture(context.Context, execution.Key) (execu
 }
 
 func TestMemoryPreLaunchSubscriptionRecoveryConformance(t *testing.T) {
+	t.Parallel()
 	runPreLaunchSubscriptionRecoveryConformance(t, newMemoryPlatformHarness)
 }
 

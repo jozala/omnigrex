@@ -16,6 +16,7 @@ import (
 )
 
 func TestWorkItemCollaborationTableHoldsNoGitHubIdentity(t *testing.T) {
+	t.Parallel()
 	_, pool := openCleanStore(t, conformanceRoute)
 	rows, err := pool.Query(t.Context(), `
 SELECT column_name FROM information_schema.columns

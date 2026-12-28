@@ -19,6 +19,7 @@ import (
 )
 
 func TestAgentTurnPreparationSerializesDuplicateDeliveryAndOneActiveTurn(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -106,6 +107,7 @@ func TestAgentTurnPreparationSerializesDuplicateDeliveryAndOneActiveTurn(t *test
 }
 
 func TestAgentTurnFenceRejectsStaleEpochOwnerAndControlRevision(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -154,6 +156,7 @@ func TestAgentTurnFenceRejectsStaleEpochOwnerAndControlRevision(t *testing.T) {
 }
 
 func TestBoundTurnExecutionReadsUnderTheLiveEpochFence(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 7)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -195,6 +198,7 @@ func TestBoundTurnExecutionReadsUnderTheLiveEpochFence(t *testing.T) {
 }
 
 func TestAgentTurnFenceOperationRejectsStaleAuthorityWithoutCallingOperation(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 9)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -225,6 +229,7 @@ func TestAgentTurnFenceOperationRejectsStaleAuthorityWithoutCallingOperation(t *
 }
 
 func TestAgentTurnFenceOperationAllowsRunningTurnWhileSessionIsCreating(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedCreatingAgentSession(t, pool, 11)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -252,6 +257,7 @@ func TestAgentTurnFenceOperationAllowsRunningTurnWhileSessionIsCreating(t *testi
 }
 
 func TestExpiredAgentTurnRecoveryWaitsForFencedContainerCreation(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 10)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -304,6 +310,7 @@ func TestExpiredAgentTurnRecoveryWaitsForFencedContainerCreation(t *testing.T) {
 }
 
 func TestReadToolInvocationIsRecordedUnderTheLiveEpochFence(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 8)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -341,6 +348,7 @@ func TestReadToolInvocationIsRecordedUnderTheLiveEpochFence(t *testing.T) {
 }
 
 func TestAgentSessionPromptFenceValidatesPersistedRuntimeIdentityAndTurnLease(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -369,6 +377,7 @@ func TestAgentSessionPromptFenceValidatesPersistedRuntimeIdentityAndTurnLease(t 
 }
 
 func TestHumanPromptLeaseValidatesControlRevisionOwnerAndExactRuntimeIdentity(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 1)
@@ -401,6 +410,7 @@ func TestHumanPromptLeaseValidatesControlRevisionOwnerAndExactRuntimeIdentity(t 
 }
 
 func TestAgentTurnFenceAllowsCreatingSessionPreparation(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedCreatingAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -420,6 +430,7 @@ func TestAgentTurnFenceAllowsCreatingSessionPreparation(t *testing.T) {
 }
 
 func TestAgentTurnMutationAdmissionCloseSerializesWithReservation(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -466,6 +477,7 @@ func TestAgentTurnMutationAdmissionCloseSerializesWithReservation(t *testing.T) 
 }
 
 func TestAgentTurnMutationOperationIDIsScopedToLineage(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	firstFixture := seedAgentSession(t, pool, 31)
 	secondFixture := seedAgentSession(t, pool, 32)
@@ -566,6 +578,7 @@ func TestAgentTurnMutationOperationIDIsScopedToLineage(t *testing.T) {
 }
 
 func TestProposedPublicationTipIsFencedAndDurableBeforePush(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 39)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -620,6 +633,7 @@ func TestProposedPublicationTipIsFencedAndDurableBeforePush(t *testing.T) {
 }
 
 func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -745,6 +759,7 @@ func TestAgentTurnRecoveryBlocksSuccessorWhileMutationIsUnsettled(t *testing.T) 
 }
 
 func TestBeginAgentTurnRecoveryHandsOffLiveTurnAndReleasesSlot(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 41)
@@ -863,6 +878,7 @@ FROM agent_turns WHERE id = $1`, turn.ID).Scan(
 }
 
 func TestBeginAgentTurnRecoveryRejectsInvalidStateWithoutPartialJobs(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		setup func(*testing.T, *store.Store, context.Context, store.AgentTurnLease)
@@ -976,6 +992,7 @@ func TestBeginAgentTurnRecoveryRejectsInvalidStateWithoutPartialJobs(t *testing.
 }
 
 func TestAgentTurnRecoveryBlocksSuccessorUntilRecoveredResultIsConsumed(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 44)
@@ -1047,6 +1064,7 @@ func TestAgentTurnRecoveryBlocksSuccessorUntilRecoveredResultIsConsumed(t *testi
 }
 
 func TestClaimAndAcquireAgentTurnReturnsNoWork(t *testing.T) {
+	t.Parallel()
 	databases, _ := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1058,6 +1076,7 @@ func TestClaimAndAcquireAgentTurnReturnsNoWork(t *testing.T) {
 }
 
 func TestClaimAndAcquireAgentTurnLeavesJobAvailableWhenConcurrencyIsFull(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1103,6 +1122,7 @@ FROM jobs AS job WHERE agent_turn_id = $1`, secondTurn.ID).Scan(&status, &attemp
 }
 
 func TestClaimAndAcquireAgentTurnCompetingClaimsRespectGlobalCapacity(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 4)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1167,6 +1187,7 @@ FROM jobs WHERE kind = 'RUN_AGENT_TURN'`).Scan(&leasedJobs, &availableJobs, &att
 }
 
 func TestClaimAndAcquireAgentTurnRejectsMalformedAndStaleJobsWithoutClaiming(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1223,6 +1244,7 @@ WHERE job.agent_turn_id = $1`, turnID).Scan(&status, &attempts, &attemptRows, &s
 }
 
 func TestAgentTurnExpiredOwnershipRequiresRecoveryAndNewEpoch(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1283,6 +1305,7 @@ func TestAgentTurnExpiredOwnershipRequiresRecoveryAndNewEpoch(t *testing.T) {
 }
 
 func TestRecoverExpiredAgentTurnAcceptsPostAdmissionCloseStatuses(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                   string
 		mutationState          store.MutationState
@@ -1358,6 +1381,7 @@ func TestRecoverExpiredAgentTurnAcceptsPostAdmissionCloseStatuses(t *testing.T) 
 }
 
 func TestAgentTurnMutationLifecycleAllowsFinalizationAfterTerminalStates(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1417,6 +1441,7 @@ func TestAgentTurnMutationLifecycleAllowsFinalizationAfterTerminalStates(t *test
 }
 
 func TestSuccessfulSubmitReviewBindsReviewerActorWithCompareOrSet(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 33)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1473,6 +1498,7 @@ func TestSuccessfulSubmitReviewBindsReviewerActorWithCompareOrSet(t *testing.T) 
 }
 
 func TestAgentTurnUnknownMutationCanBeginReconciliation(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1511,6 +1537,7 @@ func TestAgentTurnUnknownMutationCanBeginReconciliation(t *testing.T) {
 }
 
 func TestAgentTurnPreparationAndAcquisitionRejectInactiveHierarchy(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 1)
@@ -1546,6 +1573,7 @@ func TestAgentTurnPreparationAndAcquisitionRejectInactiveHierarchy(t *testing.T)
 }
 
 func TestAgentTurnCleanupFenceAllowsSettlingTurnButRejectsLostOwner(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -1573,6 +1601,7 @@ func TestAgentTurnCleanupFenceAllowsSettlingTurnButRejectsLostOwner(t *testing.T
 }
 
 func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	firstFixture := seedAgentSession(t, pool, 1)
 	secondFixture := seedAgentSession(t, pool, 2)
@@ -1623,6 +1652,7 @@ func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) 
 }
 
 func TestAgentParticipantOwnerAndRuntimeBindingAreImmutable(t *testing.T) {
+	t.Parallel()
 	_, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 98)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
