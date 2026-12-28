@@ -27,6 +27,7 @@ for (const { what, answered } of [
   { what: 'the sign-in page', answered: { status: 200, contentType: 'text/html', body: '<h1>Sign in</h1>' } },
 ]) {
   test(`${what} in place of the stream causes few requests, and alarms nobody`, async ({ page }) => {
+    await page.clock.install();
     await answer(page, { pages: [pageOf(greeting)] });
     let asked = 0;
     await page.route('**/api/events', (route) => {
@@ -37,7 +38,8 @@ for (const { what, answered } of [
     await page.goto('/work-items/W-3');
     await expect(page.getByRole('main')).toContainText('Add a farewell');
     await reads.forget();
-    await page.waitForTimeout(6000);
+    asked = 0;
+    await reads.passes(60_000);
     expect(asked).toBeGreaterThan(1);
     expect(asked).toBeLessThanOrEqual(6);
     expect(reads.all()).toEqual([]);
@@ -47,7 +49,6 @@ for (const { what, answered } of [
 
 for (const path of ['/', '/usage', '/work-items/W-3']) {
   test(`a page that is not current for long says so quietly, until it is, on ${path}`, async ({ page, events }) => {
-    await page.clock.install();
     events.answers('with an error');
     const usage = used(100);
     await answer(page, {
@@ -71,13 +72,11 @@ for (const path of ['/', '/usage', '/work-items/W-3']) {
 }
 
 test('a connection that died without a word is replaced', async ({ page, events }) => {
-  await page.clock.install();
   await answer(page, { workItems: [greeting] });
+  const reads = readsOf(page);
   await page.goto('/');
   await expect.poll(events.open).toBe(1);
-  await page.clock.runFor(35_000);
-  // A request would need a moment to arrive.
-  await page.waitForTimeout(500);
+  await reads.passes(35_000);
   expect(events.asked()).toBe(1);
   // Omnigrex sends a line at least every 15 seconds, so nothing in 40 seconds is no quiet time.
   await page.clock.runFor(10_000);
@@ -102,6 +101,7 @@ test('what an agent did last is not shown while nobody tells what it does', asyn
 
 test('an update that fails leaves what there is, and comes later', async ({ page, events }) => {
   await answer(page, { inbox: [{ work_item: greeting, needed: [] }] });
+  const reads = readsOf(page);
   await page.goto('/');
   await expect(page.getByText('Add a farewell')).toBeVisible();
   await expect.poll(events.open).toBe(1);
@@ -110,14 +110,15 @@ test('an update that fails leaves what there is, and comes later', async ({ page
     failed++;
     return route.fulfill({ status: 500, json: { error: 'Omnigrex could not read the inbox.' } });
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect.poll(() => failed).toBeGreaterThan(0);
-  await page.waitForTimeout(1500);
+  await reads.passes(1500);
   expect(failed).toBeLessThanOrEqual(4);
   await expect(page.getByText('Add a farewell')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await answer(page, { inbox: [{ work_item: { ...greeting, title: 'Add a goodbye' }, needed: [] }] });
-  await expect(page.getByText('Add a goodbye')).toBeVisible({ timeout: 15_000 });
+  await reads.passes(15_000);
+  await expect(page.getByText('Add a goodbye')).toBeVisible();
   // The page began its stream again after each read that failed, and left none open.
   await expect.poll(events.open).toBe(1);
 });
@@ -201,11 +202,11 @@ for (const { what, path, prepare, button } of [
     await expect(page.getByText('Omnigrex did not answer.')).toBeVisible();
 
     await shows(2);
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Round 2');
     await expect.poll(() => reads.of('/api/work-items/W-3/actions')).toBe(1);
     await expect.poll(() => reads.of('/api/work-items/W-3/workflows')).toBe(1);
-    await page.waitForTimeout(300);
+    await reads.passes(300);
     await act.click();
     await expect(page.getByRole('status')).toContainText('You did this before');
     expect(writes.map(({ key }) => key)).toEqual(['key-1', 'key-1']);
@@ -270,7 +271,7 @@ test('a Review stays of the commit that the person saw until they send it of ano
   const submit = form.getByRole('button', { name: 'Submit the Review', exact: true });
 
   await showsCommit(page, second, 'review');
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(form).toContainText('Of the commit aaaaaaaaaaaa, the one that you saw.');
   await expect(form).toContainText('at bbbbbbbbbbbb, which is newer than aaaaaaaaaaaa');
   await submit.click();
@@ -283,7 +284,7 @@ test('a Review stays of the commit that the person saw until they send it of ano
 
   // It is of the one that they chose, also when its answer was lost.
   await showsCommit(page, third, 'polish');
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(form).toContainText('at cccccccccccc, which is newer than bbbbbbbbbbbb');
   await submit.click();
   await expect(page.getByRole('status')).toContainText('Done, by Ann Nowak.');
@@ -305,13 +306,14 @@ for (const { when, knows } of [
       await showsCommit(page, second, 'review');
       return { accepted: false, reason: refusal };
     });
+    const reads = readsOf(page);
     await page.goto('/work-items/W-3');
     await expect.poll(events.open).toBe(1);
     const form = await openReview(page);
     await form.getByRole('radio', { name: 'Request changes' }).check();
     if (knows) {
       await showsCommit(page, second, 'review');
-      events.changed('W-3');
+      await events.changed('W-3');
       await expect(form).toContainText('at bbbbbbbbbbbb');
     }
     // A screen reader tells what comes into a region that is there already.
@@ -328,9 +330,9 @@ for (const { when, knows } of [
 
     // What comes while the person looks at the new commit does not take its place.
     await showsCommit(page, third, 'polish');
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('main')).toContainText('polish');
-    await page.waitForTimeout(500);
+    await reads.passes(500);
     await form.getByRole('textbox', { name: 'Text' }).fill('Greet them by name.');
     // A double click is one Review, after which the form is empty.
     await offered.evaluate((button: HTMLElement) => {
@@ -398,7 +400,7 @@ test('a Review is offered for no other commit while nobody can tell the commit',
   await expect(form.getByRole('button', { name: 'Submit the Review', exact: true })).toBeVisible();
 
   await showsCommit(page, second, 'review');
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(form.getByRole('button', { name: 'Submit the Review of bbbbbbbbbbbb' })).toBeVisible();
 });
 
@@ -447,7 +449,7 @@ test('a tab that was opened in the background shows what is possible now', async
   await showTab(page, 'visible');
   await expect(page.getByRole('button', { name: 'Close' })).toBeVisible();
   await expect.poll(events.open).toBe(1);
-  await page.waitForTimeout(1500);
+  await reads.passes(1500);
   expect(reads.of(actionsPath)).toBe(1);
 });
 
@@ -468,20 +470,23 @@ test('an answer that comes after the tab was hidden asks the Code Host once it i
     await hidden;
     await route.fallback();
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect.poll(() => reads.of('/api/work-items/W-3')).toBe(1);
   // This one makes another read due.
-  events.changed('W-3');
-  await page.waitForTimeout(300);
+  await events.changed('W-3');
+  events.runs({ work_item: 'W-3', stage: 'develop', tool: { name: 'bash', status: 'running' } });
+  await expect(page.getByRole('main')).toContainText('bash');
+  await page.clock.runFor(1000);
+  expect(reads.of('/api/work-items/W-3')).toBe(1);
   await showTab(page, 'hidden');
   release();
   await expect(page.getByRole('main')).toContainText('review');
-  await page.waitForTimeout(3000);
+  await reads.passes(3000);
   expect(reads.of('/api/work-items/W-3')).toBe(1);
   expect(reads.of(actionsPath)).toBe(0);
   await showTab(page, 'visible');
   await expect(page.getByRole('button', { name: 'leave review' })).toBeVisible();
-  await page.waitForTimeout(1500);
+  await reads.passes(1500);
   expect(reads.of(actionsPath)).toBe(1);
   expect(reads.of('/api/work-items/W-3/workflows')).toBe(1);
 });
@@ -520,7 +525,7 @@ test('a person writes on when somebody else takes the action away', async ({ pag
     pages: [pageOf({ ...greeting, state: 'closed', active_stage: undefined })],
     actions: { 'W-3': { actions: [{ kind: 'reopen', admissible: true, key: 'reopen-1' }] } },
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible();
   await expect(text).toBeFocused();
   await expect(text).toHaveValue('Mind the commas.');
@@ -553,7 +558,7 @@ test('a person writes on when their field goes from the panel to the side column
     ['idle', 'Choose how to go on'],
   ] as const) {
     await shows(state);
-    events.changed('W-3');
+    await events.changed('W-3');
     const moved = page.getByRole('region', { name: region }).getByRole('textbox', { name: /polish/ });
     await expect(moved).toHaveValue('Mind the commas.');
     await expect(moved).toBeFocused();
@@ -579,7 +584,6 @@ test('the usage follows many calls with one read in 30 seconds, and at once when
   page,
   events,
 }) => {
-  await page.clock.install();
   await answer(page, { usage: usageOf(100) });
   const reads = readsOf(page);
   await page.goto('/usage');
@@ -592,10 +596,10 @@ test('the usage follows many calls with one read in 30 seconds, and at once when
 
   for (let second = 1; second <= 60; second++) {
     await answer(page, { usage: usageOf(1000 + second) });
-    events.changed('W-3');
-    await page.clock.runFor(1000);
+    events.changedAtOnce('W-3');
+    await reads.passes(1000);
   }
-  await page.clock.runFor(31_000);
+  await reads.passes(31_000);
   // The last call is there, too.
   await expect(row).toContainText('1,060');
   expect(reads.of('/api/usage')).toBeGreaterThanOrEqual(2);

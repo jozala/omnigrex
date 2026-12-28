@@ -236,7 +236,7 @@ test('a run that asked a person and then went on is one row, with its last outco
   await expect.poll(events.open).toBe(1);
 
   await show(page, [attempt(1, 0), started, asks, waiting, given, published, ended], { state: 'idle' });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(timelineOf(page).getByText('A warm one.')).toBeVisible();
   await expect(rowsOf(page, 'drafting')).toHaveCount(1);
   await expect(rowsOf(page, 'drafting')).toContainText('published');
@@ -430,7 +430,7 @@ test('an update leaves a row open and what a person reads in its place', async (
       ],
       { active_stage: 'merging', title: 'Add a goodbye' },
     );
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Add a goodbye');
     await expect(timelineOf(page).getByText('Said late.')).toBeAttached();
     await expectWhole(row, 'first');

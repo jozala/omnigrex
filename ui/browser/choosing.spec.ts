@@ -386,7 +386,7 @@ test('the notes of a choice stay with their actions when somebody else chose fir
   const hindered = { ...second, admissible: false, reason: 'a Stage runs.' };
   await shows(page, { ...running, list: { actions: [first, hindered, close] } });
   const writes = await answerWrites(page, accepted);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('It goes on');
   await expectNoPanel(page);
   await expect(fieldOf(main(page), 'implement')).toHaveValue('Mind the commas.');
@@ -410,7 +410,7 @@ test('a note stays when what a person can do cannot be read again, or the page i
   await expect.poll(events.open).toBe(1);
   const again = [...planned, ...run('review', { from: 40, to: 50, outcome: 'refused', text: 'It is too short.' })];
   await shows(page, idle({ unreachable: 'It failed in Omnigrex.' }, again));
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(panel(page)).toContainText('It is too short.');
   await expect(page.getByRole('alert').filter({ hasText: 'It failed in Omnigrex.' })).toBeVisible();
   await expect(fieldOf(main(page), 'replan')).toHaveValue('Leave the licence out.');

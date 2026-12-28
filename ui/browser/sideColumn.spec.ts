@@ -154,7 +154,7 @@ for (const [size, viewport] of sizes) {
         item: { ...busy.item, active_stage: 'checks', stage_waits: { for: 'checks' } },
         more: { steering_refusal: refusal },
       });
-      events.changed('W-3');
+      await events.changed('W-3');
       await expect(page.getByText(refusal)).toBeVisible();
       await expect(instruct).toHaveCount(0);
       await expect(comment(page)).toHaveValue('Keep it short.');
@@ -164,7 +164,7 @@ for (const [size, viewport] of sizes) {
       await expect(comment(page)).toHaveValue('');
 
       await shows(page, busy);
-      events.changed('W-3');
+      await events.changed('W-3');
       await expect(instruct).toBeEnabled();
       await comment(page).fill('Mind the commas.');
       await instruct.click();
@@ -215,7 +215,7 @@ test('actions-stay-closed-while-an-agent-works: a field that a person opened sta
     timeline: [...works, { kind: 'refusal', at: minute(3), text: 'It was refused.' }],
     list: { ...list, actions: [polish, later, close] },
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Still at it');
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('Into Polish.');
@@ -229,7 +229,7 @@ test('actions-stay-closed-while-an-agent-works: a field that a person opened sta
     timeline: works,
     list: { actions: [{ kind: 'reopen', admissible: true, key: 'reopen-1' }] },
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(buttonOf(column(page), 'Reopen')).toBeVisible();
   await expect(fieldOf(main(page), 'translate')).toHaveValue('Into Polish.');
   await expect(

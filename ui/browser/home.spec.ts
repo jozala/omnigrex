@@ -395,7 +395,7 @@ for (const viewport of sizes) {
       await expect.poll(events.open).toBe(1);
       await answer(page, { workItems: [greeting, review, { ...backup, stage_waits: undefined }, unknown, undated] });
       events.runs({ work_item: 'W-23', stage: 'develop', tool: { name: 'read', status: 'running' } });
-      events.changed('W-23');
+      await events.changed('W-23');
       await expect(one(running, backup)).toContainText('read');
       await expect(one(running, backup)).not.toContainText(/waiting for/i, { timeout: 10_000 });
     });
@@ -615,7 +615,7 @@ test('filter-does-not-hide-the-count', async ({ page, events }) => {
   // One more waits, which the filters hide.
   await expect.poll(events.open).toBe(1);
   await answer(page, { ...everything, inbox: [...inbox, { work_item: greeting, needed: [asks(1, 'Hello or hi?')] }] });
-  events.changed('W-21');
+  await events.changed('W-21');
   await expectWaiting(page, 6, { timeout: 10_000 });
   await expectListed(needs, [licence]);
 });
@@ -650,7 +650,7 @@ test.describe('work-item-stands-in-one-list', () => {
 
     // Its agent asks, which leaves nothing that runs.
     await answer(page, { workItems: [waits, names], inbox: [chosen, asked] });
-    events.changed('W-21');
+    await events.changed('W-21');
     await expectListed(needs, [names, greeting], slow);
     await expect(needs).toContainText('Hello or hi?');
     await expectAll(running, [], slow);
@@ -659,14 +659,14 @@ test.describe('work-item-stands-in-one-list', () => {
     // Somebody answers, and somebody chooses how the other one goes on.
     const goesOn: Schemas['WorkItem'] = { ...names, state: 'running', active_stage: 'implement' };
     await answer(page, { workItems: [greeting, goesOn] });
-    events.changed('W-21', 'W-5');
+    await events.changed('W-21', 'W-5');
     await expectListed(needs, [], slow);
     await expectAll(running, [greeting, names], slow);
     await expect(one(running, names)).toContainText('implement', slow);
 
     // It is not active any more, but waits.
     await answer(page, { workItems: [greeting, stopped], inbox: [{ work_item: stopped, needed: [] }] });
-    events.changed('W-5');
+    await events.changed('W-5');
     await expectListed(needs, [names], slow);
     await expectAll(running, [greeting], slow);
 

@@ -35,6 +35,8 @@ The pages have the Content Security Policy that Omnigrex sends, from `internal/u
 The tests in `ui/browser/` answer the API themselves, with fixtures that have the types of the generated client.
 `ui/browser/api.ts` holds the shared `test`, which fails when the page raises an error or asks the API for something that the test does not answer.
 `ui/browser/events.ts` extends it with an event stream that the test plays, for the pages that update by themselves; the other tests leave the stream without an answer on purpose, so they show that a page works without it.
+With that stream, the test controls the clock of the page, so it does not wait for the pauses that the page makes between two reads.
+`events.changed` lets such a pause go by before it tells of a change, and `readsOf(page).passes` lets time go by while the page gets its answers; use it to show that nothing more is read, and not `waitForTimeout`.
 What the orchestrator answers is not their subject: the second suite, the scenarios, and the deployment smoke cover it.
 Put here what one page does, such as a refusal, an empty list, or a text that is too long.
 

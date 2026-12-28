@@ -136,7 +136,7 @@ test('an update of the whole inbox that fails after the filter was switched on i
   await answer(page, { ...everything, inbox: more });
   const fail = await holdAll(page);
   const underWay = page.waitForRequest('**/api/inbox');
-  events.changed('W-5');
+  await events.changed('W-5');
   await underWay;
   await mine.check();
   await expect(page.getByRole('main')).not.toContainText('Add a licence');
@@ -189,7 +189,7 @@ test('a Home that cannot read the inbox begins the stream again, and says that i
   await expect.poll(events.open).toBe(1);
 
   await allFail(page);
-  events.changed('W-4');
+  await events.changed('W-4');
   await expect
     .poll(async () => {
       await page.clock.runFor(1000);
@@ -219,7 +219,7 @@ test('one list of Home that cannot be read anew is enough to say that it does no
   await expect.poll(events.open).toBe(1);
 
   await page.route('**/api/work-items', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect
     .poll(async () => {
       await page.clock.runFor(1000);
@@ -262,7 +262,7 @@ for (const { place, path, shown } of [
   });
 }
 
-test('the inbox is read again when a person wants to see all of it', async ({ page }) => {
+test('the inbox is read again when a person wants to see all of it', async ({ page, events: _ }) => {
   await answer(page, everything);
   const reads = readsOf(page);
   await page.goto('/?involving_me=true');
