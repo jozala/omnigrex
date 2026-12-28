@@ -71,9 +71,9 @@ const (
 )
 
 func TestPiControlledWorkflow(t *testing.T) {
-	parallelOnMicrosandbox(t)
+	t.Parallel()
 	t.Run("no-pr-target", func(t *testing.T) {
-		parallelOnMicrosandbox(t)
+		t.Parallel()
 		f := newPiWorkflowFixture(t, "no-pr-target")
 		developer := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 		f.runTurn(t)
@@ -97,7 +97,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 			name = "clarification-large-history"
 		}
 		t.Run(name, func(t *testing.T) {
-			parallelOnMicrosandbox(t)
+			t.Parallel()
 			newPiWorkflowFixture(t, "clarification").testClarification(t, largeHistory)
 		})
 	}
@@ -110,7 +110,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// and Session, publishes, and declares published, which activates the
 	// review Stage, whose approved outcome completes the Attempt.
 	t.Run("default-branch-refresh", func(t *testing.T) {
-		parallelOnMicrosandbox(t)
+		t.Parallel()
 		f := newPiWorkflowFixture(t, "long-idle")
 		f.github.workflow = piGateRefreshWorkflow
 		source := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
@@ -166,7 +166,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// coordinator records as plan revision P1 and comments on the Issue
 	// (pi_gate_planning_integration_test.go).
 	t.Run("planning-publishes-plan", func(t *testing.T) {
-		parallelOnMicrosandbox(t)
+		t.Parallel()
 		newPiWorkflowFixture(t, "").testPlanningPublishesPlan(t)
 	})
 
@@ -262,7 +262,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// the same Change Proposal; ci passes on the repaired head and review
 	// completes the Attempt.
 	t.Run("ci-repair", func(t *testing.T) {
-		parallelOnMicrosandbox(t)
+		t.Parallel()
 		r := newPiWorkflowFixture(t, "")
 		r.github.workflow = piGateCIWorkflow
 		r.github.setCI("failure")
@@ -317,7 +317,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 	// selection, not a new test name omitted by qualification regex filters.
 	for _, value := range []string{"1", "3", "5"} {
 		t.Run("step-budget-"+value, func(t *testing.T) {
-			parallelOnMicrosandbox(t)
+			t.Parallel()
 			bounded := newPiWorkflowFixture(t, "")
 			limit, err := stepbudget.Parse(value)
 			if err != nil {
@@ -350,7 +350,7 @@ func TestPiControlledWorkflow(t *testing.T) {
 // mise's postinstall hook spends longer than the ordinary 30s RPC deadline
 // before Node is started, then the production Pi adapter admits a full Turn.
 func TestPiSlowRepositoryBootstrap(t *testing.T) {
-	parallelOnMicrosandbox(t)
+	t.Parallel()
 	f := newPiWorkflowFixture(t, "slow-bootstrap")
 	turn := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 	started := time.Now()
@@ -889,8 +889,8 @@ func (f *piWorkflowFixture) pool(t *testing.T) *pgxpool.Pool {
 }
 
 // parallelOnMicrosandbox lets the case run beside others in its own microVMs:
-// each case has its own Microsandbox namespace. On Docker the startup recovery
-// of one case removes the Runtime Processes of the others.
+// each case has its own Microsandbox namespace. On Docker the case needs the
+// host for itself, so it runs alone, before the parallel tests start.
 func parallelOnMicrosandbox(t *testing.T) {
 	t.Helper()
 	if os.Getenv("OMNIGREX_PI_BACKEND") == "microsandbox" {
