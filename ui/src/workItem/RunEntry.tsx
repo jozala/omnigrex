@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { TimelineEntry } from '../api/client';
 import { Disclosure } from '../components/Disclosure';
-import { Mark } from '../components/StateMark';
+import { Mark } from '../components/OutcomeMark';
 import { Markdown, Words } from '../Markdown';
 import { At } from './At';
 import { By } from './ConversationEntry';
@@ -65,17 +65,23 @@ function Said({ entry: { kind, at, author, outcome, text = '' } }: { entry: Time
   );
 }
 
-/** Whether the entry with this ID is open, which it also is once the address names it. */
+/** Whether the entry with this ID is open, which it also is once the address or a link that a person clicks names it. */
 function useNamed(id: string): [boolean, (open: boolean) => void] {
   const [open, setOpen] = useState(() => window.location.hash === `#${id}`);
   useEffect(() => {
-    const look = () => {
-      if (window.location.hash === `#${id}`) {
+    const look = ({ type, target }: Event) => {
+      // A click on a link to the address that the page already has changes no address.
+      const link = type === 'click' ? target instanceof Element && target.closest('a') : window.location;
+      if (link && link.hash === `#${id}`) {
         setOpen(true);
       }
     };
     window.addEventListener('hashchange', look);
-    return () => window.removeEventListener('hashchange', look);
+    window.addEventListener('click', look);
+    return () => {
+      window.removeEventListener('hashchange', look);
+      window.removeEventListener('click', look);
+    };
   }, [id]);
   return [open, setOpen];
 }

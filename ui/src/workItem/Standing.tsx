@@ -8,8 +8,8 @@ import { useRunningTurns } from '../live/useCurrent';
 import { states } from '../overview/filters';
 import { At, Since } from './At';
 import { onceMergedAdvice } from './Facts';
-import { progressOf } from './progress';
-import { currentOf, outcomeOf, type Run } from './runs';
+import { activeStep, progressOf } from './progress';
+import { currentOf, outcomeOf, type Run, roundOf } from './runs';
 
 type Props = { page: WorkItemPage; runs: Run[] };
 
@@ -19,15 +19,21 @@ export function Standing({ page, runs }: Props) {
   const turns = useRunningTurns()(workItem.reference);
   const progress = progressOf(workItem, timeline, runs);
   const steps: Step[] = runs.map((run) => ({ id: run.id, name: run.stage, ...progress(run) }));
+  const active = activeStep(workItem, timeline, runs);
+  if (active) {
+    steps.push(active);
+  }
   const handoff = handoffOf(page);
   if (handoff) {
+    // After the merge no agent goes on, whatever a person does.
+    const waits = !workItem.merged;
     steps.push({
       id: 'human-handoff',
       name: states.human_handoff.label,
       look: looks.human_handoff,
-      duration: <Since at={handoff.at} />,
-      words: 'waits for you',
-      current: true,
+      duration: waits && <Since at={handoff.at} />,
+      words: waits ? 'waits for you' : 'stopped',
+      current: waits,
     });
   }
   return (
@@ -53,7 +59,7 @@ function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
   const { state, merged, change_proposal: proposal } = workItem;
   const last = runs.at(-1);
   const handoff = handoffOf(page);
-  const round = timeline.find(({ open }) => open);
+  const { open: round, answered } = roundOf(timeline);
   switch (state) {
     case 'running':
       return <>{goingOn(page, runs)}. Nothing needs you now.</>;
@@ -62,7 +68,9 @@ function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
         return 'An agent asked a question, but an answer does not continue its work any more.';
       }
       if (!round) {
-        return 'The agent has its answer and goes on. Nothing needs you now.';
+        return answered
+          ? 'The agent has its answer and goes on. Nothing needs you now.'
+          : 'An agent waits for an answer.';
       }
       return (
         <>
@@ -79,11 +87,14 @@ function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
       }
       return (
         <>
-          The Stage {last.stage} ended{outcomeOf(last) && ` with ${outcomeOf(last)}`} <Since at={last.ended} /> ago, and
-          nothing runs until the next Stage is started.
+          The Stage {last.stage} ended{outcomeOf(last) && ` with ${outcomeOf(last)}`} <Since at={last.ended} /> ago.{' '}
+          {states.idle.meaning}
         </>
       );
     case 'human_handoff':
+      if (merged) {
+        return 'The work stopped, but resuming it does not continue it any more.';
+      }
       return handoff ? (
         <>
           Waits for a person since <At time={handoff.at} />, <Since at={handoff.at} />.
@@ -110,7 +121,8 @@ function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
 }
 
 /** What the active Stage does or waits for, and how long, as far as that is known. */
-function goingOn({ work_item: { state, merged, active_stage: stage, stage_waits: waits } }: WorkItemPage, runs: Run[]) {
+function goingOn({ work_item: workItem }: WorkItemPage, runs: Run[]) {
+  const { active_stage: stage, stage_waits: waits } = workItem;
   if (waits) {
     return (
       <>
@@ -123,12 +135,15 @@ function goingOn({ work_item: { state, merged, active_stage: stage, stage_waits:
       </>
     );
   }
-  const run = currentOf(runs, { state, merged });
+  const run = currentOf(runs, workItem);
+  if (!run && !stage) {
+    return 'The work is being completed';
+  }
   return run?.started ? (
     <>
       The Stage {run.stage} runs, <Since at={run.started} />
     </>
   ) : (
-    `${stage ? `The Stage ${stage}` : 'A Stage'} runs or is queued`
+    `The Stage ${stage ?? run?.stage} runs or is queued`
   );
 }

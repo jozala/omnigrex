@@ -30,8 +30,9 @@ function editOf({ from, texts }: Draft): TextEdit | undefined {
 export function Description({ page, readAgain }: { page: WorkItemPage; readAgain: () => void }) {
   const { sending, decision, submit } = useWrites();
   const [draft, setDraft] = useState<Draft>();
-  const [open, setOpen] = useState(page.work_item.state === 'not_started');
-  const { reference, title } = page.work_item;
+  const { reference, title, state, workflow } = page.work_item;
+  // One that was closed before a Workflow was started has none, whatever its state is.
+  const [open, setOpen] = useState(state === 'not_started' || !workflow);
   const current = { title, description: page.description ?? '' };
 
   const change = (changed: Partial<WorkItemTexts>) =>

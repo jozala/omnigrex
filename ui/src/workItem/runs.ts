@@ -1,8 +1,18 @@
 import type { TimelineEntry, WorkItem } from '../api/client.ts';
 import { keysOf } from './keys.ts';
 
-/** One run of a Stage: its start, its end, and in `said` the outcomes and the outputs that it declared. */
-export type Run = { id: string; stage: string; started?: string; ended?: string; said: TimelineEntry[] };
+/**
+ * One run of a Stage: its start, its end, and in `said` the outcomes and the outputs that it declared. `asked` says that
+ * the last outcome only asked a person, after which the run waited.
+ */
+export type Run = {
+  id: string;
+  stage: string;
+  started?: string;
+  ended?: string;
+  said: TimelineEntry[];
+  asked?: boolean;
+};
 
 /** What stands in the timeline: a run of a Stage, or any other entry. */
 export type Item = { id: string; run: Run } | { id: string; entry: TimelineEntry };
@@ -20,13 +30,26 @@ export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
   const attempts = [attempt];
   // The latest run of each Stage in the Attempt.
   let runs = new Map<string, Run>();
+  let last: Run | undefined;
   let report: string | undefined;
+  // Whether nobody answered the latest question round yet, and whether that was so at the latest outcome.
+  let open = false;
+  let declaredOpen = false;
 
   function begin(id: string, stage: string, started?: string): Run {
     const run: Run = { id, stage, started, said: [] };
     runs.set(stage, run);
+    last = run;
     attempt.items.push({ id, run });
     return run;
+  }
+
+  /** The latest run waited for a person at the time at, so the outcome that it declared was a question. */
+  function waited(at: string) {
+    if (last && declaredOpen && (!last.ended || last.ended === at)) {
+      last.asked = true;
+    }
+    declaredOpen = false;
   }
 
   for (const [index, entry] of entries.entries()) {
@@ -35,14 +58,16 @@ export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
     const run = runs.get(stage);
     switch (kind) {
       case 'attempt_started': {
-        const begun = attempt.items.splice(startOfCause(attempt.items, at));
-        attempt = { id, started: entry, items: begun };
+        const [before, causes] = withoutCauses(attempt.items, at);
+        attempt.items = before;
+        attempt = { id, started: entry, items: causes };
         attempts.push(attempt);
         runs = new Map();
         break;
       }
       case 'stage_started':
         begin(id, stage, at);
+        open = false;
         break;
       case 'stage_ended':
         (run ?? begin(id, stage)).ended = at;
@@ -50,7 +75,10 @@ export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
       case 'outcome': {
         // Omnigrex did not always record the starts, so another outcome can be that of another run.
         const over = run && (!run.started || run.ended) && outcomeOf(run);
-        (run && !over ? run : begin(id, stage)).said.push(entry);
+        const declaring = run && !over ? run : begin(id, stage);
+        declaring.said.push(entry);
+        declaring.asked = false;
+        declaredOpen = open;
         report = entry.text;
         break;
       }
@@ -61,18 +89,31 @@ export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
         attempt.items.push({ id, entry: repeats(entry.text, report) ? { ...entry, text: undefined } : entry });
         break;
       default:
+        if (kind === 'question_round') {
+          open = true;
+        } else if (kind === 'answer') {
+          open = false;
+          waited(at);
+        } else if (kind === 'attempt_cancelled') {
+          waited(at);
+        }
         attempt.items.push({ id, entry });
     }
   }
   return attempts.filter(({ started, items }) => started || items.length > 0);
 }
 
-/** Where in items begins what a person did and wrote to start the Attempt, which has the time of its start. */
-function startOfCause(items: Item[], at: string): number {
-  const before = items.findLastIndex(
-    (item) => !('entry' in item && item.entry.at === at && ['human_action', 'message'].includes(item.entry.kind)),
-  );
-  return before + 1;
+/**
+ * The items without what a person did or wrote to start the next Attempt at the time at, and those. Omnigrex gives them
+ * the time of the start, but may tell the end of the Attempt before after them.
+ */
+function withoutCauses(items: Item[], at: string): [Item[], Item[]] {
+  const isCause = (item: Item) =>
+    'entry' in item &&
+    item.entry.at === at &&
+    ['human_action', 'message', 'review'].includes(item.entry.kind) &&
+    ['user', 'code_host_user'].includes(item.entry.author?.kind ?? '');
+  return [items.filter((item) => !isCause(item)), items.filter(isCause)];
 }
 
 /** Whether the text of a Human Handoff only repeats report, the one of the outcome before it, of which Omnigrex may have cut the end. */
@@ -84,16 +125,38 @@ export function repeats(text?: string, report?: string): boolean {
   return text.endsWith(report) || (begin >= 0 && text.endsWith('...') && report.startsWith(text.slice(begin, -3)));
 }
 
-/** The outcome that a run declared last, since an agent that asked a person goes on after that. */
-export const outcomeOf = ({ said }: Run): string | undefined =>
-  said.findLast(({ kind }) => kind === 'outcome')?.outcome ?? said.at(-1)?.outcome;
+/** What a run declared last, since an agent that asked a person goes on after that. Nothing else came of one that ended then. */
+export const resultOf = ({ said, ended, asked }: Run): TimelineEntry | undefined =>
+  ended && asked ? undefined : (said.findLast(({ kind }) => kind === 'outcome') ?? said.at(-1));
+
+export const outcomeOf = (run: Run): string | undefined => resultOf(run)?.outcome;
 
 export const runsOf = (attempts: AttemptItems[]): Run[] =>
   attempts.flatMap(({ items }) => items.flatMap((item) => ('run' in item ? [item.run] : [])));
 
-/** The run that goes on or waits, if the Work Item has one. After the merge no agent goes on with an answer. */
-export function currentOf(runs: Run[], { state, merged }: Pick<WorkItem, 'state' | 'merged'>): Run | undefined {
+/** Whether a Stage of the Work Item goes on or waits. After the merge no agent goes on with an answer. */
+export const isActive = ({ state, merged }: Pick<WorkItem, 'state' | 'merged'>): boolean =>
+  state === 'running' || (state === 'waiting_for_input' && !merged);
+
+/** The run that goes on or waits, if the Work Item has one. */
+export function currentOf(runs: Run[], workItem: Pick<WorkItem, 'state' | 'merged'>): Run | undefined {
   const last = runs.at(-1);
-  const active = state === 'running' || (state === 'waiting_for_input' && !merged);
-  return active && last?.started && !last.ended ? last : undefined;
+  return isActive(workItem) && last?.started && !last.ended ? last : undefined;
+}
+
+/** The ID of what the last entry is in: a run stands where it started, so others can stand after the one that ended last. */
+export function latestOf(entries: TimelineEntry[], attempts: AttemptItems[]): string | undefined {
+  const last = entries.at(-1);
+  return last && ['stage_started', 'outcome', 'stage_output', 'stage_ended'].includes(last.kind)
+    ? runsOf(attempts).findLast(({ stage }) => stage === last.stage)?.id
+    : keysOf(entries).at(-1);
+}
+
+/** The question round that a Work Item waits with, if it is open, and whether somebody answered the latest one. */
+export function roundOf(timeline: TimelineEntry[]): { open?: TimelineEntry; answered: boolean } {
+  const latest = timeline.findLast(({ kind }) => kind === 'question_round');
+  return {
+    open: timeline.find(({ open }) => open),
+    answered: !!latest && timeline.some(({ kind, target }) => kind === 'answer' && target === latest.reference),
+  };
 }

@@ -9,7 +9,7 @@ import { ConversationEntry } from './ConversationEntry';
 import { MessageForm } from './MessageForm';
 import { progressOf } from './progress';
 import { RunEntry } from './RunEntry';
-import { type AttemptItems, type Item, runsOf } from './runs';
+import { type AttemptItems, type Item, latestOf, runsOf } from './runs';
 import { changes, StateChange } from './StateChange';
 
 type Props = {
@@ -43,7 +43,7 @@ export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent 
     inputs.length > 1 && inputs.every((entry) => entry.amendment_refusal === refusal) ? refusal : undefined;
   const sharedId = useId();
   const progress = progressOf(workItem, entries, runsOf(attempts));
-  const latest = attempts.at(-1)?.items.at(-1);
+  const latest = latestOf(entries, attempts);
 
   /** What a person can do with an entry: answer it, or amend it. */
   function writing({ kind, open = false, reference, questions, amendment_refusal }: TimelineEntry): ReactNode {
@@ -119,7 +119,7 @@ export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent 
           </h2>
           {latest && (
             <a
-              href={`#${latest.id}`}
+              href={`#${latest}`}
               className="inline-flex min-h-11 items-center text-sm text-primary md:pointer-fine:min-h-0"
             >
               Jump to latest
@@ -132,7 +132,7 @@ export function Timeline({ entries, attempts, workItem, steeringRefusal, onSent 
           {attempts.map(({ id, started, items }) => (
             <div key={id} className="grid min-w-0 gap-2.5">
               {started && (
-                <h3 className="m-0 text-sm font-semibold text-muted-foreground">
+                <h3 id={id} className="m-0 text-sm font-semibold text-muted-foreground">
                   Attempt {started.attempt}
                   <span className="font-normal">
                     , started <At time={started.at} />

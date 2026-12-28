@@ -317,10 +317,11 @@ test('what an agent declared does not look like the answer to a write', async ({
     stage: kind,
     outcome: 'done',
   }));
-  await answer(page, { pages: [page1('idle', declared)] });
+  const said = { ...by, kind: 'message' } as const;
+  await answer(page, { pages: [page1('idle', [...declared, said])] });
   await page.goto('/work-items/W-1');
   const entries = page.getByRole('article');
-  await expect(entries).toHaveCount(2);
+  await expect(entries).toHaveCount(3);
   const edges = await entries.evaluateAll((all) =>
     all.map((entry) => {
       const { borderInlineStart, padding } = getComputedStyle(entry);
@@ -328,6 +329,7 @@ test('what an agent declared does not look like the answer to a write', async ({
     }),
   );
   expect(edges[0]).toEqual(edges[1]);
+  expect(edges[0]).toEqual(edges[2]);
 });
 
 test('the page says that it loads what a person can do', async ({ page }) => {

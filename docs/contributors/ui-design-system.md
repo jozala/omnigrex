@@ -50,9 +50,16 @@ The build contains its Latin characters in all weights, and other characters hav
 | --- | --- |
 | `AppShell` | What every page has around its contents: the navigation with the count of the Work Items that wait, and the person |
 | `Disclosure` | Contents of which only the name and the beginning are there until a person opens them, such as the report of a Stage |
-| `StateMark` | The state of a Work Item. `Mark` gives other words the same look, and `lookOf` tells the icon and the colour of an outcome |
-| `StageStrip` | The latest steps of the work, with the current one marked |
+| `StateMark` | The state of a Work Item |
+| `OutcomeMark` | `Mark` shows words with an icon, and `outcomeLook` tells the icon and the colour of the outcome of a Stage |
+| `StageStrip` | The latest steps of the work, with the current one marked: four, or two where it is narrow |
 | `ExternalLink` | Every link that leaves Omnigrex, with its icon and a description for who hears the page |
+
+A Workflow names the outcomes of its agents, and may want any of them: a Stage that checks new tests wants them to fail.
+So an outcome has a neutral look, with two exceptions:
+
+- `blocked` looks like what needs a person.
+- `passed`, `merged`, and `published` look good when Omnigrex decided them itself, in a Stage without an agent.
 
 ## Add a component
 
