@@ -18,8 +18,8 @@ A repository with a Workflow of its own can have other Stages.
 ## 1. Create the Work Item
 
 1. Open the UI, and choose **New Work Item** in the navigation.
-2. Choose the **Repository**.
-3. Write a **Title** and a **Description**.
+2. Write a **Title** and a **Description**.
+3. Choose the **Repository**.
 4. Choose the **Workflow** `development`, so that the work starts at once.
 5. Leave **Create a new Issue for it** alone, if you see it: you need no Issue.
 6. Choose **Create Work Item**.
@@ -42,7 +42,7 @@ The Developer starts to implement at once, so decide the important questions bef
 If you want to agree on a plan first, see [Planning](planning.md).
 
 You are now on the page of your Work Item, which has a reference such as `W-1`.
-If the Workflow could not start, you stay on the form, which says why and links to the Work Item.
+If the Workflow could not start, a message in place of the form says why and links to the Work Item.
 Follow the link, and choose the Workflow under **Start a Workflow** once the reason is gone.
 
 ## 2. Follow the work

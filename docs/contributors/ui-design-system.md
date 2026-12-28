@@ -51,12 +51,17 @@ The build contains its Latin characters in all weights, and other characters hav
 | Component | Use it for |
 | --- | --- |
 | `AppShell` | What every page has around its contents: the navigation with the count of the Work Items that wait, and the person |
+| `Page` | The frame of every page but Home: the breadcrumb, the title, and the contents below. With `follows` it says when the contents do not update by themselves |
+| `Title` | The title of a Work Item in a list or a table, which leads to its page |
 | `StateMark`, `StateIcon` | The state of a Work Item: its icon and its name in the colour of what it means, or the icon alone where words beside it say the state |
 | `OutcomeMark` | How a run of a Stage went or goes: `Mark` shows words with their icon, and `outcomeLook` tells the icon and the colour of an outcome |
 | `StageStrip` | The latest steps of the work, with the current one marked: four, or two where it is narrow |
 | `Disclosure` | Contents of which only the name, and maybe the beginning, are there until a person opens them, such as the report of a Stage |
 | `Dialog` | A question or a form over the page, in the dialog of the browser, which keeps the focus and gives it back to what opened it, or to the element `#actions` when that is gone |
 | `TextField` | A field for a text of several lines with its label. With a `name`, the focus and the selection follow it when it moves to another place on the page |
+| `SelectField` | A choice of one from a list with its label above it, such as in a form |
+| `Checkbox` | A choice of yes or no with its label beside it |
+| `Decided` | What became of a write, which a screen reader says, too. It lies in `ui/src/` |
 | `Notice` | What went wrong or needs a word in place of contents, with a button to try again. It lies in `ui/src/` |
 | `ExternalLink` | Every link that leaves Omnigrex, with its icon and a description for who hears the page |
 
@@ -65,6 +70,17 @@ The name of an outcome decides its look, whoever declared it:
 - `published`, `approved`, `passed`, and `merged` have the green check, because they say a success in any Workflow.
 - `blocked` is amber, because it needs a person.
 - Every other name is neutral, also `failed`, because a Workflow may want it: a Stage that checks new tests wants them to fail.
+
+## Texts in Markdown
+
+`Markdown` in `ui/src/Markdown.tsx` shows every text of a person or an agent, such as a description, a report, a message, or a plan.
+Its elements come from the text and have no classes, so `ui/src/markdown.css` gives them their form, in one place for all texts.
+The sizes there follow the text around it, and the colours are those of the theme.
+Code and tables that are wider than the text scroll by themselves, and not the page.
+`Words` shows only the words of such a text, for a preview or a reason in a sentence.
+
+These are the only styles outside of the classes of Tailwind, except for the few that `theme.css` has for every page, such as the outline of what has the focus.
+A stylesheet belongs into a cascade layer of `theme.css`, because rules without a layer win over every class.
 
 ## Add a component
 
@@ -82,12 +98,3 @@ Add one with its first use, and not before.
 
 The policy blocks inline `<style>` elements.
 `CSPProvider` in `ui/src/App.tsx` keeps Base UI from adding them, so a component that needs one has to have those styles as classes.
-
-## The old stylesheet
-
-`ui/src/style.css` and `ui/src/starting/starting.css` style the contents of the pages that do not use the design system yet, and on those that do the texts in Markdown and the forms to edit the description and to link an Issue.
-They lie in the cascade layer `old`, between the reset and the utilities of Tailwind, so a class of a component always wins over them.
-Only `theme.css` imports them: a stylesheet that a component imports itself has no layer, so its rules win over everything.
-Inside of `main` they take back the reset, which means that a component there finds the defaults of the browser, such as the margin of a paragraph.
-A page that moves to the design system takes its rules out of these files, and its outermost element gets the class `redesigned`, for which the reset stays, except in a text in Markdown.
-The old rules for headings and links still reach such a page, so give each heading its size and each link its colour.
