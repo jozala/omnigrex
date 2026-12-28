@@ -7,6 +7,7 @@ import (
 )
 
 func TestPromptEvidenceRejectsHistoricalAndAmbiguousClassifications(t *testing.T) {
+	t.Parallel()
 	for _, classification := range []string{"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "unknown"} {
 		t.Run(classification, func(t *testing.T) {
 			var database Store

@@ -37,14 +37,17 @@ import (
 )
 
 func TestMemoryNeverStartedRecoveryConformance(t *testing.T) {
+	t.Parallel()
 	runNeverStartedRecoveryConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryNeverStartedProofRefusedAfterPromptActivityConformance(t *testing.T) {
+	t.Parallel()
 	runNeverStartedProofRefusedAfterPromptActivityConformance(t, newMemoryPlatformHarness)
 }
 
 func TestMemoryPromptEvidenceClosureConformance(t *testing.T) {
+	t.Parallel()
 	runPromptEvidenceClosureConformance(t, newMemoryPlatformHarness)
 }
 
@@ -79,10 +82,7 @@ func runNeverStartedRecoveryConformance(t *testing.T, newHarness platformHarness
 			}
 			request := platformRequest(session, "request-"+uuid.NewString(), "count")
 			acceptance := submitPlatform(t, session, request)
-			lease := time.Minute
-			if tc.expire {
-				lease = 400 * time.Millisecond
-			}
+			const lease = time.Minute
 			turn, claimed := claimWithLease(t, harness, "worker-1", lease, 8)
 			if !claimed || turn.Authority().Key.AgentTurnID != acceptance.AgentTurnID {
 				t.Fatalf("Claim() = (%v, %t), want the submitted Turn %s", turn, claimed, acceptance.AgentTurnID)
@@ -99,7 +99,7 @@ func runNeverStartedRecoveryConformance(t *testing.T, newHarness platformHarness
 				t.Fatalf("BindExecution() error = %v", err)
 			}
 			if tc.expire {
-				time.Sleep(3 * lease)
+				harness.PassTime(t, lease)
 				if recovered, err := harness.Expired().RecoverNextExpired(ctx); err != nil || !recovered {
 					t.Fatalf("RecoverNextExpired() = (%t, %v), want the expired Turn fenced into recovery", recovered, err)
 				}
@@ -161,10 +161,7 @@ func runNeverStartedProofRefusedAfterPromptActivityConformance(t *testing.T, new
 			harness := newHarness(t)
 			session := harness.NewSession(t)
 			submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
-			lease := time.Minute
-			if tc.expire {
-				lease = 400 * time.Millisecond
-			}
+			const lease = time.Minute
 			turn, claimed := claimWithLease(t, harness, "worker-1", lease, 8)
 			if !claimed {
 				t.Fatal("Claim() claimed nothing")
@@ -185,7 +182,7 @@ func runNeverStartedProofRefusedAfterPromptActivityConformance(t *testing.T, new
 				t.Fatalf("OpenMutationAdmission() error = %v", err)
 			}
 			if tc.expire {
-				time.Sleep(3 * lease)
+				harness.PassTime(t, lease)
 				if recovered, err := harness.Expired().RecoverNextExpired(ctx); err != nil || !recovered {
 					t.Fatalf("RecoverNextExpired() = (%t, %v), want the expired Turn fenced into recovery", recovered, err)
 				}

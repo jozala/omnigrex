@@ -5,50 +5,6 @@ import (
 	"strings"
 )
 
-// v4GoldenRules are the reviewed V4 scope rules of the legacy golden of
-// baseline name.
-func v4GoldenRules(name string) []scopeRule {
-	rules := []scopeRule{
-		{"DIVERGENCES 1. Binding label", bindingLabel(legacyStartLabel, true)},
-		{"DIVERGENCES 4. Stage names", ciFixStageNames},
-		{"DIVERGENCES 6. State labels on the Change Proposal", omnigrexLabels([]int{2},
-			developingLabel, reviewingLabel, waitingForCILabel, "omnigrex:pr-ready", needsHumanLabel)},
-		{"DIVERGENCES 11. Comments but the Human Handoff comment on the Issue", commentsButTheHandoffComment(needsHumanLabel)},
-	}
-	if name == "ci-fail-repair-limit" {
-		rules = append(rules, scopeRule{"V4 scope: the fix Turn's status label (F2)", developingAfterTheFirstCheckRun})
-	}
-	return append(rules, scopeRule{"DIVERGENCES 9. No separate CI Stage: the review label during the CI wait", reviewingDuringTheCIWait})
-}
-
-// v4ReplayRules are the reviewed V4 scope rules of a V4 replay of baseline
-// name.
-func v4ReplayRules(name string) []scopeRule {
-	rules := []scopeRule{{"DIVERGENCES 1. Binding label", bindingLabel(bindingLabelX, false)}}
-	if name != "ci-timeout" {
-		rules = append(rules, scopeRule{"DIVERGENCES 16. CI result as a Turn input", ciEventInputs})
-	}
-	return rules
-}
-
-// ciFixStageNames rewrites the legacy implementation Stage: the first
-// admission of it is the development Stage, every later one, a Developer
-// Turn that repairs CI, the ci_fix Stage.
-func ciFixStageNames(parts *transcriptParts) int {
-	changed := 0
-	for index, entry := range parts.admissions {
-		to := " stage=ci_fix "
-		if changed == 0 {
-			to = " stage=development "
-		}
-		if rewritten := strings.Replace(entry, " stage=implementation ", to, 1); rewritten != entry {
-			parts.admissions[index] = rewritten
-			changed++
-		}
-	}
-	return changed
-}
-
 // issueLabelChange reports whether entry is an Omnigrex App's change of
 // label on the Work Item Issue with method.
 func issueLabelChange(entry, method, label string) bool {
@@ -131,29 +87,6 @@ func reviewingDuringTheCIWait(parts *transcriptParts) int {
 		}
 	}
 	parts.mutations = entries
-	return changed
-}
-
-// developingAfterTheFirstCheckRun drops the Omnigrex App's changes of
-// omnigrex:developing on the Issue after CI's first check run: the legacy
-// coordinator shows it while a Developer Turn repairs CI, and V4's fixture
-// gives ci_fix no status label, as review_fix has none in V3 (V2 rejected a
-// status label of two Stages; since V12 fix round 1 Stages may share one).
-func developingAfterTheFirstCheckRun(parts *transcriptParts) int {
-	changed, checked := 0, false
-	var kept []string
-	for _, entry := range parts.mutations {
-		actor, method, path, _ := mutation(entry)
-		if actor == "github-actions[bot]" && (method == "POST" || method == "PATCH") && path == "/repos/acme/widgets/check-runs" {
-			checked = true
-		}
-		if checked && (issueLabelChange(entry, "POST", developingLabel) || issueLabelChange(entry, "DELETE", developingLabel)) {
-			changed++
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	parts.mutations = kept
 	return changed
 }
 

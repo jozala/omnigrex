@@ -6,17 +6,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jozala/omnigrex/internal/store"
 )
 
 func TestJobClaimsAreDistinctAndPriorityOrderedUnderConcurrency(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -78,6 +81,7 @@ func TestJobClaimsAreDistinctAndPriorityOrderedUnderConcurrency(t *testing.T) {
 }
 
 func TestClaimJobKindLeavesOtherQueueKindsAvailable(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -99,6 +103,7 @@ func TestClaimJobKindLeavesOtherQueueKindsAvailable(t *testing.T) {
 }
 
 func TestClaimJobKindOnlyReclaimsMatchingExpiredKinds(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -107,15 +112,15 @@ func TestClaimJobKindOnlyReclaimsMatchingExpiredKinds(t *testing.T) {
 			Queue: "workflow", Kind: kind, Payload: json.RawMessage(`{}`), MaxAttempts: 2, IdempotencyKey: "expired-" + kind,
 		})
 	}
-	first, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "dead-target", 50*time.Millisecond)
+	first, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "dead-target", time.Minute)
 	if err != nil || first == nil {
 		t.Fatalf("ClaimJobKind(TARGET_ACTION) = (%#v, %v)", first, err)
 	}
-	other, err := database[0].ClaimJobKind(ctx, "workflow", "OTHER_ACTION", "dead-other", 50*time.Millisecond)
+	other, err := database[0].ClaimJobKind(ctx, "workflow", "OTHER_ACTION", "dead-other", time.Minute)
 	if err != nil || other == nil {
 		t.Fatalf("ClaimJobKind(OTHER_ACTION) = (%#v, %v)", other, err)
 	}
-	time.Sleep(75 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 
 	reclaimed, err := database[0].ClaimJobKind(ctx, "workflow", "TARGET_ACTION", "replacement", time.Minute)
 	if err != nil || reclaimed == nil || reclaimed.ID != first.ID || reclaimed.Attempt != 2 {
@@ -128,6 +133,7 @@ func TestClaimJobKindOnlyReclaimsMatchingExpiredKinds(t *testing.T) {
 }
 
 func TestJobFailureRetriesThenExhaustsAttempts(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -161,17 +167,18 @@ func TestJobFailureRetriesThenExhaustsAttempts(t *testing.T) {
 }
 
 func TestJobExpiredWorkerIsRecoveredAndFenced(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	insertJob(t, pool, ctx, jobSeed{
 		Queue: "recovery", Kind: "TEST", Payload: json.RawMessage(`{}`), MaxAttempts: 2, IdempotencyKey: "killed-worker",
 	})
-	deadWorker, err := database[0].ClaimJobKind(ctx, "recovery", "TEST", "dead-worker", 60*time.Millisecond)
+	deadWorker, err := database[0].ClaimJobKind(ctx, "recovery", "TEST", "dead-worker", time.Minute)
 	if err != nil || deadWorker == nil {
 		t.Fatalf("first ClaimJobKind() = (%#v, %v), want lease", deadWorker, err)
 	}
-	time.Sleep(90 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	recovered, err := database[0].ClaimJobKind(ctx, "recovery", "TEST", "replacement", time.Minute)
 	if err != nil || recovered == nil {
 		t.Fatalf("recovery ClaimJobKind() = (%#v, %v), want lease", recovered, err)
@@ -188,6 +195,7 @@ func TestJobExpiredWorkerIsRecoveredAndFenced(t *testing.T) {
 }
 
 func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -201,11 +209,11 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	if err := database[0].HeartbeatJob(ctx, *lease, time.Hour); err != nil {
 		t.Fatalf("HeartbeatJob() error = %v", err)
 	}
-	passLeaseTime(t, pool, ctx, *lease, 2*time.Minute)
+	passTime(t, pool, ctx, 2*time.Minute)
 	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Minute); err != nil || reclaimed != nil {
 		t.Errorf("ClaimJobKind() during renewed lease = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
-	passLeaseTime(t, pool, ctx, *lease, time.Hour)
+	passTime(t, pool, ctx, time.Hour)
 	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Minute); err != nil || reclaimed != nil {
 		t.Fatalf("ClaimJobKind() after final expiry = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
@@ -218,23 +226,61 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	}
 }
 
-// passLeaseTime makes elapsed pass for the lease of a Job, so that no test depends on
-// how fast it runs.
-func passLeaseTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease store.JobLease, elapsed time.Duration) {
+// passTime makes elapsed pass in the database of the test: every time stored there becomes
+// that much older. So no test waits for a lease, a retry, or a deadline, or depends on how
+// fast it runs.
+func passTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, elapsed time.Duration) {
 	t.Helper()
-	for _, query := range []string{
-		`UPDATE jobs SET lease_expires_at = lease_expires_at - $2 * interval '1 second' WHERE id = $1`,
-		`UPDATE job_attempts SET lease_expires_at = lease_expires_at - $2 * interval '1 second' WHERE job_id = $1 AND status = 'LEASED'`,
-	} {
-		if _, err := pool.Exec(ctx, query, lease.ID, elapsed.Seconds()); err != nil {
-			t.Fatalf("pass the time of a Job lease: %v", err)
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		// Rows that production may not change grow older too, so no trigger refuses it here.
+		if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+			return err
 		}
+		rows, err := tx.Query(ctx, `
+SELECT format('UPDATE %I SET ', table_name) || string_agg(format('%1$I = %1$I - $1::interval', column_name), ', ')
+FROM information_schema.columns JOIN information_schema.tables USING (table_schema, table_name)
+WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND data_type = 'timestamp with time zone'
+  AND column_name <> 'retention_deadline'
+GROUP BY table_name ORDER BY table_name`)
+		if err != nil {
+			return err
+		}
+		statements, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		// The Job that collects a Participant keeps a copy of the retention deadline. Once
+		// it is due, a collector may hold that Job, so the deadline then stays.
+		for _, statement := range append(statements, `
+WITH scheduled AS (
+    UPDATE participant_retention_generations SET retention_deadline = retention_deadline - $1::interval
+    WHERE retention_deadline > clock_timestamp()
+    RETURNING collection_job_id, retention_deadline)
+UPDATE jobs SET payload = jsonb_set(payload, '{retain_until}', to_jsonb(scheduled.retention_deadline))
+FROM scheduled WHERE jobs.id = scheduled.collection_job_id`) {
+			if _, err := tx.Exec(ctx, statement, elapsed); err != nil {
+				return fmt.Errorf("%w in %s", err, statement)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("pass the time of the test: %v", err)
 	}
 }
 
+// olderCopy is the lease as its holder knows it after elapsed has passed, without a
+// heartbeat since.
+func olderCopy(lease store.AgentTurnLease, elapsed time.Duration) store.AgentTurnLease {
+	lease.LeaseExpiresAt = lease.LeaseExpiresAt.Add(-elapsed)
+	lease.JobLease.LeaseExpiresAt = &lease.LeaseExpiresAt
+	return lease
+}
+
+// openPhaseFiveStores opens count Stores on one copy of a migrated database, so
+// opening them applies no migration.
 func openPhaseFiveStores(t *testing.T, count int) ([]*store.Store, *pgxpool.Pool) {
 	t.Helper()
-	postgres := startPostgres(t)
+	postgres := startMigratedPostgres(t)
 	passwordFile := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(passwordFile, []byte(postgresPassword), 0o600); err != nil {
 		t.Fatalf("write database password: %v", err)

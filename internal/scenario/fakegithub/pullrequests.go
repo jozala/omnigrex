@@ -372,7 +372,7 @@ func (server *Server) TestMergeSHA(number int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA), nil
+	return server.pullTestMerge(target), nil
 }
 
 // commitStatus is one commit status. GitHub keeps every status it was sent;
@@ -434,4 +434,24 @@ func (server *Server) listStatuses(ref string) (int, any, *apiError) {
 		statuses = append(statuses, payload)
 	}
 	return ok(statuses)
+}
+
+// RetainTestMerge keeps the currently reported merge while its base advances.
+// A head change discards this cached mapping, as GitHub would.
+func (server *Server) RetainTestMerge(number int) error {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	target, err := server.openPull(number)
+	if err != nil {
+		return err
+	}
+	target.pull.retainedMerge = server.pullTestMerge(target)
+	return nil
+}
+
+func (server *Server) pullTestMerge(target *item) string {
+	if sha := target.pull.retainedMerge; sha != "" && server.merges[sha][1] == target.pull.headSHA {
+		return sha
+	}
+	return server.testMerge(server.branches[target.pull.baseRef], target.pull.headSHA)
 }

@@ -14,19 +14,19 @@ const fitsPhone = async (page: Page) =>
 test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
   // At a desk Ann creates the Work Item and starts its Workflow.
   await desktop.goto('/');
-  await desktop.getByRole('link', { name: 'New Work Item' }).click();
+  await desktop.getByRole('link', { name: 'New Work Item', exact: true }).click();
   await desktop.getByRole('combobox', { name: 'Repository' }).selectOption('acme/widgets');
   await desktop.getByRole('textbox', { name: 'Title' }).fill('Add a greeting');
   await desktop.getByRole('textbox', { name: 'Description' }).fill('Greet new contributors.');
   await desktop.getByRole('combobox', { name: 'Workflow' }).selectOption('development');
   await desktop.getByRole('button', { name: 'Create Work Item' }).click();
   await expect(desktop).toHaveURL('/work-items/W-1');
-  await expect(desktop.getByRole('heading', { name: 'W-1 Add a greeting', level: 1 })).toBeVisible();
+  await expect(desktop.getByRole('heading', { name: 'Add a greeting', level: 1 })).toBeVisible();
   await expect(state(desktop, 'Waiting for input')).toBeVisible();
 
-  // On her phone the inbox leads her to the round, which she answers.
+  // On her phone Home leads her to the round, which she answers.
   const mobile = await (await browser.newContext({ ...phone, baseURL: test.info().project.use.baseURL })).newPage();
-  await mobile.goto('/inbox');
+  await mobile.goto('/');
   const waiting = mobile.getByRole('listitem').filter({ hasText: 'W-1' });
   await expect(waiting).toContainText('What is the file called?');
   await fitsPhone(mobile);
@@ -49,7 +49,7 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
 
   // The agent is blocked. She resumes it with a note.
   await expect(state(mobile, 'Human Handoff')).toBeVisible();
-  await mobile.goto('/inbox');
+  await mobile.goto('/');
   await expect(waiting).toContainText('The licence needs a decision.');
   await fitsPhone(mobile);
   await waiting.getByRole('link', { name: 'Add a greeting' }).tap();
@@ -69,6 +69,6 @@ test('ui-only-delivery-reaches-merge', async ({ page: desktop, browser }) => {
 
   // Bob merges, which closes the Work Item, and nothing waits for a person any more.
   await expect(state(desktop, 'Closed')).toBeVisible();
-  await desktop.getByRole('link', { name: 'Inbox' }).click();
-  await expect(desktop.getByText('Nothing waits for a person')).toBeVisible();
+  await desktop.getByRole('navigation', { name: 'Omnigrex' }).getByRole('link', { name: 'Home' }).click();
+  await expect(desktop.getByText('Nothing needs you now.')).toBeVisible();
 });

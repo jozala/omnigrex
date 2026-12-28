@@ -23,9 +23,8 @@ package configurabletarget_test
 // Every baseline scenario runs unchanged, with one template, on every target
 // (memory, and postgres in the integration tier), exactly as the legacy
 // coordinator recorded it: the play, then one Step. Its transcript is then
-// compared with the scenario's golden. Unlike the per-slice comparisons of
-// V1-V7, which also waived what their slice did not build yet, the only
-// waivers here are entries of the reviewed divergence map
+// compared with the scenario's golden. The only waivers are entries of the
+// reviewed divergence map
 // (testdata/baseline/DIVERGENCES.md of package scenario), and every rule
 // names its entry:
 //
@@ -59,7 +58,7 @@ package configurabletarget_test
 //
 // Replay side:
 //
-//   - Binding label (entry 1), as V1's rule.
+//   - Binding label (entry 1).
 //   - Review as a fix Turn input (entry 15) and CI result as a Turn input
 //     (entry 16): the review_fix, ci_fix, and review admissions' event input.
 //
@@ -187,7 +186,7 @@ func templateGoldenRules() []scopeRule {
 
 func templateReplayRules() []scopeRule {
 	return []scopeRule{
-		{"DIVERGENCES 1. Binding label", bindingLabel(templateBindingLabel, false)},
+		{"DIVERGENCES 1. Binding label", bindingLabel(templateBindingLabel)},
 		{"DIVERGENCES 6. State labels on the Change Proposal", omnigrexLabels([]int{pullRequest}, changeProposalStateLabels...)},
 		{"DIVERGENCES 11. Comment wording, count, and placement", commentsButTheHandoffComment(needsHumanLabel)},
 		{"DIVERGENCES 15. Review as a fix Turn input", fixEventInput},
@@ -202,7 +201,7 @@ func templateReplayRules() []scopeRule {
 // checks that each golden rule rewrites some golden.
 func templateScoped(t *testing.T, transcript []byte, rules []scopeRule) []byte {
 	t.Helper()
-	parts := parseTranscript(t, baseline.Normalize(bytes.Clone(transcript)))
+	parts := normalizedParts(t, transcript)
 	for _, rule := range rules {
 		rule.apply(&parts)
 	}

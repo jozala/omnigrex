@@ -111,6 +111,7 @@ _Avoid_: Button, command (only the way to run one on GitHub), manual trigger
 **Inbox**:
 The Work Items of all repositories that need a person: those that wait for input, are in Human Handoff, have an Idle Attempt, or are COMPLETED with an open Change Proposal.
 A Work Item without a Workflow is never in it, and its filter "involving me" shows those that the person created or acted on.
+The Omnigrex UI shows it on Home under "Needs you".
 _Avoid_: Notifications, queue, to-do list
 
 **Idle Attempt**:

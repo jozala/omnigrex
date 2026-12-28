@@ -37,6 +37,7 @@ Building Omnigrex needs no Node: `go build ./cmd/omnigrex` also compiles without
 The Go tests of `agent/pi` need it, because they run the event projection of the agent runner.
 Both orchestrator images build the UI in a stage of their own, so they always contain it.
 `mise run ui-dev` needs an orchestrator that serves its UI, which is simplest in the [single-user mode](../reference/deployment-configuration.md#the-ui-listener).
+Build pages from the components of the [design system](ui-design-system.md).
 The texts that the UI shows come from agents and from people outside of the deployment, so render Markdown with `ui/src/Markdown.tsx` alone, which keeps HTML as text, drops unsafe links, and shows an image as a link.
 A single line break in these texts breaks the line, as in a comment on GitHub, but not in a plan revision, which is written like a file.
 Links between the pages of the UI load the application again, so it needs no routing library.

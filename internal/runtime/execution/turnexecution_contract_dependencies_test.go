@@ -17,11 +17,6 @@ package execution_test
 // adds that the memory bindings exist and extends it to the test variants.
 
 import (
-	"encoding/json"
-	"errors"
-	"io"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -36,29 +31,13 @@ func TestNonLegacyCoordinatorAndMemoryBindingsReachNoLegacyPackage(t *testing.T)
 		for _, tags := range []string{"", "integration"} {
 			// The explicit memory path makes a missing binding package fail
 			// go list; -test adds every test variant of the tree.
-			command := exec.Command("go", "list", "-json", "-test", "-tags="+tags, turnExecutionMemoryPackage, turnExecutionPackage, turnExecutionPackage+"/...")
-			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-			output, err := command.Output()
+			variant := buildVariant{target.os, target.arch, "0", tags}
+			packages, err := goList(variant, "-test", turnExecutionMemoryPackage, turnExecutionPackage, turnExecutionPackage+"/...")
 			if err != nil {
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) {
-					t.Fatalf("go list -test %s (%s/%s, tags %q): %v\n%s", turnExecutionMemoryPackage, target.os, target.arch, tags, err, exitErr.Stderr)
-				}
 				t.Fatal(err)
 			}
-			decoder := json.NewDecoder(strings.NewReader(string(output)))
 			sawMemory, coordinatorImports := false, []string(nil)
-			for {
-				var pkg struct {
-					ImportPath string
-					Imports    []string
-					Deps       []string
-				}
-				if err := decoder.Decode(&pkg); err == io.EOF {
-					break
-				} else if err != nil {
-					t.Fatal(err)
-				}
+			for _, pkg := range packages {
 				base, _, _ := strings.Cut(pkg.ImportPath, " ")
 				base = strings.TrimSuffix(strings.TrimSuffix(base, ".test"), "_test")
 				if !packageFamily(base, turnExecutionPackage) {

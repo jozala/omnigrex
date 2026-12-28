@@ -1,5 +1,17 @@
+/*
+ * The old stylesheet, for the contents of the pages alone (docs/contributors/ui-design-system.md). It was written for
+ * elements as the browser shows them, so it takes back the reset of Tailwind there, except for icons and for a page that
+ * has the design system, whose box has the class "redesigned". A text in Markdown and a dialog have the old look there, too.
+ */
+:where(main, main *):where(:not(svg, svg *)):where(
+  :not(.redesigned, .redesigned *),
+  :is(.markdown, dialog),
+  :is(.markdown, dialog) *
+) {
+  all: revert;
+}
+
 :root {
-  color-scheme: light dark;
   --background: light-dark(#fcfdff, #0b1018);
   --surface: light-dark(#ffffff, #111925);
   --text: light-dark(#152238, #eef3fa);
@@ -16,82 +28,40 @@
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-  background: var(--background);
-  color: var(--text);
-  font:
-    1rem / 1.5 system-ui,
-    sans-serif;
-}
-
-a {
+:where(main) a {
   color: var(--accent);
 }
 
-:focus-visible {
+:where(main) :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-h1,
-h2,
-p,
-dl,
-dd {
+:where(main) :is(h1, h2, p, dl, dd) {
   margin: 0;
 }
 
-h1 {
+:where(main) h1 {
   font-size: 1.5rem;
   overflow-wrap: anywhere;
 }
 
-h2 {
+:where(main) h2 {
   font-size: 1.125rem;
 }
 
-.site-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.25rem var(--space);
-  padding: 0.75rem var(--space);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.site-header nav {
-  display: flex;
-  gap: var(--space);
-  margin-inline-end: auto;
-}
-
-.site-header nav [aria-current] {
-  color: inherit;
-  font-weight: 600;
-}
-
-.brand {
-  color: inherit;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.person,
 .meaning {
   color: var(--muted);
 }
 
 /* They may have the long name of a Stage. */
-.person,
 .meaning,
 .reason {
   overflow-wrap: anywhere;
 }
 
 main {
+  container-type: inline-size;
   display: grid;
   gap: var(--space);
   max-width: 90rem;
@@ -99,22 +69,7 @@ main {
   padding: calc(1.5 * var(--space)) var(--space);
 }
 
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space);
-}
-
-.filters label {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 12rem;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-select,
-button {
+:where(main) :is(select, button) {
   min-height: 2.5rem;
   padding: 0 0.75rem;
   border: 1px solid var(--line);
@@ -124,16 +79,16 @@ button {
   font: inherit;
 }
 
-select {
+:where(main) select {
   width: 100%;
   font-size: 1rem;
 }
 
-button {
+:where(main) button {
   cursor: pointer;
 }
 
-button:disabled {
+:where(main) button:disabled {
   color: var(--muted);
   cursor: not-allowed;
 }
@@ -150,16 +105,6 @@ button:disabled {
 .check input {
   width: 1.25rem;
   height: 1.25rem;
-}
-
-.notice {
-  display: grid;
-  gap: 0.75rem;
-  justify-items: start;
-  padding: calc(1.5 * var(--space));
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
 }
 
 /* The words of a long name or of a wide font can need more than the page has. Then the table scrolls, and not the page. */
@@ -204,21 +149,16 @@ button:disabled {
   white-space: nowrap;
 }
 
-.state,
 time {
   white-space: nowrap;
-}
-
-/* The table has nine columns, which need every break between words in a wide font. */
-.work-items :is(.state, time) {
-  white-space: normal;
 }
 
 .figure {
   font-variant-numeric: tabular-nums;
 }
 
-@media (width >= 72rem) {
+/* It is the width of the contents that counts, since the navigation takes a part of the window. */
+@container (width >= 70rem) {
   .work-items .figure {
     text-align: end;
   }
@@ -234,14 +174,11 @@ time {
   font-weight: 600;
 }
 
-/* The words tell the state and the outcome. The colour only helps to find what needs a person. */
-.state.waiting_for_input,
-.state.human_handoff,
+/* The words tell the outcome. The colour only helps to find what needs a person. */
 .ci.timed_out {
   color: var(--attention);
 }
 
-.state.running,
 .ci.passed {
   color: var(--good);
 }
@@ -274,166 +211,11 @@ time {
   color: var(--bad);
 }
 
-.facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-  gap: var(--space);
-  padding: var(--space);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
-}
-
-.facts dt {
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.facts dd {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
 main > section {
   display: grid;
   gap: 0.75rem;
   min-width: 0;
   margin-top: calc(0.5 * var(--space));
-}
-
-.inbox {
-  display: grid;
-  gap: var(--space);
-  max-width: 60rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.inbox :is(h2, .origin) {
-  overflow-wrap: anywhere;
-}
-
-main > [hidden] {
-  display: none;
-}
-
-.plan-revisions {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.plan-revisions li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space);
-}
-
-.plan-revisions time {
-  color: var(--muted);
-}
-
-.published {
-  color: var(--good);
-}
-
-.entry {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
-  padding: 0.75rem var(--space);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
-}
-
-.entry:is(.user, .code_host_user) {
-  border-inline-start: 3px solid var(--accent);
-}
-
-.entry.human_handoff {
-  border-inline-start: 3px solid var(--attention);
-}
-
-.entry:target {
-  outline: 2px solid var(--accent);
-}
-
-.entry header {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 var(--space);
-}
-
-.author-kind,
-.origin {
-  color: var(--muted);
-}
-
-.origin {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
-  font-size: 0.875rem;
-}
-
-.state-change {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
-  padding: 0 var(--space);
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.state-change > *,
-.entry header > * {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.questions,
-.answers,
-.inline-comments {
-  display: grid;
-  gap: 0.75rem;
-  margin: 0;
-}
-
-.questions,
-.questions ul {
-  padding-inline-start: 1.5rem;
-}
-
-.answers,
-.inline-comments {
-  padding: 0;
-  list-style: none;
-}
-
-.answers > li,
-.inline-comments > li {
-  min-width: 0;
-  padding-inline-start: 0.75rem;
-  border-inline-start: 2px solid var(--line);
-}
-
-.asked {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.chosen {
-  font-weight: 600;
 }
 
 .writing {
@@ -728,11 +510,7 @@ main > section.wide {
   text-transform: uppercase;
 }
 
-@media (width < 72rem) {
-  .filters label {
-    flex: 1 1 12rem;
-  }
-
+@container (width < 70rem) {
   .work-items,
   .work-items tbody,
   .work-items tr,
@@ -771,14 +549,6 @@ main > section.wide {
     display: grid;
     grid-template-columns: 9rem 1fr;
     justify-items: start;
-  }
-
-  .work-items tbody td:empty {
-    display: none;
-  }
-
-  .work-items .activity {
-    grid-column: 2;
   }
 
   .work-items td::before {

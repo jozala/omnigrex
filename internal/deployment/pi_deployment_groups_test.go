@@ -12,7 +12,7 @@ import (
 
 func TestPiDeploymentSecretsUseDistinctBackendGroup(t *testing.T) {
 	for _, backend := range []string{"docker", "microsandbox"} {
-		for _, gid := range []int{os.Getgid(), 10001} {
+		for _, gid := range []int{1001, 10001} {
 			t.Run(fmt.Sprintf("%s/%d", backend, gid), func(t *testing.T) {
 				root := t.TempDir()
 				stub := `#!/bin/sh

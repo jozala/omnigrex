@@ -6,7 +6,6 @@ import { LoadingFailed } from '../Notice';
 import { type Loaded, latest } from '../useLoaded';
 import { useWrites } from '../writes';
 import { Unreadable } from './NewWorkItem';
-import './starting.css';
 
 type Props = {
   reference: string;
@@ -21,8 +20,10 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
   const [chosen, setChosen] = useState('');
   if (starts.status === 'loading') {
     return (
-      <section aria-labelledby="start">
-        <h2 id="start">Start a Workflow</h2>
+      <section aria-labelledby="start" className="grid min-w-0 gap-3">
+        <h2 id="start" className="text-base font-semibold">
+          Start a Workflow
+        </h2>
         <p role="status">Loading the Workflows…</p>
       </section>
     );
@@ -51,8 +52,10 @@ export function StartWorkflow({ reference, starts, readAgain }: Props) {
   }
 
   return (
-    <section aria-labelledby="start">
-      <h2 id="start">Start a Workflow</h2>
+    <section aria-labelledby="start" className="grid min-w-0 gap-3">
+      <h2 id="start" className="text-base font-semibold">
+        Start a Workflow
+      </h2>
       {starts.status === 'failed' && (
         <LoadingFailed title="The Workflows could not be loaded" reason={starts.reason} again={readAgain} />
       )}

@@ -799,12 +799,16 @@ type ClaimedTurn struct {
 	Session func(context.Context) (session.Record, error)
 }
 
-// BindTurn binds the trusted application hooks of one claimed Turn.
+// BindTurn binds the trusted application hooks of one claimed Turn. The claim is
+// stored by then and wrote nothing to the Work Item, so BindTurn tells the listeners
+// that the Work Item does not wait for a free agent any more, also when it then
+// refuses the claim.
 func (coordinator *Coordinator) BindTurn(claimed ClaimedTurn) (turnexecution.TurnApplication, error) {
 	turn, err := DecodeTurn(claimed.Request.Intent)
 	if err != nil {
 		return nil, err
 	}
+	coordinator.activity.changed(turn.WorkItem, nil)
 	if !turn.requests(claimed.Request.ID) || claimed.Ledger == nil || claimed.Session == nil {
 		return nil, fmt.Errorf("%w: the claimed Turn does not match its request", turnexecution.ErrRuntimeBinding)
 	}

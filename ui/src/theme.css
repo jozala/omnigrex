@@ -1,0 +1,88 @@
+/*
+ * The theme of the design system (docs/contributors/ui-design-system.md). The old stylesheet lies between the base and the
+ * utilities of Tailwind until no page needs it any more: it wins over the reset, and every class of a component over it.
+ */
+@layer theme, base, old, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "./style.css" layer(old);
+@import "./starting/starting.css" layer(old);
+@import "tailwindcss/utilities.css" layer(utilities) source(".");
+/* The old stylesheet has a class of this name, which does something else. */
+@source not inline("table");
+
+/*
+ * The policy allows no font of another origin. The ranges are those of the package. A page loads the first file only for a
+ * character such as "ś", and the second one comes last because it wins where both have a character, such as the space.
+ */
+@font-face {
+  font-family: Inter;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0, U+20, U+A0, U+100-130, U+132-148, U+14A-151, U+154-1C3, U+1C5-254, U+256-27B, U+27E-284, U+286-290,
+    U+292-2A4, U+2A6-2BA, U+2BC-2C5, U+2C7-2CC, U+2CE-2D7, U+2DD-301, U+303-304, U+308-309, U+323, U+1D00, U+1D0D,
+    U+1D1B, U+1D43, U+1D47-1D49, U+1D4D, U+1D4F-1D50, U+1D52, U+1D56-1D58, U+1D5B, U+1D62-1D65, U+1D9C, U+1DA0,
+    U+1DBB, U+1DBF, U+1E00-1E9B, U+1E9D-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20AF, U+20B1-20B5,
+    U+20B8-20BA, U+20BC-20BF, U+2113, U+2C7C, U+2C7F, U+A7FF;
+}
+
+@font-face {
+  font-family: Inter;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range:
+    U+0, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+1D5-1D8, U+1DB-1DC, U+1DE-1DF, U+1FA-1FB, U+22A-22D,
+    U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+300-304, U+308-30A, U+323, U+327, U+1E08-1E09, U+1E2E-1E2F, U+1E4C-1E4F,
+    U+1EA0-1EA1, U+1EA4-1EAD, U+1EB8-1EB9, U+1EBE-1EC7, U+1ECC-1ECD, U+1ED0-1ED9, U+2002, U+2009, U+200B,
+    U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+FEFF;
+}
+
+/* Each colour has a meaning, a value for light, and one for dark. There are no others, so a component cannot name a value. */
+@theme {
+  --font-sans: Inter, system-ui, sans-serif;
+
+  --color-*: initial;
+  --color-background: light-dark(#fcfdfe, #0b1018);
+  --color-foreground: light-dark(#152238, #eef3fa);
+  --color-muted-foreground: light-dark(#55637a, #a2b0c4);
+  --color-card: light-dark(#ffffff, #111925);
+  --color-sidebar: light-dark(#f4f6f9, #0f1520);
+  /* What a person points at or is on. */
+  --color-accent: light-dark(#e6ebf2, #1f2b3d);
+  --color-border: light-dark(#e3e8ef, #253145);
+  /* The border of a control. */
+  --color-input: light-dark(#cfd7e2, #3a4a62);
+  --color-primary: light-dark(#0062bb, #66b4ff);
+  --color-primary-foreground: light-dark(#ffffff, #0b1018);
+  --color-ring: light-dark(#0062bb, #66b4ff);
+  --color-attention: light-dark(#8f5200, #f2b75c);
+  --color-success: light-dark(#17703b, #63d391);
+  --color-destructive: light-dark(#b3261e, #ff9a91);
+  /* What covers the page behind a dialog. */
+  --color-overlay: rgb(0 0 0 / 50%);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  body {
+    background: var(--color-background);
+    color: var(--color-foreground);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  /* The reset gives it half of the colour of the text, which is too little contrast. */
+  ::placeholder {
+    color: var(--color-muted-foreground);
+  }
+}

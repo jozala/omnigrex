@@ -23,6 +23,7 @@ import (
 )
 
 func TestNeverStartedRuntimeRecoveryCompletesWithRealDocker(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DOCKER_HOST") != "" {
 		t.Fatal("never-started runtime fixtures require local Docker with DOCKER_HOST unset")
 	}
@@ -169,7 +170,7 @@ func TestNeverStartedRuntimeRecoveryCompletesWithRealDocker(t *testing.T) {
 				}
 			}}
 			worker, err := turnexecution.NewStopWorker(jobs, cleaner, fakeWorkspaceDiscarder{captureErr: execution.ErrUnknownEffect, captures: &captures}, turnexecution.StopWorkerConfig{
-				ClaimOwner: "never-started-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 100 * time.Millisecond,
+				ClaimOwner: "never-started-stop", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 			})
 			if err != nil {
@@ -200,6 +201,7 @@ WHERE turn.id = $1 AND turn.execution_epoch = $2`, lease.ID, lease.ExecutionEpoc
 }
 
 func TestRecoveredNeverStartedProofRejectsConflictingEvidence(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)

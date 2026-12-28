@@ -32,7 +32,7 @@ Task instructions stay in the user, repository-owner, operator, and contributor 
 | Page | What it covers |
 | --- | --- |
 | [The conversation of a Work Item](work-item-conversation.md) | What Omnigrex records, Reviews, and mirroring to the Linked Issue |
-| [What the Omnigrex UI shows](omnigrex-ui.md) | The pages, the inbox, costs, and live updates |
+| [What the Omnigrex UI shows](omnigrex-ui.md) | The pages, Home and its inbox, costs, and live updates |
 | [Acting in Omnigrex itself](acting-in-omnigrex.md) | What people can do in the UI, and when Omnigrex refuses it |
 | [Started Work Items](started-work-items.md) | Work Items that a Dispatcher starts, their events, and Pinned plans |
 

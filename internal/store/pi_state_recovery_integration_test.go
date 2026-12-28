@@ -25,6 +25,7 @@ import (
 // pi_gate_coordinator_integration_test.go). The source Turn's business
 // outcome is not asserted here; only retained state is.
 func TestPiProtectedStateRecovery(t *testing.T) {
+	parallelOnMicrosandbox(t)
 	f := newPiWorkflowFixture(t, "")
 	turn := f.submit(t, "developer", "INITIAL_DEVELOPMENT")
 	participant, err := f.database.GetAgentParticipant(f.ctx, turn.participant.ID)

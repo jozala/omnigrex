@@ -16,6 +16,7 @@ import (
 )
 
 func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmentUntouched(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 61)
 	neighbor := seedAgentSession(t, pool, 62)
@@ -23,7 +24,7 @@ func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmen
 	defer cancel()
 
 	observedAt := time.Now().UTC()
-	retainUntil := observedAt.Add(500 * time.Millisecond)
+	retainUntil := observedAt.Add(time.Hour)
 	scheduleRetention(t, databases[0], ctx, fixture.owner, "worker-deadline-retention", retainUntil)
 	cleaner := &integrationRetentionCleaner{}
 	worker := newIntegrationRetentionWorker(t, databases[0], cleaner, "deadline-worker")
@@ -35,7 +36,7 @@ func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmen
 	if len(cleaner.callsSnapshot()) != 0 {
 		t.Fatalf("cleanup before deadline = %#v", cleaner.callsSnapshot())
 	}
-	time.Sleep(time.Until(retainUntil) + 100*time.Millisecond)
+	passTime(t, pool, ctx, time.Hour)
 	processed, err = worker.ProcessNext(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessNext() after deadline = (%t, %v), want collection", processed, err)
@@ -65,6 +66,7 @@ func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmen
 }
 
 func TestParticipantRetentionWorkerTerminallyFailsNonCanonicalTargets(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSessionWithRuntimeStatePaths(t, pool, 66, "legacy/assignment-state", "legacy/session-state")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -110,6 +112,7 @@ JOIN job_attempts AS attempt ON attempt.job_id = job.id
 }
 
 func TestParticipantRetentionWorkerTerminallyFailsDurablyInvalidTargets(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*testing.T, context.Context, *pgxpool.Pool, agentFixture, string, string)
@@ -185,6 +188,7 @@ WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(
 }
 
 func TestParticipantRetentionWorkerRetriesPartialCleanupIdempotentlyAcrossLeaseAttempts(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 63)
 	secondAssignmentID, secondSessionID := addOwnerParticipant(t, pool, fixture, 63)
@@ -219,7 +223,7 @@ func TestParticipantRetentionWorkerRetriesPartialCleanupIdempotentlyAcrossLeaseA
 		t.Fatalf("partial durable state = Job %s, generation %s, deleted (%v, %v)", jobStatus, generationStatus, firstDeletedAt, secondDeletedAt)
 	}
 
-	time.Sleep(5 * time.Millisecond)
+	passTime(t, pool, ctx, 5*time.Millisecond)
 	secondWorker := newIntegrationRetentionWorker(t, databases[1], cleaner, "partial-worker-two")
 	processed, err = secondWorker.ProcessNext(ctx)
 	if err != nil || !processed {
@@ -257,6 +261,7 @@ SELECT (SELECT count(*) FROM job_attempts AS attempt JOIN jobs AS job ON job.id 
 }
 
 func TestParticipantRetentionWorkerContinuesAuthorizedCollectionAfterExhaustion(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 64)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -272,7 +277,7 @@ func TestParticipantRetentionWorkerContinuesAuthorizedCollectionAfterExhaustion(
 		if !processed || !errors.Is(err, cleanupFailure) {
 			t.Fatalf("ProcessNext() attempt %d = (%t, %v)", attempt, processed, err)
 		}
-		time.Sleep(5 * time.Millisecond)
+		passTime(t, pool, ctx, 5*time.Millisecond)
 	}
 	processed, err := worker.ProcessNext(ctx)
 	if err != nil || !processed {
@@ -305,6 +310,7 @@ func TestParticipantRetentionWorkerContinuesAuthorizedCollectionAfterExhaustion(
 }
 
 func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 65)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -320,9 +326,9 @@ func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t
 		if !processed || !errors.Is(err, cleanupFailure) {
 			t.Fatalf("cleanup attempt %d = (%t, %v)", attempt, processed, err)
 		}
-		time.Sleep(2 * time.Millisecond)
+		passTime(t, pool, ctx, 2*time.Millisecond)
 	}
-	crashed, claimed, err := databases[0].ParticipantCollections().ClaimCollection(ctx, "crashed-final-attempt", 50*time.Millisecond)
+	crashed, claimed, err := databases[0].ParticipantCollections().ClaimCollection(ctx, "crashed-final-attempt", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("claim final attempt = (%v, %t, %v)", crashed, claimed, err)
 	}
@@ -336,12 +342,12 @@ func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t
 	if len(authorized) == 0 {
 		t.Fatal("final attempt had no authorized cleanup targets")
 	}
-	time.Sleep(75 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	replacement := newIntegrationRetentionWorker(t, databases[0], cleaner, "final-crash-replacement")
 	if processed, err := replacement.ProcessNext(ctx); err != nil || processed {
 		t.Fatalf("expired final-attempt reclaim = (%t, %v), want delayed continuation", processed, err)
 	}
-	time.Sleep(irrevocableRetryWait)
+	passTime(t, pool, ctx, irrevocableRetryWait)
 	if processed, err := replacement.ProcessNext(ctx); err != nil || !processed {
 		t.Fatalf("post-crash continuation = (%t, %v)", processed, err)
 	}
@@ -367,7 +373,7 @@ WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(&generationStatus, &jobS
 func newIntegrationRetentionWorker(t *testing.T, database *store.Store, cleaner *integrationRetentionCleaner, owner string) *retention.Worker {
 	t.Helper()
 	worker, err := retention.NewWorker(database.ParticipantCollections(), cleaner, retention.WorkerConfig{
-		ClaimOwner: owner, LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
+		ClaimOwner: owner, LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Microsecond,
 	})
 	if err != nil {
@@ -388,6 +394,8 @@ type integrationRetentionCleaner struct {
 	alwaysErr error
 }
 
+// irrevocableRetryWait is a little longer than the pause of one second before a collection
+// that nothing may cancel any longer continues.
 const irrevocableRetryWait = 1100 * time.Millisecond
 
 func (cleaner *integrationRetentionCleaner) CollectParticipant(_ context.Context, assignmentID string) error {

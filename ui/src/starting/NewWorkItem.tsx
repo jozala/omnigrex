@@ -7,7 +7,6 @@ import { notBlank } from '../notBlank';
 import { useLoaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { useWrites } from '../writes';
-import './starting.css';
 
 const empty = { repository: '', title: '', description: '', workflow: '', mirror: false };
 
@@ -131,7 +130,7 @@ export function NewWorkItem() {
           {decision?.status === 'failed' && (
             <p>
               The Work Item may have been created all the same. Sending the same again creates no second one. Before you
-              send something else, look for it in the overview, among the Work Items that are{' '}
+              send something else, look for it on Home, among the Work Items that are{' '}
               <a href="/?state=not_started" target="_blank" rel="noopener">
                 not started
               </a>{' '}

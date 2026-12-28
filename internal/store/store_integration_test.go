@@ -34,6 +34,7 @@ func builtinStoreConfig(t *testing.T) store.Config {
 }
 
 func TestRunExecutesMigrationsExactlyOnceUnderConcurrentCalls(t *testing.T) {
+	t.Parallel()
 	postgres := startIsolatedPostgres(t)
 	pool := openPool(t, postgres.databaseURL(true))
 	const callers = 8
@@ -97,6 +98,7 @@ func TestRunExecutesMigrationsExactlyOnceUnderConcurrentCalls(t *testing.T) {
 }
 
 func TestOpenUsesPasswordSecretAndReturnsReadyStore(t *testing.T) {
+	t.Parallel()
 	postgres := startIsolatedPostgres(t)
 	passwordFile := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(passwordFile, []byte(postgresPassword+"\n"), 0o600); err != nil {
@@ -135,6 +137,7 @@ func bundledMigrationCount(t *testing.T) int {
 }
 
 func TestOpenReadOnlyDoesNotApplyMigrations(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	passwordFile := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(passwordFile, []byte(postgresPassword+"\n"), 0o600); err != nil {
@@ -161,6 +164,7 @@ func TestOpenReadOnlyDoesNotApplyMigrations(t *testing.T) {
 }
 
 func TestOpenReadOnlyChecksCurrentMigrationHistory(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	passwordFile := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(passwordFile, []byte(postgresPassword+"\n"), 0o600); err != nil {

@@ -49,6 +49,7 @@ func collaborationState(t *testing.T, pool *pgxpool.Pool, owner string) collabor
 }
 
 func TestRequestRejectionGatewayConversationAndCorrection(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -208,6 +209,7 @@ func startQuestionRequest(t *testing.T, database *store.Store, ctx context.Conte
 }
 
 func TestClarificationRenderPreflightDoesNotClaimQuestionIdentities(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx := t.Context()

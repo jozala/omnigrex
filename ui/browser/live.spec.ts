@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { answer, expect, type Schemas } from './api';
+import { answer, decides, expect, type Schemas } from './api';
 import { readsOf, test } from './events';
 
 // M9 slice U6 "Live activity" (UI-Q23, Q36, Q42, Q45; decisions 0039 and 0111; M9 plan section 2.3).
@@ -67,6 +67,16 @@ const showsPage = (
   actions: Schemas['Action'][] = [close, polish],
 ) => answer(page, { pages: [pageOf(item, timeline)], actions: { [item.reference]: { actions } } });
 
+/** Answers with W-3, which has title, for its page and for the list of Home that api has, and leaves the other list empty. */
+const showsIn = (page: Page, api: string, title: string) => {
+  const item = { ...farewell, title };
+  return answer(page, {
+    workItems: api === '/api/work-items' ? [item] : [],
+    inbox: api === '/api/inbox' ? [{ work_item: item, needed: [round] }] : [],
+    pages: [pageOf(item)],
+  });
+};
+
 const works = (more: Partial<Schemas['RunningTurn']> = {}): Schemas['RunningTurn'] => ({
   work_item: 'W-3',
   stage: 'develop',
@@ -94,7 +104,7 @@ const tabIs = (page: Page, state: 'hidden' | 'visible') =>
   }, state);
 
 for (const { place, path, shown } of [
-  { place: 'the row of the overview', path: '/', shown: (page: Page) => row(page, 'W-3') },
+  { place: 'the row of Home', path: '/', shown: (page: Page) => row(page, 'W-3') },
   { place: 'the page of the Work Item', path: '/work-items/W-3', shown: main },
 ]) {
   test(`running-tool-shown-live in ${place}`, async ({ page, events }) => {
@@ -146,14 +156,16 @@ test('running-tool-shown-live fits a phone', async ({ page, events }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('state-change-updates-open-page in the overview', async ({ page, events }) => {
+test('state-change-updates-open-page among what runs on Home', async ({ page, events }) => {
   await answer(page, { workItems: [farewell] });
   await page.goto('/');
   await expect(row(page, 'W-3')).toContainText('develop');
   const same = await marks(page);
-  await answer(page, { workItems: [{ ...waits, title: 'Add a goodbye', active_stage: 'review' }, docs] });
+  const running: Schemas['WorkItem'] = { ...docs, state: 'running' };
+  // Somebody answered its question, and its agent did not go on yet.
+  await answer(page, { workItems: [{ ...waits, title: 'Add a goodbye', active_stage: 'review' }, running] });
   events.changed('W-3', 'W-2');
-  await expect(row(page, 'W-3')).toContainText('Waiting for input');
+  await expect(row(page, 'W-3')).toContainText('Question answered');
   await expect(row(page, 'W-3')).toContainText('Add a goodbye');
   await expect(row(page, 'W-3')).toContainText('review');
   await expect(row(page, 'W-2')).toBeVisible();
@@ -161,7 +173,7 @@ test('state-change-updates-open-page in the overview', async ({ page, events }) 
 });
 
 for (const width of [1280, 390]) {
-  test(`state-change-updates-open-page in the inbox, ${width} wide`, async ({ page, events }) => {
+  test(`state-change-updates-open-page under "Needs you", ${width} wide`, async ({ page, events }) => {
     await page.setViewportSize({ width, height: 844 });
     const entry: Schemas['InboxEntry'] = { work_item: waits, needed: [round] };
     const noted: Schemas['InboxEntry'] = {
@@ -173,7 +185,7 @@ for (const width of [1280, 390]) {
       needed: [{ kind: 'human_handoff', at, author: developer, attempt: 1, text: 'The licence needs a decision.' }],
     };
     await answer(page, { inbox: [entry, noted] });
-    await page.goto('/inbox');
+    await page.goto('/');
     await expect(page.getByText('Which tone?')).toBeVisible();
     const same = await marks(page);
     // The focus stays where a person has it, when another entry goes.
@@ -212,7 +224,7 @@ test('state-change-updates-open-page on the page of the Work Item', async ({ pag
   const reopen: Schemas['Action'] = { kind: 'reopen', admissible: true, key: 'reopen-1' };
   await showsPage(page, ended, [{ ...round, open: undefined }, answered, said('Not needed now.')], [reopen]);
   events.changed('W-3');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('W-3 Add a goodbye');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Add a goodbye');
   await expect(page.getByRole('article').filter({ hasText: 'farewell.txt' })).toBeVisible();
   await expect(page.getByText('Not needed now.')).toBeVisible();
   // What a person can do follows, too: somebody else answered the round and closed the Work Item.
@@ -267,7 +279,7 @@ test('an update does not go to the place of the address again', async ({ page, e
   await page.evaluate(() => window.scrollTo(0, 0));
   await showsPage(page, { ...waits, title: 'Add a goodbye' }, [...long, round], [close]);
   events.changed('W-3');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('W-3 Add a goodbye');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Add a goodbye');
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
@@ -286,7 +298,7 @@ test('an update leaves an open question open', async ({ page, events }) => {
   await expect(dialog).toBeVisible();
 });
 
-test('an update keeps the filters of the overview', async ({ page, events }) => {
+test('an update keeps the filters of Home', async ({ page, events }) => {
   await answer(page, { workItems: [farewell, docs] });
   await page.goto('/');
   await page.getByLabel('Repository').selectOption('acme/gadgets');
@@ -299,17 +311,12 @@ test('an update keeps the filters of the overview', async ({ page, events }) => 
 
 for (const { place, path, api, most } of [
   // It adds up every model call, so it is read at most every few seconds.
-  { place: 'the overview', path: '/', api: '/api/work-items', most: 5 },
-  { place: 'the inbox', path: '/inbox', api: '/api/inbox', most: 9 },
+  { place: 'what runs', path: '/', api: '/api/work-items', most: 5 },
+  { place: 'what needs a person', path: '/', api: '/api/inbox', most: 5 },
   { place: 'the page of a Work Item', path: '/work-items/W-3', api: pagePath, most: 9 },
 ]) {
   test(`many events are few reads of ${place}`, async ({ page, events }) => {
-    const shows = (title: string) =>
-      answer(page, {
-        workItems: [{ ...farewell, title }],
-        inbox: [{ work_item: { ...farewell, title }, needed: [round] }],
-        pages: [pageOf({ ...farewell, title })],
-      });
+    const shows = (title: string) => showsIn(page, api, title);
     await shows('Add a farewell');
     const reads = readsOf(page);
     await page.goto(path);
@@ -366,7 +373,8 @@ test('a page reads nothing when another Work Item changes', async ({ page, event
   await reads.forget();
   events.changed('W-2');
   await page.waitForTimeout(3000);
-  expect(reads.all()).toEqual([]);
+  // The navigation counts all that wait.
+  expect(reads.all().filter((path) => path !== '/api/inbox')).toEqual([]);
 });
 
 test('what a person can do is read again only after what can change it', async ({ page, events }) => {
@@ -446,15 +454,12 @@ test('what a person can do is read again once the change can be merged, and once
 });
 
 for (const { place, path, api } of [
-  { place: 'the overview', path: '/', api: '/api/work-items' },
-  { place: 'the inbox', path: '/inbox', api: '/api/inbox' },
+  { place: 'what runs', path: '/', api: '/api/work-items' },
+  { place: 'what needs a person', path: '/', api: '/api/inbox' },
   { place: 'the page of a Work Item', path: '/work-items/W-3', api: actionsPath },
 ]) {
   test(`a hidden tab leaves ${place} alone, and reads it once when it is shown again`, async ({ page, events }) => {
-    const shows = (title: string) => {
-      const item = { ...farewell, title };
-      return answer(page, { workItems: [item], inbox: [{ work_item: item, needed: [round] }], pages: [pageOf(item)] });
-    };
+    const shows = (title: string) => showsIn(page, api, title);
     await shows('Add a farewell');
     const reads = readsOf(page);
     await page.goto(path);
@@ -478,17 +483,71 @@ for (const { place, path, api } of [
   });
 }
 
-for (const { place, path } of [
-  { place: 'the overview', path: '/' },
-  { place: 'the inbox', path: '/inbox' },
-  { place: 'the page of a Work Item', path: '/work-items/W-3' },
+// A laptop that wakes up shows the tab before its network is there.
+test('what a person can do is read once the page could be read again after the tab was shown', async ({
+  page,
+  events,
+}) => {
+  await showsPage(page, farewell, [], [close]);
+  const reads = readsOf(page);
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  // The answer to the read at the opening of the stream would come after the tab is shown.
+  await reads.forget();
+  await tabIs(page, 'hidden');
+  await expect.poll(events.open).toBe(0);
+
+  await showsPage(page, farewell, [], [close, polish]);
+  let away = true;
+  await page.route('**/api/work-items/**', (route) =>
+    away ? route.fulfill({ status: 500, json: { error: 'It could not be read.' } }) : route.fallback(),
+  );
+  const asked = events.asked();
+  await tabIs(page, 'visible');
+  // Once for the tab, and again after the read that failed.
+  await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked + 1);
+  away = false;
+  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('what a person can do is read once the page could be read again after a write', async ({ page, events }) => {
+  await showsPage(page, farewell, [], [close]);
+  const reads = readsOf(page);
+  let away = false;
+  await decides(page, 'W-3/comments', async () => {
+    away = true;
+    await showsPage(page, farewell, [said('Hello.')], [close, polish]);
+    await page.route('**/api/work-items/W-3{,/actions,/workflows}', (route) =>
+      away ? route.fulfill({ status: 500, json: { error: 'It could not be read.' } }) : route.fallback(),
+    );
+    return { accepted: true, by: ann };
+  });
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  await reads.forget();
+
+  await comment(page).fill('Hello.');
+  const asked = events.asked();
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(page.getByRole('heading', { name: 'The page may be out of date' })).toBeVisible();
+  await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked);
+  expect(reads.of(actionsPath)).toBe(0);
+  away = false;
+  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+for (const { place, path, api } of [
+  { place: 'what runs', path: '/', api: '/api/work-items' },
+  { place: 'what needs a person', path: '/', api: '/api/inbox' },
+  { place: 'the page of a Work Item', path: '/work-items/W-3', api: pagePath },
 ]) {
   test(`${place} misses nothing when the stream breaks`, async ({ page, events }) => {
     test.setTimeout(60_000);
-    const shows = (title: string) => {
-      const item = { ...farewell, title };
-      return answer(page, { workItems: [item], inbox: [{ work_item: item, needed: [round] }], pages: [pageOf(item)] });
-    };
+    const shows = (title: string) => showsIn(page, api, title);
     await shows('Add a farewell');
     events.runs(works({ tool: { name: 'bash', status: 'running' } }));
     await page.goto(path);

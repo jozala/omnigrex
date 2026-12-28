@@ -84,7 +84,7 @@ run = [
 description = "Run Docker-backed integration tests"
 depends = ["pi-image"]
 run = [
-  "sh scripts/go-test.sh -p 1 -parallel 8 -race -tags=integration -timeout 30m ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./cmd/omnigrex",
+  "sh scripts/go-test.sh -p 1 -race -tags=integration -timeout 30m ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./cmd/omnigrex",
   "sh scripts/test-postgres-scenarios.sh",
 ]
 
@@ -102,7 +102,7 @@ shell = "bash -ec"
 run = '''
 : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the /dev/kvm group of the Docker host}"
 docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/microsandbox-golden-fixture:step08 .
-docker build --file Dockerfile.microsandbox --target qualification --tag omnigrex/microsandbox-qualification:step08 .
+sh scripts/build-microsandbox-image.sh qualification omnigrex/microsandbox-qualification:step08
 set -o pipefail
 docker image save omnigrex/microsandbox-golden-fixture:step08 | docker run --rm -i \
   --label io.omnigrex.qualification=microsandbox-step08 \
@@ -177,7 +177,7 @@ shell = "bash -ec"
 depends = ["pi-diagnostic-image"]
 run = '''
 : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the /dev/kvm group of the Docker host}"
-docker build --file Dockerfile.microsandbox --target pi-qualification --tag omnigrex/pi-qualification:step09 .
+sh scripts/build-microsandbox-image.sh pi-qualification omnigrex/pi-qualification:step09
 set -o pipefail
 docker image save omnigrex/pi-diagnostic:step09 | docker run --rm -i \
   --label io.omnigrex.qualification=pi-step09 \
@@ -208,14 +208,23 @@ mise run test-pi-deployment
 
 [tasks.test-microsandbox]
 description = "Run the same release gates plus nested-container qualification on Linux/KVM"
+# Three groups run side by side. A failure doesn't stop the other groups, because a stopped cleanup could leave a deployment running.
+run = "mise run --continue-on-error test-microsandbox-integration ::: test-microsandbox-adapter-and-deployment ::: test-microsandbox-workflow-and-upgrade"
+
+[tasks.test-microsandbox-adapter-and-deployment]
+hide = true
 run = '''
-mise run test-microsandbox-integration
 mise run test-pi-microsandbox-integration
-OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap)$' mise run test-pi-microsandbox-workflow
-mise run test-pi-microsandbox-recovery
+mise run test-pi-microsandbox-deployment
+'''
+
+# The two upgrade gates build the same image name, so they stay in one group.
+[tasks.test-microsandbox-workflow-and-upgrade]
+hide = true
+run = '''
+OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' mise run test-pi-microsandbox-workflow
 OMNIGREX_PI_UPGRADE_MODE=bundle mise run test-pi-microsandbox-upgrade
 OMNIGREX_PI_BACKEND=microsandbox sh scripts/test-pi-bundle-requalification.sh
-mise run test-pi-microsandbox-deployment
 '''
 
 [tasks.test-pi-deployment]

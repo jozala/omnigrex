@@ -2,7 +2,7 @@
 
 [User guide](README.md) · [Documentation hub](../README.md)
 
-This page leads you from an empty overview to a merged change.
+This page leads you from an empty Home page to a merged change.
 You do everything in the Omnigrex UI, except the merge, which you do on GitHub.
 To work through a GitHub Issue instead, read [the same way through an Issue](#the-same-way-through-a-github-issue).
 
@@ -17,7 +17,7 @@ A repository with a Workflow of its own can have other Stages.
 
 ## 1. Create the Work Item
 
-1. Open the overview, the first page of the UI, and choose **New Work Item**.
+1. Open the UI, and choose **New Work Item** in the navigation.
 2. Choose the **Repository**.
 3. Write a **Title** and a **Description**.
 4. Choose the **Workflow** `development`, so that the work starts at once.
@@ -47,7 +47,7 @@ Follow the link, and choose the Workflow under **Start a Workflow** once the rea
 
 ## 2. Follow the work
 
-The facts at the top say how far the work is.
+The top of the page says how far the work is, and "Nothing needs you now." while it goes on without you.
 The page updates by itself.
 
 | State | Stage | What happens |
@@ -59,13 +59,13 @@ The page updates by itself.
 | Running | `review_fix` | The Developer works on what the Reviewer or a person asked for |
 
 The **Timeline** further down tells everything that people and agents said and did.
-You do not have to watch: when somebody is needed, the Work Item appears in the **Inbox**.
+You do not have to watch: when somebody is needed, the Work Item appears on **Home** under **Needs you**.
 
 ## 3. Answer a question
 
 An agent that needs a decision asks, and the state becomes **Waiting for input**.
 
-1. Open the Work Item from the **Inbox**, or follow **Answer R1** at the top of its page.
+1. Choose **Answer** at the Work Item on **Home**, or follow **Answer R1** at the top of its page.
 2. Choose an option for each question, or write your own answer.
    An option that the agent recommends is marked, and nothing is chosen for you.
 3. Choose **Send answers**.
@@ -90,7 +90,7 @@ The work goes on where it stopped.
 
 ## 5. Look at the result
 
-When the Reviewer approved the change, the state becomes **Completed**, and the Work Item is in the inbox because it now waits for you.
+When the Reviewer approved the change, the state becomes **Completed**, and Home lists the Work Item under **Needs you** because it now waits for you.
 Its page says what is next: a person merges the Pull Request on GitHub, and Omnigrex then closes the Work Item.
 
 1. Follow the link of the **Change Proposal** to read the Pull Request on GitHub.
@@ -106,7 +106,7 @@ If the form says that a request for changes starts nothing either, your reposito
 
 Merge the Pull Request on GitHub, as you merge any other.
 If GitHub asks for an approval first, a person gives it on GitHub: **Approve** in the UI is only a comment there.
-A few moments later the Work Item is **Closed** and gone from the inbox.
+A few moments later the Work Item is **Closed** and no longer under **Needs you**.
 You have delivered your first Work Item.
 
 If it is not closed after a few minutes, choose **Close** on its page; see [After a merge](workflow-and-labels.md#after-a-merge).

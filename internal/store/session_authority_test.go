@@ -21,6 +21,7 @@ func sessionAuthorityLease() (AgentTurnLease, execution.Key) {
 }
 
 func TestAgentTurnSessionExposesOnlyCredentialFreeAuthority(t *testing.T) {
+	t.Parallel()
 	lease, key := sessionAuthorityLease()
 	turn, err := (&Store{}).AgentTurnSession(lease, key)
 	if err != nil {
@@ -37,6 +38,7 @@ func TestAgentTurnSessionExposesOnlyCredentialFreeAuthority(t *testing.T) {
 }
 
 func TestAgentTurnSessionRejectsLeaseOutsideExecutionIdentity(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*AgentTurnLease, *execution.Key){
 		"other Turn":             func(_ *AgentTurnLease, key *execution.Key) { key.AgentTurnID = "other" },
 		"other Session":          func(_ *AgentTurnLease, key *execution.Key) { key.AgentSessionID = "other" },
@@ -59,6 +61,7 @@ func TestAgentTurnSessionRejectsLeaseOutsideExecutionIdentity(t *testing.T) {
 }
 
 func TestAgentTurnSessionClassifiesFenceLossWithoutChangingIt(t *testing.T) {
+	t.Parallel()
 	// Malformed lease material loses the fence before any database access.
 	lease, key := sessionAuthorityLease()
 	turn, err := (&Store{}).AgentTurnSession(lease, key)
@@ -83,6 +86,7 @@ func TestAgentTurnSessionClassifiesFenceLossWithoutChangingIt(t *testing.T) {
 }
 
 func TestHumanPromptLeaseClassifiesExactAdmissionLoss(t *testing.T) {
+	t.Parallel()
 	lease := &boundHumanPromptLease{store: &Store{}, lease: HumanPromptLease{AgentSessionID: "not-a-uuid", Token: "token-secret"}}
 	for name, operation := range map[string]func() error{
 		"heartbeat": func() error { return lease.Heartbeat(t.Context(), 1) },
@@ -101,6 +105,7 @@ func TestHumanPromptLeaseClassifiesExactAdmissionLoss(t *testing.T) {
 }
 
 func TestSessionRecordProjectsCoordinationState(t *testing.T) {
+	t.Parallel()
 	for status, want := range map[AgentSessionStatus]session.Status{AgentSessionCreating: session.StatusCreating, AgentSessionActive: session.StatusActive, AgentSessionRetained: session.StatusRetained} {
 		if got := (AgentSession{Status: status}).SessionRecord().Status; got != want {
 			t.Errorf("Status %s projected as %s", status, got)

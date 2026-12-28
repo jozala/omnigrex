@@ -118,7 +118,7 @@ func runExhaustionConformance(t *testing.T, newHarness platformHarnessFactory) {
 		request := platformRequest(session, "request-"+uuid.NewString(), "expiring")
 		submitPlatform(t, session, request)
 		publishPlatform(t, claimPlatform(t, harness, "worker-"+uuid.NewString()[:8], 8))
-		const lease = 200 * time.Millisecond
+		const lease = time.Minute
 		deadline := time.Now().Add(30 * time.Second)
 		for {
 			if time.Now().After(deadline) {
@@ -134,7 +134,7 @@ func runExhaustionConformance(t *testing.T, newHarness platformHarnessFactory) {
 			}
 			// A claim reclaims the expired lease of the attempt before.
 			claimDelivery(t, harness, conformanceRoute, "dying-consumer", lease)
-			time.Sleep(lease + 50*time.Millisecond)
+			harness.PassTime(t, lease)
 		}
 	})
 }
@@ -229,6 +229,7 @@ func runExhaustionRetryConformance(t *testing.T, newHarness platformHarnessFacto
 }
 
 func TestMemoryExhaustionConformance(t *testing.T) {
+	t.Parallel()
 	runExhaustionConformance(t, newMemoryPlatformHarness)
 	t.Run("publication retries", func(t *testing.T) { runExhaustionRetryConformance(t, newMemoryPlatformHarness) })
 }

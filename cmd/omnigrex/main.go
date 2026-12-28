@@ -857,18 +857,27 @@ func serviceError(err error) error {
 	return err
 }
 
+// healthcheckClient waits longer than the readiness handler may take with the
+// configured timeout, so that it receives the handler's own answer.
+func healthcheckClient(configuredTimeout string) (*http.Client, error) {
+	readinessTimeout, err := config.LoadReadinessTimeout(configuredTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Timeout: readinessTimeout + config.HealthcheckResponseAllowance}, nil
+}
+
 func healthcheck() int {
 	url := os.Getenv("OMNIGREX_HEALTHCHECK_URL")
 	if url == "" {
 		url = "http://127.0.0.1:8080/healthz"
 	}
 
-	readinessTimeout, err := config.LoadReadinessTimeout(os.Getenv("OMNIGREX_READINESS_TIMEOUT"))
+	client, err := healthcheckClient(os.Getenv("OMNIGREX_READINESS_TIMEOUT"))
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	client := &http.Client{Timeout: readinessTimeout + config.HealthcheckResponseAllowance}
 	response, err := client.Get(url)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)

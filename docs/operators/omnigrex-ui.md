@@ -238,7 +238,7 @@ It signs everybody out, so the others sign in again.
 A page that the removed person has open may go on naming the Work Items that change, until its connection breaks off; restart Caddy, too, to end it at once.
 
 What the person did stays in Omnigrex under their name.
-Omnigrex knows a person by the user name, here `ann`: you can change `displayname` and `email`, but with another user name they are somebody new for the inbox filter "Only Work Items involving me".
+Omnigrex knows a person by the user name, here `ann`: you can change `displayname` and `email`, but with another user name they are somebody new for the filter "Only involving me" on Home.
 
 ### What was tested
 
@@ -315,7 +315,8 @@ Only `POST /webhooks/github` on port 8080 has to be public.
 ## Check it
 
 1. Run [doctor](health-and-diagnostics.md#repository-preflight).
-2. Open the address, sign in, and look for "Signed in as" with your name at the top.
+2. Open the address, sign in, and look for your name at the end of the navigation.
+   On a phone, open **Menu** first.
 3. Make sure that nobody gets in without signing in, also with a forged header.
    The answer has to be 401, or 302 to the sign-in, and never 200:
 

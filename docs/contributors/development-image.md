@@ -63,8 +63,16 @@ This qualifies native scratch, not permission fidelity of retained mounts; see [
 ## Qualify an exact published digest
 
 CI publishes `ghcr.io/jozala/omnigrex/development:sha-<commit>` and records the exact digest/golden base.
-The `development-smoke-microsandbox` job runs actual checkout and Docker integration checks across two fresh environments sharing Participant caches and Pi Session.
-It tests nested Compose networking/volumes/cleanup, concurrent orphan/sentinel containers, the persistence of PID budgets, nested background termination, and real Pi diagnostic MCP initialization.
+The `development-smoke-microsandbox` job starts the image in two fresh microVMs that share Participant caches and a Pi Session, and it uses the native orchestrator image of the same publication.
+It checks what only this environment can show:
+
+- Go modules resolve from the image alone, and then from the Participant's cache alone.
+- Nested Compose networking, volumes, and cleanup work.
+- A step of a nested image build reaches the network, and a container with a memory limit starts after that build.
+- A few race-enabled tests pass that need file modes on the native guest disk, PostgreSQL, or several containers at once within the PID budget.
+- The Pi Session continues in the second microVM, nested background containers end with it, and Pi initializes against the diagnostic MCP server.
+
+It does not run the repository's own suites, which other CI jobs run; see [decision 0120](../decisions/0120-check-only-the-environment-in-the-development-smoke.md).
 Only a successful job emits the digest-pinned `development-environment` artifact for repository promotion.
 After product release readiness also succeeds, the `release-candidate` job reuses this artifact in its qualified deployment guidance summary and `deployment-guidance-RUN-ATTEMPT` Markdown artifact.
 The development YAML is specific to the Omnigrex repository and independently adopted, not an automatic update for every managed repository or part of the product release payload.
@@ -76,6 +84,8 @@ OMNIGREX_DEVELOPMENT_IMAGE=ghcr.io/jozala/omnigrex/development@sha256:<qualified
 OMNIGREX_MICROSANDBOX_KVM_GID=<host-kvm-group> \
 mise run test-development-image-microsandbox
 ```
+
+Set `OMNIGREX_MICROSANDBOX_RUNTIME_IMAGE` to the exact digest of a published native orchestrator to qualify the image with it; otherwise the task builds one from the checkout.
 
 The fixture allocates a 4 GiB VM, 40 GiB root disk, and 6 GiB wrapper with fixture-only diagnostic credentials.
 It does not provide nested KVM; native Microsandbox qualification remains a separate CI-host gate.

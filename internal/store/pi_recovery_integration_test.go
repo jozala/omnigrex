@@ -47,12 +47,14 @@ import (
 // recovered Session is its infrastructure retry of the recovered Turn, a new
 // Turn request of the same activation (Q11).
 func TestPiFailureRecovery(t *testing.T) {
+	parallelOnMicrosandbox(t)
 	for _, mode := range []string{
 		"clarification-restart", "restart-during-creation", "restart-during-prompt", "lost-transport",
 		"runtime-exit-137", "resource-exhaustion", "lease-expiry", "mcp-expiry",
 		"cleanup-failure", "post-publication-cleanup", "interrupted-publication-capture", "lost-terminal-mutation-response", "concurrent-turns", "startup-timeout",
 	} {
 		t.Run(mode, func(t *testing.T) {
+			parallelOnMicrosandbox(t)
 			f := newPiWorkflowFixture(t, mode)
 			switch mode {
 			case "clarification-restart":
@@ -128,7 +130,7 @@ func (f *piWorkflowFixture) testStartupTimeout(t *testing.T) {
 		t.Fatalf("startup timeout lost its authority under the live lease instead of handing off to recovery: %v", err)
 	}
 	var status string
-	if queryErr := f.pool(t).QueryRow(f.ctx, `SELECT status FROM agent_sessions WHERE id = $1`, f.fault.executions[0].key.AgentSessionID).Scan(&status); queryErr != nil || status != string(store.AgentSessionCreating) {
+	if queryErr := f.queries.QueryRow(f.ctx, `SELECT status FROM agent_sessions WHERE id = $1`, f.fault.executions[0].key.AgentSessionID).Scan(&status); queryErr != nil || status != string(store.AgentSessionCreating) {
 		t.Fatalf("Session after the startup timeout = (%q, %v), want CREATING", status, queryErr)
 	}
 	if recovered, err := f.database.ExecutionRecovery().RecoverNextExpired(f.ctx); err != nil || recovered {
@@ -167,7 +169,7 @@ func (f *piWorkflowFixture) testExecutionFault(t *testing.T) {
 		if f.fault.mode == "mcp-expiry" {
 			f.assertTokenRejected(t, f.onlyBearer(t))
 			var mutations int
-			if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1`, turn.turnID).Scan(&mutations); err != nil || mutations != 0 {
+			if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1`, turn.turnID).Scan(&mutations); err != nil || mutations != 0 {
 				t.Fatalf("expired MCP authority admitted mutation: %d %v", mutations, err)
 			}
 		}
@@ -194,7 +196,7 @@ func (f *piWorkflowFixture) testExecutionFault(t *testing.T) {
 	}
 	// Expire every element of the durable authority chain, then detach the old
 	// control plane. The fresh Store/backend must recover only persisted facts.
-	if err := expireCoordinatorExecution(f.ctx, f.pool(t), turn.key()); err != nil {
+	if err := expireCoordinatorExecution(f.ctx, f.queries, turn.key()); err != nil {
 		t.Fatal(err)
 	}
 	if f.fault.mode == "lease-expiry" {
@@ -336,7 +338,7 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 			t.Fatalf("unresolvable publication recovered as %+v, want MutationReconciliationExhausted with its diagnostic", ending)
 		}
 		var publications int
-		if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='publish_changes'`, turn.turnID).Scan(&publications); err != nil || publications != 1 {
+		if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='publish_changes'`, turn.turnID).Scan(&publications); err != nil || publications != 1 {
 			t.Fatalf("interrupted publication was blindly repeated: %d %v", publications, err)
 		}
 		if processed, err := worker.ProcessNext(f.ctx); processed || err != nil {
@@ -364,7 +366,7 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 		t.Fatalf("Reviewer fault not processed: %v", err)
 	}
 	var unknown int
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='submit_review' AND state IN ('UNKNOWN','RECONCILING')`, turn.turnID).Scan(&unknown); err != nil || unknown != 1 || f.github.reviewCalls != 1 {
+	if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='submit_review' AND state IN ('UNKNOWN','RECONCILING')`, turn.turnID).Scan(&unknown); err != nil || unknown != 1 || f.github.reviewCalls != 1 {
 		t.Fatalf("lost review response was repeated or lost: unknown=%d calls=%d %v", unknown, f.github.reviewCalls, err)
 	}
 	f.assertRecoveryBarrier(t, turn)
@@ -372,7 +374,7 @@ func (f *piWorkflowFixture) testMutationFault(t *testing.T) {
 	worker := f.reconcileMutations(t)
 	f.requireRecovered(t, turn)
 	var found int
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='submit_review' AND state='SUCCEEDED'`, turn.turnID).Scan(&found); err != nil || found != 1 {
+	if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name='submit_review' AND state='SUCCEEDED'`, turn.turnID).Scan(&found); err != nil || found != 1 {
 		t.Fatalf("lost review response was not reconciled as found: %d %v", found, err)
 	}
 	if f.github.reviewCalls != 1 {
@@ -424,7 +426,7 @@ func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *turnexecution.Muta
 // fixture's real gateway and its GitHub and clarification groups.
 func (f *piWorkflowFixture) mutationWorker(t *testing.T) *turnexecution.MutationRecoveryWorker {
 	t.Helper()
-	worker, err := turnexecution.NewMutationRecoveryWorker(f.database.MutationReconciliationJobs(f.applications()), f.gateway, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+	worker, err := turnexecution.NewMutationRecoveryWorker(f.database.MutationReconciliationJobs(f.applications()), f.gateway, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +562,7 @@ func (f *piWorkflowFixture) assertRecoveryBarrier(t *testing.T, turn piGateTurn)
 
 func (f *piWorkflowFixture) stopWorker(t *testing.T, cleaner turnexecution.ExactRuntimeCleaner) *turnexecution.StopWorker {
 	t.Helper()
-	worker, err := turnexecution.NewStopWorker(f.database, cleaner, f.workspaces, turnexecution.StopWorkerConfig{ClaimOwner: "fresh-stop-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Microsecond})
+	worker, err := turnexecution.NewStopWorker(f.database, cleaner, f.workspaces, turnexecution.StopWorkerConfig{ClaimOwner: "fresh-stop-worker", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2, IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Microsecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +637,7 @@ func (f *piWorkflowFixture) testPostPublicationCleanupRecovery(t *testing.T) {
 		t.Fatalf("post-publication cleanup fault: processed=%t, %v", processed, err)
 	}
 	var succeeded int
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name IN ('publish_changes','complete_stage') AND state='SUCCEEDED'`, turn.turnID).Scan(&succeeded); err != nil || succeeded != 2 || f.github.openCalls != 1 {
+	if err := f.queries.QueryRow(f.ctx, `SELECT count(*) FROM tool_invocations WHERE agent_turn_id=$1 AND tool_name IN ('publish_changes','complete_stage') AND state='SUCCEEDED'`, turn.turnID).Scan(&succeeded); err != nil || succeeded != 2 || f.github.openCalls != 1 {
 		t.Fatalf("cleanup failed before acknowledged publication/declaration: succeeded=%d opened=%d, %v", succeeded, f.github.openCalls, err)
 	}
 	f.assertRecoveryBarrier(t, turn)

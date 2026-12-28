@@ -277,6 +277,7 @@ type reviewComment struct {
 }
 
 type pullRequest struct {
+	retainedMerge    string
 	headRef, headSHA string
 	baseRef, baseSHA string
 	reviews          []*review

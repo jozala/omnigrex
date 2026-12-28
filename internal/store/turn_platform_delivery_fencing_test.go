@@ -21,9 +21,9 @@ func runConsumedDeliveryFencingConformance(t *testing.T, newHarness platformHarn
 	submitPlatform(t, session, request)
 	publishPlatform(t, claimPlatform(t, harness, "worker-1", 8))
 
-	const lease = 500 * time.Millisecond
+	const lease = time.Minute
 	stale := requireDelivery(t, harness, conformanceRoute, "consumer-1", lease)
-	time.Sleep(3 * lease)
+	harness.PassTime(t, lease)
 	current := awaitDelivery(t, harness, conformanceRoute, "consumer-2")
 	receipt := turnexecution.ConsumptionReceipt{ID: "receipt-" + request.ID}
 	if err := current.Acknowledge(ctx, receipt); err != nil {
@@ -40,5 +40,6 @@ func runConsumedDeliveryFencingConformance(t *testing.T, newHarness platformHarn
 }
 
 func TestMemoryConsumedDeliveryFencingConformance(t *testing.T) {
+	t.Parallel()
 	runConsumedDeliveryFencingConformance(t, newMemoryPlatformHarness)
 }

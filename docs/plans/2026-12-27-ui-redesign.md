@@ -61,12 +61,12 @@ It has three layers, and a page uses the highest one that fits.
 | Component | Shows |
 | --- | --- |
 | `AppShell` | Sidebar with Home and its count, Usage, New Work Item, and the person; a top bar with a menu on a phone |
-| `StateMark` | A state of a Work Item or the outcome of a Stage, always as an icon with words |
+| `StateMark` | A state of a Work Item, always as an icon with words |
+| `OutcomeMark` | The outcome of a Stage, always as an icon with words |
 | `StageStrip` | The Stages so far (RD-8, RD-13) |
 | `NeedsYou` | What a person has to do, as a row on Home and as the panel of a Work Item |
-| `Report` | Markdown of an agent, shortened until a person opens it |
+| `Disclosure` | A name with the beginning of its contents, such as the report of an agent, until a person opens it |
 | `ExternalLink` | A link that leaves Omnigrex, with its icon (RD-10) |
-| `Facts` | Names and values of the side column |
 
 A filled blue button does something, such as "Send answer", and a form has at most one; a white button leads somewhere or does something of less weight.
 A colour never tells something alone, text has a contrast of at least 4.5 to 1 in both modes, and a control on a phone is at least 44 pixels high.
@@ -93,7 +93,8 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
 
 ### 3.3 Page of a Work Item
 
-- **Header**: title, state, one sentence that says what goes on, such as "Waiting for CI on Pull Request #382, 4 min", and the Stage strip.
+- **Header**: title, state, one sentence that says what goes on, such as "Waiting for CI, 4 min", and the Stage strip.
+  It names no Pull Request, because the API does not tell whose checks a Stage waits for: those of the Change Proposal, of the Side Pull Request with a plan, or of the default branch.
   The sentence ends with "Nothing needs you now." while the Work Item is running, whether an agent works or a Stage waits, and while an answered question round waits for its agent (RD-14).
 - **Needs you**, only when a person has to act: the open question round with its form, or the Human Handoff with the whole report, the note, and Resume.
   Its heading says what to do, such as "Answer the developer", "Choose how to go on", or "Merge Pull Request #382".
@@ -138,6 +139,7 @@ Home is at `/` and replaces the overview and the inbox; `/inbox` goes.
 
 A Human Handoff entry repeats the report of the agent in its text.
 The timeline leaves that text out when it ends with the report of the outcome before it, and shows it otherwise, such as for a failure that no agent reported.
+Omnigrex cuts that text after 4,000 characters and ends it with "...", so it may end within the report; it repeats the report then, too, and is left out.
 
 ### 3.4 What a Stage waits for
 
@@ -145,10 +147,13 @@ The timeline leaves that text out when it ends with the report of the outcome be
 
 | Member | Value |
 | --- | --- |
-| `for` | `checks` when the active Stage waits for the checks of the Code Host, `free_agent` when its Agent Turn is queued because all agents are busy |
-| `since` | When the active Stage started |
+| `for` | `checks` when the active Stage waits for checks of the Code Host, `free_agent` when its Agent Turn is queued because all agents are busy |
+| `since` | When the active Stage started, absent when that was not recorded |
 
-It is absent for anything else, also when an agent works, and in a Human Handoff.
+A Stage waits for checks when it is a CI gate (`github_checks`), or when it publishes a plan with `merge` (`repository_publish`), because it then waits for the required checks of its Side Pull Request.
+That holds for the whole Stage, also while it writes the plan or GitHub computes the mergeability.
+A `github_merge` Stage and one that publishes without `merge` have no `stage_waits`.
+`stage_waits` is absent for anything else, also when an agent works, and in a Human Handoff.
 The UI then shows the Stage and what the event stream tells about its agent, as today.
 A Turn that leaves the queue has to be told on the event stream, because the UI reads the Work Item again only then, and an agent can take minutes from there to its first action.
 A Turn that Omnigrex holds back for its next try after a failure of the infrastructure does not wait for a free agent, so it has no `stage_waits`; once its next try is in the queue, it waits like any other.
@@ -171,7 +176,7 @@ A plan revision keeps its own page, in the new layout.
 - The timeline of `GET /api/work-items/{reference}` holds the start and end of every Stage and Attempt with times, so strip, rows, and durations need nothing new.
 - `started_at` is the start of the latest Attempt, and no list tells since when a Stage runs.
 - The state `running` also covers a queued Stage; `OMNIGREX_AGENT_TURN_CONCURRENCY_LIMIT` is 2 by default, and a further Turn stays `QUEUED` in `agent_turns`.
-- `repository.Activation.Checks` tells a Stage that waits for checks from one that runs an agent.
+- `repository.Activation.Checks` tells a Stage that the provider evaluates from one that runs an agent, and only the Stage in the Attempt's Definition tells whether it waits for checks: one that merges the Change Proposal is evaluated, too, but waits for none, and one that publishes a plan waits for them only with `merge`.
 - The event stream knows a running Turn from its prompt on, and claiming a Turn is no write of the ports that `repository.Announcing` watches.
 - `internal/ui/content-security-policy.txt` allows only own origins, so inline `<style>` elements are blocked, and the browser suite runs under this policy.
   Base UI documents a `CSPProvider` that leaves such elements out.

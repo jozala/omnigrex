@@ -42,7 +42,7 @@ if [ -z "$source" ] && [ -z "$target" ]; then
   if [ "${OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE:-selected}" = selected ]; then
     selected_source=1
     source="$(go run ./scripts/pi-bundle image)"
-    docker pull --platform linux/amd64 "$source"
+    sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$source"
   else
     test "$OMNIGREX_PI_UPGRADE_FIXTURE_SOURCE" = candidate
     if [ "${OMNIGREX_PI_UPGRADE_USE_CACHED_FIXTURES:-0}" != 1 ]; then
@@ -89,7 +89,7 @@ fi
 if [ "$backend" = microsandbox ]; then
   : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the approved Docker host KVM group}"
   test "$arch" = amd64
-  docker build --quiet --file Dockerfile.microsandbox --target pi-qualification --tag omnigrex/pi-upgrade-qualification:native .
+  sh scripts/build-microsandbox-image.sh pi-qualification omnigrex/pi-upgrade-qualification:native
   docker create --name "$wrapper" --device /dev/kvm --group-add "$OMNIGREX_MICROSANDBOX_KVM_GID" \
     --memory 4g --memory-swap 4g --cpus 2 --pids-limit 1024 \
     --mount "type=volume,src=$source_volume,dst=/data/source" --mount "type=volume,src=$candidate_volume,dst=/data/candidate" --mount "type=volume,src=$restore_volume,dst=/data/restore" \

@@ -45,6 +45,7 @@ import (
 )
 
 func TestMemoryPreLaunchFinalizationConformance(t *testing.T) {
+	t.Parallel()
 	runPreLaunchFinalizationConformance(t, newMemoryPlatformHarness)
 }
 
@@ -308,6 +309,7 @@ func (preLaunchWorkspace) TerminalCapture(context.Context, execution.Key) (execu
 }
 
 func TestMemoryPreLaunchSubscriptionRecoveryConformance(t *testing.T) {
+	t.Parallel()
 	runPreLaunchSubscriptionRecoveryConformance(t, newMemoryPlatformHarness)
 }
 
@@ -355,10 +357,7 @@ func runPreLaunchSubscriptionRecoveryConformance(t *testing.T, newHarness platfo
 			}
 			request := platformRequest(session, "request-"+uuid.NewString(), "count")
 			acceptance := submitPlatform(t, session, request)
-			lease := time.Minute
-			if tc.expire {
-				lease = 400 * time.Millisecond
-			}
+			const lease = time.Minute
 			turn, claimed := claimWithLease(t, harness, "worker-1", lease, 8)
 			if !claimed || turn.Authority().Key.AgentTurnID != acceptance.AgentTurnID {
 				t.Fatalf("Claim() = (%v, %t), want the submitted Turn %s", turn, claimed, acceptance.AgentTurnID)
@@ -367,7 +366,7 @@ func runPreLaunchSubscriptionRecoveryConformance(t *testing.T, newHarness platfo
 				t.Fatalf("early-prerequisite CloseMutationAdmissionWithPromptEvidence() error = %v", err)
 			}
 			if tc.expire {
-				time.Sleep(3 * lease)
+				harness.PassTime(t, lease)
 				if recovered, err := harness.Expired().RecoverNextExpired(ctx); err != nil || !recovered {
 					t.Fatalf("RecoverNextExpired() = (%t, %v), want the expired Turn fenced into recovery", recovered, err)
 				}
@@ -438,10 +437,14 @@ func runPreLaunchSubscriptionRecoveryConformance(t *testing.T, newHarness platfo
 	})
 }
 
+// unattendedLease outlasts every test, and so does the time to its first heartbeat.
+// A heartbeat while a recovery or retention worker records its finished job makes the worker report a lost lease.
+const unattendedLease = 10 * time.Minute
+
 func newConformanceStopWorker(t *testing.T, harness platformHarness, runtime turnexecution.ExactRuntimeCleaner, workspaces turnexecution.WorkspaceDiscarder) *turnexecution.StopWorker {
 	t.Helper()
 	worker, err := turnexecution.NewStopWorker(harness.StopJobs(), runtime, workspaces, turnexecution.StopWorkerConfig{
-		ClaimOwner: "conformance-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 100 * time.Millisecond,
+		ClaimOwner: "conformance-stop", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 	})
 	if err != nil {

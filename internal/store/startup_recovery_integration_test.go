@@ -18,6 +18,7 @@ import (
 )
 
 func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 101)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -35,7 +36,7 @@ func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) 
 	assertRuntimeDisposition(t, databases[0], ctx, identity, store.AgentTurnRuntimeActive)
 
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,6 +139,7 @@ func TestStartupRecoveryClassifiesAndRecoversExactRuntimeIdentity(t *testing.T) 
 }
 
 func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 105)
@@ -149,7 +151,7 @@ func TestStartupReconcilerFencesLiveDuplicateRuntimeProcessesBeforeCleanup(t *te
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "duplicate-live-runtime", 5*time.Second, 1)
+	lease, err := acquireFixtureAgentTurn(t, database, pool, ctx, job, turn.ControlRevision, "duplicate-live-runtime", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +250,7 @@ WHERE turn.id = $1`, turn.ID).Scan(&admissionOpen, &admissionClosed, &ownerClear
 }
 
 func TestClassifyAgentTurnRuntimeRequiresCompleteLiveAuthorityChain(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -417,6 +420,7 @@ WHERE id = $1`, lease.JobLease.ID)
 }
 
 func TestClassifyAgentTurnRuntimeObservesConcurrentLeaseChangeAtomically(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 130)
@@ -502,6 +506,7 @@ func runtimeIdentityForFixture(fixture agentFixture, turn store.AgentTurn) store
 }
 
 func TestStartupRecoveryExactCallsAreIdempotentAcrossStores(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 4)
 	fixture := seedAgentSession(t, pool, 102)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -511,7 +516,7 @@ func TestStartupRecoveryExactCallsAreIdempotentAcrossStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Second, 1); err != nil {
+	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Minute, 1); err != nil {
 		t.Fatal(err)
 	}
 	expireAgentTurnExecution(t, pool, ctx, job.ID, turn.ID)
@@ -565,6 +570,7 @@ func assertRuntimeDisposition(t *testing.T, database *store.Store, ctx context.C
 }
 
 func TestStartupRecoveryRejectsGenericRunAgentTurnReclaim(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 103)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -574,16 +580,17 @@ func TestStartupRecoveryRejectsGenericRunAgentTurnReclaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := agentTurnExecutionJob(t, pool, ctx, turn)
-	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Second, 1); err != nil {
+	if _, err := acquireFixtureAgentTurn(t, databases[0], pool, ctx, job, turn.ControlRevision, "startup-runtime", time.Minute, 1); err != nil {
 		t.Fatal(err)
 	}
 	expireAgentTurnExecution(t, pool, ctx, job.ID, turn.ID)
-	if job, err := databases[0].ClaimJobKind(ctx, store.AgentTurnQueue, store.RunAgentTurnJobKind, "generic-worker", time.Second); err != nil || job != nil {
+	if job, err := databases[0].ClaimJobKind(ctx, store.AgentTurnQueue, store.RunAgentTurnJobKind, "generic-worker", time.Minute); err != nil || job != nil {
 		t.Fatalf("ClaimJobKind() RUN_AGENT_TURN reclaim = (%#v, %v), want nil", job, err)
 	}
 }
 
 func TestPeriodicExpiredTurnMonitorLeavesLiveOwnerThenRecoversAfterLeaseExpiry(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 104)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

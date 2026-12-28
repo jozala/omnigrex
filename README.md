@@ -24,7 +24,7 @@ When the agents cannot go on, the work waits for you instead of being retried fo
 ## What you get
 
 - **One place to work with agents.**
-  The [Omnigrex UI](docs/users/omnigrex-ui.md) shows all Work Items, an inbox of those that need you, the whole conversation with the agents, and the estimated cost.
+  The [Omnigrex UI](docs/users/omnigrex-ui.md) has a Home page with the Work Items that need you and those that run, the whole conversation with the agents, and the estimated cost.
   If you prefer GitHub, you can [work through Issues](docs/users/first-work-item.md#the-same-way-through-a-github-issue), with labels and `/omnigrex` commands.
 - **GitHub stays the home of your code**, with its Pull Requests, checks, and branch protection.
 - **Your process, not ours.**

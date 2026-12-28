@@ -24,6 +24,7 @@ import (
 )
 
 func TestWorkspaceCaptureLedgerSurvivesStoreReopenWithOneConnection(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	password := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(password, []byte(postgresPassword), 0o600); err != nil {
@@ -99,6 +100,7 @@ func TestWorkspaceCaptureLedgerSurvivesStoreReopenWithOneConnection(t *testing.T
 }
 
 func TestWorkspaceCaptureLedgerKeepsSealedIdentityAfterEntireArtifactLoss(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ref, _ := workspaceLedgerFixture(t, database, pool, 1705)
@@ -131,6 +133,7 @@ func TestWorkspaceCaptureLedgerKeepsSealedIdentityAfterEntireArtifactLoss(t *tes
 }
 
 func TestWorkspaceCaptureLedgerRejectsReinterpretationAndInvalidDurableKeys(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx := context.Background()
@@ -229,6 +232,7 @@ func TestWorkspaceCaptureLedgerRejectsReinterpretationAndInvalidDurableKeys(t *t
 }
 
 func TestWorkspaceCaptureLedgerSerializesCompetingSeals(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ref, _ := workspaceLedgerFixture(t, databases[0], pool, 1703)
 	other := ref
@@ -275,6 +279,7 @@ func TestWorkspaceCaptureLedgerSerializesCompetingSeals(t *testing.T) {
 }
 
 func TestWorkspaceCaptureLedgerRejectsMalformedRequests(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ref, _ := workspaceLedgerFixture(t, databases[0], pool, 1704)
 	for _, edit := range []func(*execution.CaptureRef){
@@ -376,37 +381,85 @@ func workspaceLedgerArchive(t *testing.T, content string) []byte {
 }
 
 // A Turn's heartbeat runs while its publication seals the workspace capture, so
-// both must lock the Participant, the Session, and the Turn in the same order.
-func TestWorkspaceCaptureSealsWhileTheTurnsHeartbeatRuns(t *testing.T) {
-	databases, pool := openPhaseFiveStores(t, 2)
+// both must take their locks in one order, or they deadlock: an operation that
+// waits for one lock holds none of the later ones.
+func TestWorkspaceCaptureLocksInTheOrderOfTheTurnsHeartbeat(t *testing.T) {
+	t.Parallel()
+	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ref, lease := workspaceLedgerFixture(t, databases[0], pool, 1706)
-	ref.SHA256 = strings.Repeat("ab", 32)
-	sealed, heartbeat := make(chan struct{}), make(chan error, 1)
-	go func() {
-		for {
-			if _, err := databases[1].RefreshAgentTurnLease(ctx, lease, time.Minute); err != nil {
-				heartbeat <- err
-				return
-			}
-			select {
-			case <-sealed:
-				heartbeat <- nil
-				return
-			default:
-			}
-		}
-	}()
-	for operation := range 500 {
-		ref.Request.OperationID = fmt.Sprintf("publication-%d", operation)
-		if err := databases[0].SealCapture(ctx, ref); err != nil {
-			t.Errorf("seal %d while heartbeats run: %v", operation, err)
-			break
-		}
+	key := ref.Request.Workspace.Key
+	// Every lock of the heartbeat, in its order. Each query takes one without waiting.
+	locks := []struct {
+		name, query   string
+		argument      any
+		heartbeatOnly bool
+	}{
+		{"job", `SELECT true FROM jobs WHERE id = $1 FOR UPDATE NOWAIT`, lease.JobLease.ID, true},
+		{"job attempt", `SELECT true FROM job_attempts WHERE job_id = $1 FOR UPDATE NOWAIT`, lease.JobLease.ID, true},
+		{"Participant", `SELECT true FROM agent_participants WHERE id = $1 FOR UPDATE NOWAIT`, key.AssignmentID, false},
+		{"Session", `SELECT true FROM agent_sessions WHERE id = $1 FOR UPDATE NOWAIT`, key.AgentSessionID, false},
+		{"Turn", `SELECT true FROM agent_turns WHERE id = $1 FOR UPDATE NOWAIT`, key.AgentTurnID, false},
+		{"slots", `SELECT pg_try_advisory_xact_lock($1)`, store.AgentTurnSlotsLockID, true},
+		{"slot", `SELECT true FROM agent_turn_slots WHERE agent_turn_id = $1 FOR UPDATE NOWAIT`, key.AgentTurnID, true},
 	}
-	close(sealed)
-	if err := <-heartbeat; err != nil {
-		t.Errorf("heartbeat while captures are sealed: %v", err)
+	for name, operation := range map[string]func() error{
+		"seal": func() error { return databases[0].SealCapture(ctx, ref) },
+		"heartbeat": func() error {
+			_, err := databases[0].RefreshAgentTurnLease(ctx, lease, time.Minute)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for index, first := range locks {
+				held, err := pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = held.Rollback(context.Background()) }()
+				take := func(index int) bool {
+					var taken bool
+					err := held.QueryRow(ctx, locks[index].query, locks[index].argument).Scan(&taken)
+					return err == nil && taken
+				}
+				if !take(index) {
+					t.Fatalf("the test cannot take the lock of the %s", first.name)
+				}
+				result := make(chan error, 1)
+				ref.Request.OperationID = fmt.Sprintf("publication-%d", index)
+				go func() { result <- operation() }()
+				finished := false
+				for blocked := false; !blocked && !finished; {
+					select {
+					case err := <-result:
+						if err != nil || !first.heartbeatOnly || name == "heartbeat" {
+							t.Fatalf("%s did not wait for the lock of the %s: %v", name, first.name, err)
+						}
+						finished = true
+						continue
+					default:
+					}
+					if err := pool.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, held.Conn().PgConn().PID()).Scan(&blocked); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for later := index + 1; !finished && later < len(locks); later++ {
+					if !take(later) {
+						t.Errorf("%s holds the lock of the %s while it waits for that of the %s", name, locks[later].name, first.name)
+						break
+					}
+				}
+				if err := held.Rollback(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if !finished {
+					if err := <-result; err != nil {
+						t.Errorf("%s after the wait for the lock of the %s: %v", name, first.name, err)
+					}
+				}
+			}
+		})
 	}
 }

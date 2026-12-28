@@ -337,6 +337,8 @@ type Agent struct {
 	// launches counts the workspace preparations of Runtime Process
 	// launches (Launches).
 	launches int
+	// onLaunch is what the next launch runs first (OnNextLaunch).
+	onLaunch func()
 	// refreshes are the default-branch commits that refreshes installed
 	// (snapshots.go).
 	refreshes []string
@@ -413,6 +415,28 @@ func (agent *Agent) Launches() int {
 	agent.mutex.Lock()
 	defer agent.mutex.Unlock()
 	return agent.launches
+}
+
+// OnNextLaunch runs action once, when the next Runtime Process launch begins:
+// the platform claimed the Turn, and nothing prepared its prompt yet, let alone
+// prompted the agent. In production minutes can pass from there to the first
+// thing that the agent does. The launch waits for action.
+func (agent *Agent) OnNextLaunch(action func()) {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	agent.onLaunch = action
+}
+
+// launch counts a Runtime Process launch and runs what waits for one.
+func (agent *Agent) launch() {
+	agent.mutex.Lock()
+	agent.launches++
+	action := agent.onLaunch
+	agent.onLaunch = nil
+	agent.mutex.Unlock()
+	if action != nil {
+		action()
+	}
 }
 
 // Checkouts returns the revision that the workspace of every Turn of Turns

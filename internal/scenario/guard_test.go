@@ -21,7 +21,7 @@ func inScenarioTree(path string) bool {
 func TestScenarioDriverIsNeverImportedByProductionCode(t *testing.T) {
 	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}} {
 		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
-			command := exec.Command("go", "list", "-json", "-tags="+tags, "github.com/jozala/omnigrex/...")
+			command := exec.Command("go", "list", "-json=ImportPath,GoFiles,Imports", "-tags="+tags, "github.com/jozala/omnigrex/...")
 			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
 			output, err := command.Output()
 			if err != nil {

@@ -30,6 +30,7 @@ import (
 )
 
 func TestMemoryTurnRetryLineageConformance(t *testing.T) {
+	t.Parallel()
 	runTurnRetryLineageConformance(t, newMemoryLineagePlatform)
 }
 
@@ -76,15 +77,16 @@ type memoryLineagePlatform struct {
 
 func newMemoryLineagePlatform(t *testing.T) lineagePlatform {
 	t.Helper()
-	bound := &boundLedgers{}
+	bound, clock := &boundLedgers{}, &advancedClock{}
 	platform, err := memory.New(memory.Config{
 		Routes:       []turnexecution.ResultRoute{conformanceRoute, conformanceOtherRoute},
 		Applications: ledgerRecordingApplications{bound: bound},
+		Now:          clock.Now,
 	})
 	if err != nil {
 		t.Fatalf("memory.New() error = %v", err)
 	}
-	return &memoryLineagePlatform{memoryPlatformHarness: &memoryPlatformHarness{platform: platform}, bound: bound}
+	return &memoryLineagePlatform{memoryPlatformHarness: &memoryPlatformHarness{platform: platform, clock: clock}, bound: bound}
 }
 
 func (platform *memoryLineagePlatform) LedgerOf(t *testing.T, turn turnexecution.Turn) mcp.Ledger {

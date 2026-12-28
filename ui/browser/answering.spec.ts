@@ -272,7 +272,7 @@ test.describe('at phone width', () => {
     expect(Math.round(box?.height ?? 0), `the height of ${target}`).toBeGreaterThanOrEqual(44);
   };
 
-  test('the inbox leads to the round, which can be answered', async ({ page }) => {
+  test('Home leads to the round, which can be answered', async ({ page }) => {
     const long = 'internal/coordinator/repository/repositorytest/collaboration_integrity_r4_with_a_long_name.go';
     const asked = { ...round, text: `See \`${long}\` and https://code.example/${long}.` };
     const waits = { ...farewell, title: `Move ${long}` };
@@ -281,7 +281,7 @@ test.describe('at phone width', () => {
       pages: [{ work_item: waits, timeline: [asked], plan_revisions: [] }],
     });
     const writes = await decides(page, 'W-3/answers', () => accepted);
-    await page.goto('/inbox');
+    await page.goto('/');
     await expect(page.getByRole('main')).toContainText('Which language?');
     await expectFits(page);
     await page.getByRole('link', { name: 'Move' }).tap();

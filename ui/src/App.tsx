@@ -1,66 +1,66 @@
+import { CSPProvider } from '@base-ui/react/csp-provider';
+import { type ReactNode, useState } from 'react';
 import { api } from './api/client';
-import { Inbox } from './inbox/Inbox';
+import { AppShell } from './components/AppShell';
+import { Home } from './home/Home';
+import { useFilters } from './home/useFilters';
 import { Behind } from './live/Behind';
-import { Overview } from './overview/Overview';
+import { useCurrent } from './live/useCurrent';
 import { NewWorkItem } from './starting/NewWorkItem';
 import { UsagePage } from './usage/UsagePage';
-import { useLoaded } from './useLoaded';
+import { latest } from './useLoaded';
 import { Plan } from './workItem/Plan';
 import { WorkItemPage } from './workItem/WorkItemPage';
 
-const inboxPath = '/inbox';
-const usagePath = '/usage';
-
+/**
+ * The page that the address names. The links between the pages load the application again, so the browser itself takes
+ * care of the history and the focus.
+ */
 export function App() {
+  const path = window.location.pathname;
+  const page = pageAt(path);
+  const [filters, change] = useFilters();
+  const { mine } = filters;
+  // Somebody who asks for all that waits again gets it anew, since it may be old when reading it failed meanwhile.
+  const [asked, setAsked] = useState({ mine, version: 0 });
+  if (asked.mine !== mine) {
+    setAsked({ mine, version: mine ? asked.version : asked.version + 1 });
+  }
+  // The navigation counts them on every page. Home shows the same ones, unless it shows only those of the person.
+  const waiting = useCurrent('waiting', (signal) => api.GET('/api/inbox', { signal }), {
+    // As long as that of the active Work Items, so that a change reaches both lists of Home together.
+    pause: 3000,
+    version: asked.version,
+    aside: page !== undefined || mine,
+  });
   return (
-    <>
-      <header className="site-header">
-        <a className="brand" href="/">
-          Omnigrex
-        </a>
-        <nav>
-          <a href={inboxPath} aria-current={window.location.pathname === inboxPath ? 'page' : undefined}>
-            Inbox
-          </a>
-          <a href={usagePath} aria-current={window.location.pathname === usagePath ? 'page' : undefined}>
-            Usage
-          </a>
-        </nav>
-        <SignedIn />
-      </header>
-      <main>
-        <Behind />
-        <View />
-      </main>
-    </>
+    // The policy blocks the style elements that Base UI would add.
+    <CSPProvider disableStyleElements>
+      <AppShell path={path} waiting={latest(waiting)?.entries.length ?? 0}>
+        {page ?? <Home all={waiting} filters={filters} change={change} />}
+      </AppShell>
+    </CSPProvider>
   );
 }
 
-/**
- * What the address names: the inbox, the usage, a plan revision, a Work Item, the form for a new one, or else the
- * overview. The links between them load the application again, so the browser itself takes care of the history and the
- * focus.
- */
-function View() {
-  const reference = window.location.pathname.match(/^\/work-items\/([^/]+)$/)?.[1];
+/** The usage, a plan revision, a Work Item, or the form for a new one, or else nothing, which is Home. */
+function pageAt(path: string): ReactNode | undefined {
+  const reference = path.match(/^\/work-items\/([^/]+)$/)?.[1];
   const revision = new URLSearchParams(window.location.search).get('plan');
-  if (window.location.pathname === inboxPath) {
-    return <Inbox />;
-  }
-  if (window.location.pathname === usagePath) {
-    return <UsagePage />;
-  }
-  if (reference === undefined) {
-    return <Overview />;
-  }
   if (reference === 'new') {
     return <NewWorkItem />;
   }
-  return revision ? <Plan reference={reference} revision={revision} /> : <WorkItemPage reference={reference} />;
-}
-
-/** Says as whom the person uses Omnigrex. When that fails, the page itself tells why. */
-function SignedIn() {
-  const person = useLoaded('me', (signal) => api.GET('/api/me', { signal }));
-  return person.status === 'loaded' ? <p className="person">Signed in as {person.data.name}</p> : null;
+  if (reference && revision) {
+    return <Plan reference={reference} revision={revision} />;
+  }
+  if (path === '/usage' || reference) {
+    // Its contents follow what changes, so it says when they do not.
+    return (
+      <>
+        <Behind />
+        {reference ? <WorkItemPage reference={reference} /> : <UsagePage />}
+      </>
+    );
+  }
+  return undefined;
 }

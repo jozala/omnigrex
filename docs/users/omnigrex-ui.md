@@ -7,31 +7,36 @@ This page says what you find where.
 
 Everybody who can sign in may do everything here, whatever their role on GitHub is, and the timeline names who did it.
 
-## The overview
+## Find your way
 
-The first page lists the Work Items of all repositories.
-It starts with the active ones; choose another **State**, a **Repository**, or a **Workflow** to see others.
-The address of the page keeps your choice, so you can bookmark it or send it to somebody.
+The navigation stands at the left of every page:
 
-| State | What it means |
-| --- | --- |
-| Running | A Stage runs or is about to run |
-| Waiting for input | An agent asked a question and waits for the answer |
-| Idle | Nothing runs: the Workflow waits for somebody to choose its next step, such as after a plan, or a [milestone](#a-milestone-in-the-inbox) waits for its slices |
-| Human Handoff | The work stopped, and a person has to take over |
-| Completed | The Workflow ended with its result |
-| Cancelled | The Workflow was cancelled before its end |
-| Closed | Nothing more happens, for example after the merge |
-| Dormant | It was closed and reopened, and nothing was started since |
-| Not started | It was created without a Workflow |
+- **New Work Item** opens the form for [new work](first-work-item.md#1-create-the-work-item).
+- **Home** shows [what needs you, what runs, and the other Work Items](#home).
+  The number beside it says how many Work Items wait for a person, whatever the page shows.
+  There is no number when none waits, or when Omnigrex could not count them yet; when a later count fails, the last number stays.
+- **Usage** shows [tokens and cost](#usage-and-cost).
 
-"Active" means running, waiting for input, or idle, so look in the inbox for what is completed or in Human Handoff.
+Your name at its end says as whom you are signed in.
+On a phone, the button **Menu** at the top opens the navigation, and the plus beside it opens the form for new work.
 
-While an agent works, you also see the tool that it used last and how many steps it used of its budget.
+A link with the icon of an arrow that leaves a box leads out of Omnigrex, such as to GitHub, and opens in a new tab.
+A link to Omnigrex in a text that a person or an agent wrote opens in a new tab, too, so you keep what you are writing.
 
-## The inbox
+## Home
 
-The inbox lists every Work Item that needs a person, the one that waits longest first:
+Home shows the Work Items of all repositories in three parts: **Needs you**, **Running**, and **Other Work Items**.
+A Work Item that needs a person is not under **Running**.
+
+Choose a **Repository** or a **Workflow** to see only theirs, in all three parts; on a phone, **Filter** opens these choices.
+**Reset filters** shows all of them again.
+Whoever uses a screen reader hears after each choice how many Work Items the parts show.
+The number in the navigation counts everything that waits, also while a filter hides some of it.
+The address of the page keeps what you choose on Home, so you can bookmark it, send it to somebody, or go back with the browser.
+
+### Needs you
+
+This part lists every Work Item that needs a person, the one that waits longest first:
 
 - an agent asked a question,
 - the work is in Human Handoff,
@@ -39,23 +44,56 @@ The inbox lists every Work Item that needs a person, the one that waits longest 
 - the work is completed and its Pull Request is still open.
 
 A Work Item that a Workflow keeps open [after the merge](workflow-and-labels.md#after-a-merge) can stay there until you close it.
-Each entry says what it needs and leads there.
-**Only Work Items involving me** leaves those that you created or acted on in the UI; it does not know what you did on GitHub.
-The inbox sends no messages, so look into it now and then.
+Each entry says for how long it waits and what it needs, in two lines at most, and its button leads to the place where you do it: **Answer**, **Choose**, **Resume**, **Open** after the merge, or the Pull Request to merge.
+The button itself changes nothing.
+**Only involving me** leaves those that you created or acted on in the UI; it does not know what you did on GitHub.
+Omnigrex sends no messages, so look at Home now and then.
 
-### A milestone in the inbox
+### A milestone under "Needs you"
 
-A [milestone](../repository-owners/deliver-a-milestone.md) is also idle while it waits for its slices, so it stands in the inbox although nobody has to do anything.
+A [milestone](../repository-owners/deliver-a-milestone.md) is also idle while it waits for its slices, so it stands under **Needs you** although nobody has to do anything.
 Its entry then shows what the Dispatcher said last, such as which slices it started, and not a new plan.
 You need neither `dispatch` nor `redesign` in that case: the milestone goes on by itself when a slice finishes, stops, or asks.
 There is one exception: after a `redesign`, the new plan waits for your `dispatch`, also when an update of the Dispatcher came later and stands in the entry.
 Look at the slices instead: one that needs you has an entry of its own.
 
+### Running
+
+This part lists the Work Items that go on without you, each with its Stage, its Change Proposal, and when its Attempt started.
+While an agent works, you also see the tool that it used last and how many steps it used of its budget.
+The entry also says when the Stage waits for the checks of the Pull Request or for a free agent, and when somebody just answered the question of its agent.
+
+### Other Work Items
+
+Open this part to see the Work Items that are neither active nor in Human Handoff, and choose their **State** and their order.
+It starts with the closed ones, the newest first.
+A completed Work Item whose Pull Request is still open stands here and under **Needs you**.
+
+### The states
+
+| State | What it means | Where Home shows it |
+| --- | --- | --- |
+| Running | A Stage runs or is about to run | Running |
+| Waiting for input | An agent asked a question and waits for the answer | Needs you, and Running once somebody answered it |
+| Idle | Nothing runs: the Workflow waits for somebody to choose its next step, such as after a plan, or a [milestone](#a-milestone-under-needs-you) waits for its slices | Needs you |
+| Human Handoff | The work stopped, and a person has to take over | Needs you |
+| Completed | The Workflow ended with its result | Other Work Items, and Needs you until the Pull Request is merged or closed |
+| Cancelled | The Workflow was cancelled before its end | Other Work Items |
+| Closed | Nothing more happens, for example after the merge | Other Work Items |
+| Dormant | It was closed and reopened, and nothing was started since | Other Work Items |
+| Not started | It was created without a Workflow | Other Work Items |
+
+Once somebody answered the question of an agent, the pages say "Question answered" until the agent goes on.
+After the merge they say "No answer needed", because an answer does not continue the work any more.
+
 ## The page of a Work Item
 
-From top to bottom:
+At the top stands what goes on: the [state](#the-states), a sentence such as "Waiting for CI, 4 min", and the latest Stages with how each one went and how long it took.
+"Nothing needs you now." says that the work goes on without you.
+The link beside the Stages, such as "3 earlier", leads to the ones before them in the timeline.
 
-- **The facts**: state, Stage, Workflow, repository, Change Proposal, and the last result of the checks.
+Below that, from top to bottom:
+
 - **What you can do**: what is possible now.
   A button that is not possible now says why.
   - **Resume** goes on after a [Human Handoff](human-handoffs.md), or starts the Workflow again after it completed; the page names the Stage at which it starts.
@@ -67,11 +105,15 @@ From top to bottom:
     **Reopen** undoes the closing, but starts nothing; resuming begins a new Attempt.
     After a merge no agent starts on the Work Item any more, also when it was reopened, so create a new one for more work.
 - **Start a Workflow**: starts the first one, or another one after the last has ended.
-- **Description**: **Edit** changes the title and the description.
-- **Issue**: creates a GitHub Issue for the Work Item, or links an open one.
-  You see it only where [GitHub collaboration](../operators/github-collaboration.md) is on.
-- **Plan revisions**: every plan that a Planner wrote, to read in full.
-- **Usage**: the tokens and the estimated cost, by Stage.
+- **Description**: what the work is about.
+  Once a Workflow was started, only its beginning is there until you open it.
+  **Edit** in the opened description changes the title and the description.
+- **Timeline**: what people and agents said and did, by Attempt and the oldest first.
+  Each run of a Stage is one entry with the beginning of what the agent reported; click it to read everything.
+  **Jump to latest** leads to what happened last, and opens it when it is the report of a Stage.
+  A Stage stands where it started, so a question that it asked and your answer come after it.
+  Questions are answered here, and **Amend** corrects something that you told an agent.
+- **Write**: a comment or an [instruction](clarification.md#give-an-instruction).
 - **Give a Review**: approves the Change Proposal, requests changes, or only comments, also on single lines.
   The Review is of the commit that the page names.
   Omnigrex posts it on the Pull Request as a comment, which GitHub never counts as an approval: where GitHub requires one before the merge, approve on GitHub.
@@ -82,9 +124,14 @@ From top to bottom:
   It never starts when the work ends or stops first, such as when the agent that reviews approves, or when the change has a new commit by then, if the page says so; the timeline then tells that it did not start, and you do it again if the page still offers it, or choose **Resume**.
   After the merge no agent reads a Review, a comment, or an instruction any more, and the page says so.
   A closed Work Item offers no Review.
-- **Timeline**: what people and agents said and did, the oldest first.
-  Questions are answered here, and **Amend** corrects something that you told an agent.
-- **Write**: a comment or an [instruction](clarification.md#give-an-instruction).
+
+At the right, or at the end on a narrow screen:
+
+- **Details**: repository, Workflow, Change Proposal, the last result of the checks, and when the work started.
+- **Issue**: creates a GitHub Issue for the Work Item, or links an open one.
+  You see it only where [GitHub collaboration](../operators/github-collaboration.md) is on.
+- **Plan revisions**: every plan that a Planner wrote, to read in full.
+- **Usage**: the estimated cost, and under **Tokens by Stage** what each Stage used.
 
 When two people do the same thing at the same time, it happens once, and the second one learns who did it.
 
@@ -98,12 +145,12 @@ If it stays empty although agents worked, ask your operator to select [an Agent 
 ## Working from a phone
 
 The same pages work on a phone.
-The inbox, answering, and resuming are made for it: open the inbox, tap an entry, answer or write a note, and send it.
-In the overview, each Work Item is a card instead of a row.
+Home, answering, and resuming are made for it: tap the button of an entry under **Needs you**, answer or write a note, and send it.
+In a window that is too narrow for a table, each Work Item stands in a list or on a card instead of in a row.
 
 ## Pages that update by themselves
 
-The overview, the inbox, and the page of a Work Item show a change a few seconds later, whoever made it.
+Home, the page of a Work Item, and the number in the navigation show a change a few seconds later, whoever made it.
 The page **Usage** follows at most every 30 seconds.
 What you are writing, an option that you chose, and your place on the page stay.
 A plan that you read in full and the form for a new Work Item do not change while they are open.

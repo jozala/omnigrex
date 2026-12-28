@@ -1,4 +1,5 @@
 import { answer, expect, type Schemas, test } from './api';
+import { navigation, openMenu, phone } from './appShell';
 
 const at = '2026-12-20T09:00:00Z';
 const planner: Schemas['Author'] = { kind: 'agent', name: 'planner' };
@@ -23,7 +24,7 @@ const planned: Schemas['WorkItemPage'] = {
 test('each page has its title, and a plan leads back to its Work Item', async ({ page }) => {
   await answer(page, { pages: [planned], plans: { P1: '# Colours' } });
   await page.goto('/');
-  await expect(page).toHaveTitle('Work Items - Omnigrex');
+  await expect(page).toHaveTitle('Home - Omnigrex');
   await page.goto('/work-items/W-1');
   await expect(page).toHaveTitle('W-1 Add a logo - Omnigrex');
 
@@ -34,7 +35,9 @@ test('each page has its title, and a plan leads back to its Work Item', async ({
 
   await page.getByRole('link', { name: 'Back to W-1' }).click();
   await expect(page).toHaveURL('/work-items/W-1#plan-revisions');
-  await page.getByRole('link', { name: 'All Work Items' }).click();
+  const way = page.getByRole('navigation', { name: 'Breadcrumb' });
+  await expect(way).toHaveText('Home / W-1');
+  await way.getByRole('link', { name: 'Home' }).click();
   await expect(page).toHaveURL('/');
 });
 
@@ -72,8 +75,36 @@ test('a long name of the person has a line of its own on a phone', async ({ page
   await answer(page, { me: { user: 'ann', name, first_seen_at: at } });
   await page.goto('/');
 
-  const person = await page.getByText(`Signed in as ${name}`).boundingBox();
-  const links = await page.getByRole('navigation').boundingBox();
+  await openMenu(page);
+  const person = await page.getByText(`Signed in as ${name}`).filter({ visible: true }).boundingBox();
+  const links = await navigation(page).boundingBox();
   expect(person?.y).toBeGreaterThanOrEqual((links?.y ?? 0) + (links?.height ?? Number.POSITIVE_INFINITY));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('the menu closes once the navigation stands beside the page', async ({ page }) => {
+  await page.setViewportSize(phone);
+  await answer(page, {});
+  await page.goto('/');
+  await openMenu(page);
+  await page.setViewportSize({ width: phone.height, height: phone.width });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The button that opened it is gone, so the focus goes to what is beside it.
+  await expect(page.getByRole('link', { name: 'Omnigrex', exact: true })).toBeFocused();
+  await navigation(page).getByRole('link', { name: 'Usage' }).click();
+  await expect(page).toHaveURL('/usage');
+});
+
+test.describe('on a phone held sideways', () => {
+  test.use({ viewport: { width: phone.height, height: phone.width }, isMobile: true, hasTouch: true });
+
+  test('a finger hits every link of the navigation', async ({ page }) => {
+    await answer(page, {});
+    await page.goto('/');
+    await expect(navigation(page)).toBeVisible();
+    const links = page.getByRole('banner').getByRole('link');
+    await expect(links).toHaveCount(4);
+    const heights = await links.evaluateAll((all) => all.map((link) => link.getBoundingClientRect().height));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+  });
 });

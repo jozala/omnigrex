@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -33,19 +34,27 @@ func (driver *stalledArchivePlatform) Remove(ctx context.Context, resource metad
 	return driver.fakePlatform.Remove(ctx, resource)
 }
 
+// The controlled clock keeps a busy machine out of the caller's second.
 func TestRuntimeLogCopyDeadlineReservesRemovalBudget(t *testing.T) {
+	// Go keeps writing its log to this buffer after the test, so it must not belong to the controlled clock.
 	_ = captureDiagnostics(t)
-	backend, meta, _, _ := archiveFixture(t)
-	driver := backend.platform.(*fakePlatform)
-	backend.platform = &stalledArchivePlatform{fakePlatform: driver}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if err := backend.removeResource(ctx, meta); err != nil {
-		t.Fatalf("optional archival exhausted native removal budget: %v", err)
-	}
-	if driver.removes != 1 {
-		t.Fatal("native removal skipped")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		backend, meta, _, _ := archiveFixture(t)
+		driver := backend.platform.(*fakePlatform)
+		backend.platform = &stalledArchivePlatform{fakePlatform: driver}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		start := time.Now()
+		if err := backend.removeResource(ctx, meta); err != nil {
+			t.Fatalf("optional archival exhausted native removal budget: %v", err)
+		}
+		if used := time.Since(start); used > 500*time.Millisecond {
+			t.Fatalf("optional archival used %v of the caller's second", used)
+		}
+		if driver.removes != 1 {
+			t.Fatal("native removal skipped")
+		}
+	})
 }
 
 func (driver *deletingLogPlatform) Remove(ctx context.Context, meta metadata) error {

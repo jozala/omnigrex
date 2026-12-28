@@ -29,6 +29,7 @@ import (
 // for the same identity is rejected. Expired-execution recovery must not
 // treat the published Turn as an uncompleted prompt.
 func TestLiveResultPublicationTransfersOwnershipAndReplaysByTurnEpoch(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -102,6 +103,7 @@ func TestLiveResultPublicationTransfersOwnershipAndReplaysByTurnEpoch(t *testing
 // already fenced by expired-execution recovery must each leave no checkpoint
 // and no result-ready job.
 func TestLiveResultPublicationRequiresClosedBarriersAndCurrentAuthority(t *testing.T) {
+	t.Parallel()
 	t.Run("open mutation admission", func(t *testing.T) {
 		databases, pool := openPhaseFiveStores(t, 1)
 		database := databases[0]
@@ -188,6 +190,7 @@ SELECT count(*) FROM jobs WHERE agent_turn_id = $1 AND execution_epoch = $2 AND 
 // pending result releases its slot in the publication transaction, and the
 // pending result still excludes another Turn from its own Session.
 func TestPendingLiveResultsDoNotOccupyExecutionCapacity(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -228,6 +231,7 @@ SELECT count(*), count(*) FILTER (WHERE agent_turn_id = $1) FROM agent_turn_slot
 // pending work unchanged. Validation succeeds once nothing pending uses an
 // unregistered route.
 func TestStartupResultRouteValidationFailsClosed(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

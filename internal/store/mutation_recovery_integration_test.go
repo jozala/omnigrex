@@ -20,6 +20,7 @@ import (
 )
 
 func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 21)
@@ -106,12 +107,18 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, staleStop); !errors.Is(err, store.ErrAgentTurnRecoveryFenceLost) {
 		t.Errorf("AcknowledgeRecoveredRuntimeStopped() stale lease error = %v, want ErrAgentTurnRecoveryFenceLost", err)
 	}
+	stopJob := store.StaleRuntimeStopForTest(database, *stopLease)
+	if err := stopJob.Heartbeat(ctx, time.Minute); err != nil {
+		t.Fatalf("Heartbeat() of the live stop job error = %v", err)
+	}
+	requireAuthorityLostError(t, "Heartbeat() with a stale lease", store.StaleRuntimeStopForTest(database, staleStop).Heartbeat(ctx, time.Minute))
 	if _, err := database.GetRecoveredExecution(ctx, *reconcileLease); !errors.Is(err, store.ErrAgentTurnRecoveryUnsettled) {
 		t.Errorf("GetRecoveredExecution() after stale stop acknowledgement error = %v, want ErrAgentTurnRecoveryUnsettled", err)
 	}
 	if _, err := database.AcknowledgeRecoveredRuntimeStopped(ctx, *stopLease); err != nil {
 		t.Fatalf("AcknowledgeRecoveredRuntimeStopped() error = %v", err)
 	}
+	requireAuthorityLostError(t, "Heartbeat() after the stop is acknowledged", stopJob.Heartbeat(ctx, time.Minute))
 
 	recovered, err := database.GetRecoveredExecution(ctx, *reconcileLease)
 	if err != nil {
@@ -210,6 +217,7 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 }
 
 func TestRecoveredSubmitReviewBindsReviewerActor(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 34)
@@ -321,6 +329,7 @@ func TestRecoveredSubmitReviewBindsReviewerActor(t *testing.T) {
 }
 
 func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -360,7 +369,7 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 		t.Fatal(err)
 	}
 	worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(fixtureRecoveries{}), unresolvedMutationReconciler{}, turnexecution.MutationRecoveryWorkerConfig{
-		ClaimOwner: "missing-verification-worker", LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
+		ClaimOwner: "missing-verification-worker", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
 	if err != nil {
@@ -399,6 +408,7 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 // stop keeps failing. This is what keeps the reconciliation from running
 // before the stop, which the worker no longer waits for in-process.
 func TestMutationReconciliationIsClaimableOnlyOnceTheRuntimeStopIsDurable(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -477,6 +487,7 @@ func recoveredWithSucceededMutation(t *testing.T, database *store.Store, pool *p
 // claimed lease, as a divergence of the gate and Prepare's guard would.
 // The binding offers the release as Release(context.Context) error.
 func TestAnUnsettledMutationReconciliationReleasesItsLease(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -525,6 +536,7 @@ func TestAnUnsettledMutationReconciliationReleasesItsLease(t *testing.T) {
 }
 
 func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 4)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -562,7 +574,7 @@ func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
 	var wait sync.WaitGroup
 	for index, database := range databases {
 		worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(fixtureRecoveries{}), reconciler, turnexecution.MutationRecoveryWorkerConfig{
-			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: time.Minute, HeartbeatInterval: 100 * time.Millisecond,
+			ClaimOwner: fmt.Sprintf("concurrent-verifier-%d", index), LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 			IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 		})
 		if err != nil {

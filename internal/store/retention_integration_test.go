@@ -25,6 +25,7 @@ import (
 // for the deadline, finalization requires every target confirmed absent, and
 // another owner's Participants stay untouched.
 func TestParticipantRetentionRetainsOwnerHierarchyAndCollects(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -33,7 +34,7 @@ func TestParticipantRetentionRetainsOwnerHierarchyAndCollects(t *testing.T) {
 	secondParticipantID, secondSessionID := addOwnerParticipant(t, pool, fixture, 2101)
 	neighbor := seedAgentSession(t, pool, 2102)
 
-	deadline := time.Now().UTC().Add(400 * time.Millisecond)
+	deadline := time.Now().UTC().Add(time.Hour)
 	scheduleRetention(t, database, ctx, fixture.owner, "retention-2101", deadline)
 	if err := database.ScheduleParticipantRetention(ctx, fixture.owner, "retention-2101", deadline); err != nil {
 		t.Fatalf("replayed ScheduleParticipantRetention() error = %v", err)
@@ -59,7 +60,7 @@ func TestParticipantRetentionRetainsOwnerHierarchyAndCollects(t *testing.T) {
 	if job, claimed, err := database.ParticipantCollections().ClaimCollection(ctx, "early-collector", time.Minute); err != nil || claimed {
 		t.Fatalf("ClaimCollection() before the deadline = (%v, %t, %v), want nothing due", job, claimed, err)
 	}
-	time.Sleep(time.Until(deadline) + 50*time.Millisecond)
+	passTime(t, pool, ctx, time.Hour)
 	job := claimCollection(t, database, ctx, "collector")
 	targets, err := job.Authorize(ctx)
 	if err != nil {
@@ -113,6 +114,7 @@ func TestParticipantRetentionRetainsOwnerHierarchyAndCollects(t *testing.T) {
 // while a Turn of the owner is active, published but unconsumed, or under
 // unsettled recovery.
 func TestParticipantRetentionRefusesOwnerWithUnfinishedTurn(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -145,6 +147,7 @@ func TestParticipantRetentionRefusesOwnerWithUnfinishedTurn(t *testing.T) {
 // returns it to CREATING rather than fabricating a runtime identity, and a
 // later generation collects it.
 func TestCancelledRetentionReturnsCreatingSessionWithoutRuntimeIdentity(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -186,6 +189,7 @@ func TestCancelledRetentionReturnsCreatingSessionWithoutRuntimeIdentity(t *testi
 // can then launch it again: the next Turn reserves the same identity and
 // binds the runtime, which activates the Session.
 func TestCancelledRetentionReturnsReservedUnboundSessionToCreating(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -266,6 +270,7 @@ func requireReservedUnboundSession(t *testing.T, pool *pgxpool.Pool, ctx context
 // cancelled, the Sessions return to service, and the stale collector cannot
 // authorize.
 func TestCancelBeforeAuthorizationCancelsLeasedGeneration(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -299,6 +304,7 @@ func TestCancelBeforeAuthorizationCancelsLeasedGeneration(t *testing.T) {
 // refused, a replacement reclaims the same immutable targets and finalizes,
 // and the crashed collector's lease is fenced.
 func TestParticipantCollectionAuthorizationIsIrrevocableAndRecoversAfterCollectorCrash(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -336,6 +342,7 @@ func TestParticipantCollectionAuthorizationIsIrrevocableAndRecoversAfterCollecto
 // covers a collector that reports invalid targets the durable state does not
 // confirm: the acknowledgment is refused and the job stays leased.
 func TestParticipantCollectionFailureDoesNotTrustCallerClaimOfInvalidTargets(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -358,6 +365,7 @@ func TestParticipantCollectionFailureDoesNotTrustCallerClaimOfInvalidTargets(t *
 // finalization: the recorded deletion time never precedes the authorization
 // or the deadline.
 func TestParticipantCollectionFinalizationSurvivesWallClockRollbackAfterAuthorization(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -396,6 +404,7 @@ WHERE generation.owner_kind = $1 AND generation.owner_id = $2`, fixture.owner.Ki
 // TestConcurrentParticipantCollectionAuthorizationAndCancelHasOneWinner
 // races authorization against cancellation: exactly one of them wins.
 func TestConcurrentParticipantCollectionAuthorizationAndCancelHasOneWinner(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -433,6 +442,7 @@ func TestConcurrentParticipantCollectionAuthorizationAndCancelHasOneWinner(t *te
 // waits, and each confirmed wait leaves the attempt budget intact; a claimed
 // wait that durable state does not confirm consumes an attempt.
 func TestParticipantCollectionRecoveryWaitPreservesFailureBudget(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -499,6 +509,7 @@ WHERE generation.owner_kind = $1 AND generation.owner_id = $2`, fixture.owner.Ki
 // nothing, and each confirmed wait leaves the collection attempt budget
 // intact; once the result is consumed, retention proceeds.
 func TestParticipantRetentionWaitsForPendingLiveResult(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

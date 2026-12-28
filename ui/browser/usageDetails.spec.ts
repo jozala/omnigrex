@@ -1,9 +1,10 @@
 import type { Page } from '@playwright/test';
-import { answer, expect, type Schemas, test } from './api';
+import { answer, expect, expectTables, type Schemas, test } from './api';
+import { navigation, openMenu } from './appShell';
 
 // What the acceptance tests of M9 slice U7 in usage.spec.ts leave open.
 
-const desktop = { width: 1280, height: 900 };
+const desktop = { width: 1440, height: 900 };
 const phone = { width: 390, height: 844 };
 
 const counted = (model: string, first: number, cost?: string): Schemas['ModelUsage'] => ({
@@ -36,7 +37,6 @@ const workItem: Schemas['WorkItem'] = {
 };
 
 const everything = {
-  workItems: [workItem],
   pages: [
     { work_item: workItem, timeline: [], plan_revisions: [], stage_usage: [{ stage: 'develop', usage: only(priced) }] },
   ],
@@ -83,31 +83,22 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
     await page.setViewportSize(viewport);
     await answer(page, everything);
 
+    const shown = inCards ? 'cards' : 'tables';
     await page.goto('/usage');
+    await expectTables(page, shown);
     expect(await told(page, 'acme/widgets', inCards)).toEqual(figures(500, without));
     expect(await told(page, 'W-1', inCards)).toEqual({ Repository: 'acme/widgets', ...figures(100, '$4.20') });
 
     await page.goto('/work-items/W-1');
-    expect(await told(page, 'develop', inCards)).toEqual(figures(100, '$4.20'));
-    expect(await told(page, 'In all', inCards)).toEqual(figures(500, without));
-
-    await page.goto('/');
-    const row = await told(page, 'W-1', inCards);
-    expect(row['Estimated cost']).toBe(without);
-    expect(Object.keys(row)).toEqual([
-      'Repository',
-      'Workflow',
-      'State',
-      'Stage',
-      'Change Proposal',
-      'Last CI',
-      'Started',
-      'Estimated cost',
-    ]);
+    await page.getByRole('region', { name: 'Usage' }).locator('summary').click();
+    // The side column is narrow on every screen.
+    await expectTables(page, 'cards');
+    expect(await told(page, 'develop', true)).toEqual(figures(100, '$4.20'));
+    expect(await told(page, 'In all', true)).toEqual(figures(500, without));
   });
 }
 
-test('the usage stands between the plans and the Review, and has its place in the header', async ({ page }) => {
+test('the usage stands last, after the plans and the Review, and has its place in the navigation', async ({ page }) => {
   await page.setViewportSize(phone);
   const at = '2026-12-25T10:00:00Z';
   await answer(page, {
@@ -133,18 +124,28 @@ test('the usage stands between the plans and the Review, and has its place in th
   await page.goto('/work-items/W-1');
   await expect(page.getByRole('heading', { name: 'Give a Review' })).toBeVisible();
   const headings = await page.getByRole('heading', { level: 2 }).allTextContents();
-  const usage = headings.indexOf('Usage');
-  expect(headings.slice(usage - 1, usage + 3)).toEqual(['Plan revisions', 'Usage', 'Give a Review', 'Timeline']);
+  const timeline = headings.indexOf('Timeline');
+  expect(headings.slice(timeline)).toEqual([
+    'Timeline',
+    'Write',
+    'Give a Review',
+    'Details',
+    'Plan revisions',
+    'Usage',
+  ]);
   await expect(page.getByRole('button', { name: 'Send answers' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(
     0,
   );
 
-  const links = page.getByRole('banner').getByRole('navigation').getByRole('link');
-  await expect(links).toHaveText(['Inbox', 'Usage']);
+  await openMenu(page);
+  const links = navigation(page).getByRole('link');
+  await expect(links).toHaveText(['New Work Item', 'Home', 'Usage']);
   await links.last().click();
+  await expect(page).toHaveURL('/usage');
+  await openMenu(page);
   await expect(links.last()).toHaveAttribute('aria-current', 'page');
-  await expect(links.first()).not.toHaveAttribute('aria-current');
+  await expect(navigation(page).locator('[aria-current]')).toHaveCount(1);
 });
 
 test('the cost is said to be an estimate at list prices and not what is paid', async ({ page }) => {

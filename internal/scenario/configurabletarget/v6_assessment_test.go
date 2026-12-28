@@ -40,7 +40,7 @@ func TestDeclarationWaitsForTheAssessmentOfTheDeliveredAnswer(t *testing.T) {
 		calls = append(calls, assessCalls(baseline.Developer)...)
 		calls = append(calls, scriptedagent.Call{Profile: baseline.Developer, Tool: "complete_stage", Status: scriptedagent.Succeeded})
 		wantCalls(t, run, calls...)
-		if got, want := v6Scoped(t, "V6 replay", run.Transcript(), nil), v6Scoped(t, "V6 transcript", []byte(v6ClarificationRoundTrip), nil); string(got) != string(want) {
+		if got, want := v6Scoped(t, run.Transcript()), v6Scoped(t, []byte(v6ClarificationRoundTrip)); string(got) != string(want) {
 			t.Errorf("transcript with a refused unassessed declaration:\n%s\nwant the round trip's:\n%s", got, want)
 		}
 		if labels := projectedIssue(t, run.Effects()).Labels; !slices.Equal(labels, []string{completedLabel, bindingLabelX}) {

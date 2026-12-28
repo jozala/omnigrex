@@ -101,6 +101,7 @@ func clarifyingWorkItem(t *testing.T, repositories repository.Repositories) repo
 // A Human Handoff's write closes the wait; the database then refuses to
 // reopen it, to close it again, to continue it, or to delete it.
 func TestCoordinatorWaitsCloseOnceAndNeverReopen(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	ctx := t.Context()
@@ -139,6 +140,7 @@ func TestCoordinatorWaitsCloseOnceAndNeverReopen(t *testing.T) {
 // still ACTIVE in the database and its Participant has pending human
 // input. Kills: dropping the closed condition of the Answered query.
 func TestCoordinatorAnsweredExcludesAClosedWait(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	ctx := t.Context()

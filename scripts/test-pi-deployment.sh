@@ -33,9 +33,12 @@ ensure_fixture_registry() {
   if [ "$registry_started" = 1 ]; then return; fi
   # Bind in the daemon's network namespace, including Docker Desktop's VM.
   # Source-built Pi targets publish through this disposable registry.
-  registry_port="$((30000 + $$ % 20000))"
+  # Linux gives outgoing connections ports from 32768, so stay below them.
+  registry_port="$((20000 + $$ % 10000))"
+  registry_image=registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+  sh "$(dirname "$0")/docker-pull.sh" --quiet "$registry_image"
   docker run --detach --rm --name "$registry" --network host \
-    --env "REGISTRY_HTTP_ADDR=127.0.0.1:$registry_port" registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
+    --env "REGISTRY_HTTP_ADDR=127.0.0.1:$registry_port" "$registry_image" >/dev/null
   registry_started=1
   attempt=0
   until docker exec "$registry" wget -q -O /dev/null "http://127.0.0.1:$registry_port/v2/"; do
@@ -66,7 +69,7 @@ orchestrator="${OMNIGREX_PI_DEPLOY_ORCHESTRATOR_IMAGE:-}"
 pi="${OMNIGREX_PI_DEPLOY_IMAGE:-}"
 if [ -z "$orchestrator" ] && [ -z "$pi" ]; then
   pi="$(go run ./scripts/pi-bundle image)"
-  docker pull --platform linux/amd64 "$pi"
+  sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$pi"
   if [ "$backend" = docker ]; then
     docker build --quiet --tag omnigrex/orchestrator:dev .
     sh scripts/check-orchestrator-image.sh omnigrex/orchestrator:dev
@@ -79,7 +82,7 @@ if [ -z "$orchestrator" ] && [ -z "$pi" ]; then
     orchestrator="$(docker image inspect "127.0.0.1:$registry_port/omnigrex/orchestrator:fixture" --format '{{index .RepoDigests 0}}')"
   else
     : "${OMNIGREX_MICROSANDBOX_KVM_GID:?set the host KVM group}"
-    docker build --quiet --file Dockerfile.microsandbox --target runtime --tag omnigrex/orchestrator-microsandbox:dev .
+    sh scripts/build-microsandbox-image.sh runtime omnigrex/orchestrator-microsandbox:dev
     orchestrator=omnigrex/orchestrator-microsandbox:dev
   fi
 elif [ -z "$orchestrator" ] || [ -z "$pi" ]; then
@@ -87,12 +90,14 @@ elif [ -z "$orchestrator" ] || [ -z "$pi" ]; then
   exit 2
 else
   case "$orchestrator,$pi" in *@sha256:*,*@sha256:*) ;; *) exit 2 ;; esac
-  docker pull --platform linux/amd64 "$orchestrator"
-  docker pull --platform linux/amd64 "$pi"
+  sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$orchestrator"
+  sh "$(dirname "$0")/docker-pull.sh" --platform linux/amd64 "$pi"
 fi
 step='fixture preparation'
 arch="$(docker image inspect "$pi" --format '{{.Architecture}}')"
 payload_deploy=${OMNIGREX_PI_DEPLOY_FILES:-deploy}
+# Compose would pull PostgreSQL itself, but only once.
+sh "$(dirname "$0")/docker-pull.sh" --quiet "$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' "$payload_deploy/compose.pi.yaml")"
 cp "$payload_deploy/compose.pi.yaml" "$payload_deploy/compose.pi-$backend.yaml" "$directory/"
 mkdir "$directory/secrets"
 openssl rand -hex 32 > "$directory/secrets/database-password"
@@ -208,6 +213,13 @@ test "$(curl -sS -o /dev/null -w '%{http_code}' "$ui/")" = 401
 curl -fsS -H 'Remote-User: smoke' "$ui/" | grep -q '/assets/index-'
 curl -fsS -H 'Remote-User: smoke' "$ui/api/me" | grep -q '"user":"smoke"'
 curl -fsS -H 'Remote-User: smoke' "$ui/api/work-items" | grep -q '"work_items":\[\]'
+step='stylesheet and font of the UI'
+stylesheet="$(curl -fsS -H 'Remote-User: smoke' "$ui/" | grep -o '/assets/[^"]*\.css' | head -n 1)"
+test -n "$stylesheet"
+# The policy of the UI allows no font of another origin, so the image has it.
+font="$(curl -fsS -H 'Remote-User: smoke' "$ui$stylesheet" | grep -io '/assets/[^")]*inter[^")]*\.woff2' | head -n 1)"
+test -n "$font"
+curl -fsS -o /dev/null -H 'Remote-User: smoke' "$ui$font"
 # External GitHub fixture IDs intentionally fail. All independent operational
 # checks must pass, including disposable Pi/MCP initialization without prompts.
 step='doctor checks'

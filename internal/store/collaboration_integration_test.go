@@ -27,6 +27,7 @@ import (
 // through two Stores, concurrently and redelivered, serialize into the
 // durable state.
 func TestClarificationDurableWaitAndInputFences(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
 	admit := database.CoordinatorRepositories().Collaboration.AdmitHumanInput
@@ -136,6 +137,7 @@ func TestClarificationDurableWaitAndInputFences(t *testing.T) {
 // waits for, and is delivered to, the Participant's first Turn that
 // prepares.
 func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -160,6 +162,7 @@ func TestHumanInputBeforeFirstTurnReachesFirstPreparedTurn(t *testing.T) {
 // evidence that fences the Turn's handoff in the coordinator, and is
 // delivered to the next Turn of the same retained Session.
 func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -186,6 +189,7 @@ func TestHumanInputDuringTurnFencesHandoffAndReachesNextTurn(t *testing.T) {
 }
 
 func TestKnownFailedQuestionPublicationDoesNotStrandClarificationRecovery(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -222,6 +226,7 @@ func TestKnownFailedQuestionPublicationDoesNotStrandClarificationRecovery(t *tes
 // A question round whose tool response was lost is proved absent only when it
 // was not published: a published one stays, for the recovery to find.
 func TestOnlyAnUnpublishedRoundIsProvedAbsent(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -274,14 +279,16 @@ func TestOnlyAnUnpublishedRoundIsProvedAbsent(t *testing.T) {
 }
 
 func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	fixture, lease, _ := openCollaborationTurn(t, databases[0], pool, ctx, 9926, role.Developer, "head")
 	var state collaboration.State
-	for i := 0; i < 20; i++ {
+	const inputs = 3
+	for i := range inputs {
 		id := fmt.Sprint(i)
-		receipt := state.Accept("A"+id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\"\\\n<界", 12000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
+		receipt := state.Accept("A"+id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\"\\\n<界", 3000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
 		if receipt.ResponseID == "" {
 			t.Fatal(receipt)
 		}
@@ -294,10 +301,14 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 	if encoded, _ := json.Marshal(config); len(encoded) > collaboration.MaxProjectionBytes {
 		t.Fatal("unbounded configuration")
 	}
+	var projection collaboration.Projection
+	if err := json.Unmarshal(config["collaboration_projection"], &projection); err != nil || !projection.RetrievalRequired {
+		t.Fatalf("projection = %+v, %v; the batch must be too large to show", projection, err)
+	}
 	if err := pool.QueryRow(ctx, `SELECT state FROM work_item_collaboration WHERE owner_id=$1`, fixture.owner.ID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
-	for index := 0; index < 20; index++ {
+	for index := range inputs {
 		var content strings.Builder
 		offset := 0
 		for {
@@ -311,6 +322,9 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 			}
 			offset = *page.NextOffset
 		}
+		if offset == 0 {
+			t.Fatalf("record %d has a single chunk, want several", index)
+		}
 		var input collaboration.Input
 		if err := json.Unmarshal([]byte(content.String()), &input); err != nil {
 			t.Fatal(err)
@@ -319,7 +333,7 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 			t.Fatal("accepted record changed")
 		}
 	}
-	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, lease.AgentParticipantID, lease.ID, "human_input", 20, 0); err == nil {
+	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, lease.AgentParticipantID, lease.ID, "human_input", inputs, 0); err == nil {
 		t.Fatal("read beyond frozen batch")
 	}
 	if _, err := databases[0].GetCollaborationRecord(ctx, fixture.owner.ID, "00000000-0000-4000-8000-000000000000", lease.ID, "human_input", 0, 0); err == nil {
@@ -328,6 +342,7 @@ func TestCollaborationRecordRetrievalPreservesOversizedPreparedBatchAndScope(t *
 }
 
 func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -337,7 +352,7 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 			fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 9930+n, roleID, "head")
 			var state collaboration.State
 			for _, id := range []string{"A1", "A2"} {
-				receipt := state.Accept(id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\\\"界", 12000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
+				receipt := state.Accept(id, collaboration.Command{Kind: "steer", Body: strings.Repeat("\\\"界", 8000)}, collaboration.Admission{Active: true, ParticipantID: lease.AgentParticipantID, Actor: collaboration.Actor{ID: "maintainer"}, Source: collaboration.Source{Channel: "fixture", ID: id}, At: time.Now()})
 				if receipt.ResponseID == "" {
 					t.Fatal(receipt)
 				}
@@ -447,6 +462,7 @@ func TestRetrievalOnlyInputFencesHandoffUntilEveryChunkIsRecorded(t *testing.T) 
 }
 
 func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -491,6 +507,7 @@ func TestRetrievalOnlyInputReachesNextTurnOfRetainedSession(t *testing.T) {
 }
 
 func TestObsoleteQuestionRenewalPersistsAfterRequiredEvidenceDelivery(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -642,6 +659,7 @@ func preparedCollaborationInputs(t *testing.T, database *store.Store, ctx contex
 // part of the Issue's channel (identity.IssueChannel), so a claim under
 // another number is the same channel and conflicts the same way.
 func TestWorkItemCollaborationHasOneOwnerPerIssue(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -731,6 +749,7 @@ func requireOneCollaborationOwner(t *testing.T, database *store.Store, pool *pgx
 // today through the owner lock; it guards the identity that collaboration
 // reads rely on.
 func TestWorkItemCollaborationOwnerIdentityIsUniqueAcrossKinds(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

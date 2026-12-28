@@ -62,11 +62,14 @@ No cursor grants access to a foreign repository, resource or SHA.
 ## Head and test-merge provenance
 
 `target_mapping.reviewed_head` never changes the reviewed head or mutation expected-head fence.
-A verified alternate target requires the current same-repository PR, same reviewed head/ref, same target branch, current base tip, and an unmerged PR with an available mergeability mapping.
-The actual test-merge object must have exactly the observed base and reviewed head as its ordered parents.
-The orchestrator reobserves the PR before granting access and repeats verification on every CI request.
+A verified alternate target requires the current same-repository PR, same reviewed head/ref, same target branch, an independently read current base tip, and an open, unmerged PR with an available mergeability mapping.
+The live PR's reported test-merge object must have exactly two ordered parents: that tip or a verified ancestor first, and the reviewed head second.
+The exact-tip path needs no comparison; an earlier first parent needs a bounded immutable-SHA comparison proving ancestry, not merely a successful response or a distance count.
+`base_sha` remains the live base tip and `test_merge_base_sha` records the merge's actual first parent.
+The orchestrator reobserves both the PR and base branch after the merge/ancestry reads before granting access, and repeats verification on every CI request.
+An accepted ancestor-based mapping is `verified`, not an assertion about testing against the newest base or readiness to merge.
 Unavailable mergeability grants only head reads, not guessed alternative authority.
-Changed head, base or merge mapping invalidates alternative access, including old continuations.
+Changed head or merge mapping, a base change during verification, or loss of ancestry proof invalidates alternative access, including old continuations.
 The provenance of an earlier response is not proof for a newer merge candidate and cannot authorize new reads after invalidation.
 A frozen Reviewer cannot follow a new PR head through these tools.
 

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -113,35 +114,38 @@ func TestRequiredFlushFailureStillConfirmsWholeEnvironmentStop(t *testing.T) {
 	}
 }
 
+// The controlled clock keeps slow file writes out of the caller's two seconds.
 func TestStalledRequiredFlushReservesStopTime(t *testing.T) {
-	backend, driver, request := lifecycleFixture(t, true)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	var pauseDeadline time.Time
-	backend.platform = lifecycleFaultPlatform{platform: driver,
-		pause: func(ctx context.Context, _ metadata) error {
-			pauseDeadline, _ = ctx.Deadline()
-			<-ctx.Done()
-			return ctx.Err()
-		},
-		stop: func(stopCtx context.Context, actual metadata) error {
-			if err := stopCtx.Err(); err != nil {
-				return err
-			}
-			if ctx.Err() != nil {
-				t.Fatal("flush consumed the entire caller stop budget")
-			}
-			return driver.Stop(stopCtx, actual)
-		},
-	}
-	if err := backend.EnsureKeyStopped(ctx, request.Key); err != nil {
-		t.Fatalf("stalled pause cleanup = %v", err)
-	}
-	deadline, _ := ctx.Deadline()
-	if pauseDeadline.IsZero() || deadline.Sub(pauseDeadline) < 700*time.Millisecond {
-		t.Fatalf("flush deadline %v did not reserve stop time before %v", pauseDeadline, deadline)
-	}
-	assertUnflushedRetained(t, backend, request)
+	synctest.Test(t, func(t *testing.T) {
+		backend, driver, request := lifecycleFixture(t, true)
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		var pauseDeadline time.Time
+		backend.platform = lifecycleFaultPlatform{platform: driver,
+			pause: func(ctx context.Context, _ metadata) error {
+				pauseDeadline, _ = ctx.Deadline()
+				<-ctx.Done()
+				return ctx.Err()
+			},
+			stop: func(stopCtx context.Context, actual metadata) error {
+				if err := stopCtx.Err(); err != nil {
+					return err
+				}
+				if ctx.Err() != nil {
+					t.Fatal("flush consumed the entire caller stop budget")
+				}
+				return driver.Stop(stopCtx, actual)
+			},
+		}
+		if err := backend.EnsureKeyStopped(ctx, request.Key); err != nil {
+			t.Fatalf("stalled pause cleanup = %v", err)
+		}
+		deadline, _ := ctx.Deadline()
+		if pauseDeadline.IsZero() || deadline.Sub(pauseDeadline) < time.Second {
+			t.Fatalf("flush deadline %v did not reserve stop time before %v", pauseDeadline, deadline)
+		}
+		assertUnflushedRetained(t, backend, request)
+	})
 }
 
 func TestCancellationDuringFlushStopsExactRevokedVMWithoutReceipt(t *testing.T) {

@@ -24,6 +24,7 @@ import (
 // still CREATING: its cancelled result must still be consumable, and the
 // Session must then admit the next request.
 func TestCancelledRequestOfANeverLaunchedSessionIsConsumable(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	fixture := seedCreatingAgentSession(t, harness.pool, 1)
@@ -50,7 +51,56 @@ func TestCancelledRequestOfANeverLaunchedSessionIsConsumable(t *testing.T) {
 	}
 }
 
+// A cancellation that meets a concurrent claim leaves the Turn QUEUED, since it skips
+// the execution job that the claimant locked. The request is cancelled all the same, so
+// it does not wait for an agent any more.
+func TestPostgresARequestCancelledDuringItsClaimIsNotQueued(t *testing.T) {
+	t.Parallel()
+	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	session := harness.NewSession(t)
+	request := platformRequest(session, "request-"+uuid.NewString(), "count")
+	acceptance := submitPlatform(t, session, request)
+	queued := func() bool {
+		t.Helper()
+		found, err := session.Requests.Queued(ctx, []string{request.ID})
+		if err != nil {
+			t.Fatalf("Queued() error = %v", err)
+		}
+		return found[request.ID]
+	}
+	if !queued() {
+		t.Fatal("Queued() lacks an accepted request")
+	}
+
+	claimant, err := harness.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = claimant.Rollback(context.WithoutCancel(ctx)) }()
+	var job string
+	if err := claimant.QueryRow(ctx, `SELECT id::text FROM jobs WHERE agent_turn_id = $1 AND kind = $2 FOR UPDATE`,
+		acceptance.AgentTurnID, store.RunAgentTurnJobKind).Scan(&job); err != nil {
+		t.Fatalf("lock the execution job: %v", err)
+	}
+	if _, err := session.Requests.Cancel(ctx, request.ID); err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+	var status string
+	if err := harness.pool.QueryRow(ctx, `SELECT status FROM agent_turns WHERE id = $1`, acceptance.AgentTurnID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(store.AgentTurnQueued) {
+		t.Fatalf("the Turn is %s after the cancellation, want it still QUEUED under the claimant's lock", status)
+	}
+	if queued() {
+		t.Error("Queued() has a cancelled request, want none whose cancellation was accepted")
+	}
+}
+
 func TestPostgresConsumedDeliveryFencingConformance(t *testing.T) {
+	t.Parallel()
 	runConsumedDeliveryFencingConformance(t, newPostgresPlatformHarness)
 }
 
@@ -68,6 +118,7 @@ func requireCheckViolation(t *testing.T, pool *pgxpool.Pool, constraint, stateme
 // A result without execution provenance is a neutral request cancelled
 // before its claim; no other result lacks it.
 func TestPostgresResultsWithoutExecutionProvenanceAreCancellations(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	session := harness.NewSession(t)
@@ -101,16 +152,16 @@ func newPostgresNeutralRecoveredResult(t *testing.T, harness *postgresPlatformHa
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	acceptance := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count"))
-	turn, claimed := claimWithLease(t, harness, "expiring-worker", time.Second, 8)
+	turn, claimed := claimWithLease(t, harness, "expiring-worker", time.Minute, 8)
 	if !claimed || turn.Authority().Key.AgentTurnID != acceptance.AgentTurnID {
 		t.Fatalf("Claim() = (%v, %t), want the submitted Turn", turn, claimed)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	harness.PassTime(t, time.Minute)
 	if _, recovered, err := harness.database.ClaimAndRecoverExpiredAgentTurn(ctx); err != nil || !recovered {
 		t.Fatalf("ClaimAndRecoverExpiredAgentTurn() = (%t, %v), want the expired Turn recovered", recovered, err)
 	}
 	stopWorker, err := turnexecution.NewStopWorker(harness.database, &fakeExactCleaner{}, fakeWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
-		ClaimOwner: "neutral-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 500 * time.Millisecond,
+		ClaimOwner: "neutral-stop", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 	})
 	if err != nil {
@@ -125,6 +176,7 @@ func newPostgresNeutralRecoveredResult(t *testing.T, harness *postgresPlatformHa
 // A recovered result consumed through Acknowledge settles its recovery and
 // frees the Session.
 func TestPostgresRecoveredResultIsConsumedThroughAcknowledge(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	session := harness.NewSession(t)
@@ -198,6 +250,7 @@ func (runtime drainRecordingRuntime) CloseMCP(ctx context.Context) error {
 // A cancellation request reaches a running PostgreSQL execution through its
 // lease refresh, which keeps its authority.
 func TestPostgresRefreshReportsCancellationAndKeepsAuthority(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := context.Background()
 	session := harness.NewSession(t)
@@ -232,6 +285,7 @@ func TestPostgresRefreshReportsCancellationAndKeepsAuthority(t *testing.T) {
 // The real execution worker over PostgreSQL drains MCP authority after a
 // cancellation request and publishes one cancelled result after one prompt.
 func TestPostgresExecutionWorkerDrainsAndPublishesACancelledTurn(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

@@ -43,6 +43,7 @@ import (
 // GitHub effect obligation for later workers to act on. What the
 // configurable coordinator does with these events is the V1 scenarios'.
 func TestUnboundIssueLabeledProducesNoEffects(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -141,6 +142,7 @@ func (coordinator inertCoordinator) Complete(ctx context.Context, claim webhook.
 // The service refuses to start against a database whose migration history
 // comes from an earlier baseline; it neither migrates nor reinterprets it.
 func TestOpenRefusesLegacyMigrationHistory(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

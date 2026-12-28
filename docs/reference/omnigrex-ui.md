@@ -7,18 +7,48 @@ This page has the exact rules behind the pages of the UI.
 
 | Page | Address | What it shows |
 | --- | --- | --- |
-| Overview | `/` | The Work Items of all repositories, with their state, running Stage, and estimated cost |
-| Inbox | `/inbox` | The Work Items that need a person |
-| Work Item | `/work-items/W-12` for W-12 | Its state, Change Proposal, last CI outcome, description, plan revisions, tokens and cost by Stage, and its timeline |
+| Home | `/` | The Work Items of all repositories: those that need a person, those that run, and on request the others |
+| Work Item | `/work-items/W-12` for W-12 | Its state, its latest Stages, description, timeline, Change Proposal, last CI outcome, plan revisions, and tokens and cost by Stage |
 | Usage | `/usage` | Tokens and estimated cost of every repository and Work Item |
+| New Work Item | `/work-items/new` | The form for a new Work Item |
 
-The timeline holds what people and agents said, and the starts and ends of the Attempts and Stages.
+The timeline holds what people and agents said, the starts and ends of the Attempts, and one entry for each run of a Stage.
+That entry has the last outcome of the run, how long it took, and everything that the agent reported in it.
+It says "no outcome" when the run ended without one, also when the agent asked a question before and declared nothing after it.
+The API does not tell which outcome only asked, so when a person answered or instructed the agent before it declared that it needs input, that outcome can stand there instead.
+When an agent was blocked, the Human Handoff repeats its report, and the timeline shows that report only once, in the entry of the Stage.
+Any other Human Handoff tells its details itself.
+The address `/work-items/W-12#R1` leads to the question round R1 on the page.
 
-## The inbox
+The navigation of every page counts the Work Items that wait for a person beside "Home".
+It counts all entries of [the inbox](#needs-you-the-inbox), whatever filters Home has.
+When Omnigrex cannot count them, the last number stays, if there was one, and the page tries again by itself with growing pauses.
 
-The inbox lists the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open.
-Each entry says what it needs, and the one that waits longest comes first.
-The filter "Only Work Items involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
+## Home
+
+| Part | What it lists | Order |
+| --- | --- | --- |
+| Needs you | The [inbox](#needs-you-the-inbox) | The one that waits longest first |
+| Running | The active Work Items that are not in the inbox, with Stage, Change Proposal, and the start of the Attempt | The newest first |
+| Other Work Items | The Work Items in one state: closed, completed, cancelled, dormant, or not started | By the number of the reference, the newest or the oldest first, or by title |
+
+"Running" waits for the inbox, because only this tells which active Work Items need nobody.
+While the last read of the inbox failed, "Running" shows every active Work Item with its state, except those that "Needs you" still shows.
+
+The address of Home keeps what a person chose:
+
+| Parameter | What it does |
+| --- | --- |
+| `repository`, `workflow` | Shows only the Work Items of this repository or Workflow, in all three parts |
+| `involving_me=true` | Shows under "Needs you" only what involves the person |
+| `state` | Opens "Other Work Items" with this state: `closed`, `completed`, `cancelled`, `dormant`, or `not_started` |
+| `order` | Their order, `oldest` or `title`; without it the newest comes first |
+
+## Needs you: the inbox
+
+The inbox holds the Work Items that wait for input, are in Human Handoff, are idle, or are completed with a Change Proposal that is still open.
+Home shows it under "Needs you", where each entry says what it needs.
+The filter "Only involving me" shows those that the person created or acted on in Omnigrex; it knows nothing of what they did on GitHub.
 
 The inbox reads nothing from GitHub: whether a Change Proposal is still open comes from the events of the pull request.
 So an entry can be wrong when GitHub's event is lost or late:
@@ -52,18 +82,19 @@ It writes none of them to its logs or telemetry, and the traces of the UI hold n
 
 ## Live updates
 
-The overview, the inbox, and the page of a Work Item follow what changes, whoever changed it, within a few seconds.
-They also show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
+Home, the page of a Work Item, and the count in the navigation follow what changes, whoever changed it, within a few seconds.
+Home and the page of a Work Item also show the tool that each running agent called last, whether it runs, succeeded, or failed, and the steps that the Turn used of its budget.
 What an agent ran with the tool, what the tool returned, and what the agent says while it works are not shown.
 
 | What | When an open page reads it again |
 | --- | --- |
-| The page of a Work Item, the inbox | After a change, at most every 2 seconds |
-| The overview | After a change, at most every 3 seconds |
+| The page of a Work Item | After a change, at most every 2 seconds |
+| Home, the count in the navigation | After a change, at most every 3 seconds |
 | Usage, which adds up every call that there ever was | At most every 30 seconds, and when its tab is shown again |
 | What a person can do, which asks GitHub | When a Stage or an Attempt started or ended, the state changed, somebody gave a Review or ran an action, after the merge, when the person did something, or when the tab is shown again |
 
 Each model call that is stored is a change, so the cost and the tokens grow while an agent works; its last calls can appear a few seconds after it ended.
+While the page of a Work Item cannot be read again, what a person can do there is not read either, and follows once the page is back.
 When what a person can do is out of date for another reason, such as a new commit, Omnigrex refuses the action and says why.
 
 ### Reviews and new commits
@@ -93,6 +124,7 @@ When a page opens, it reads what it shows at once, and once more when its stream
 - **Disconnects.**
   Omnigrex disconnects a reader that takes nothing for 10 seconds, and ends every stream when it stops.
   A page whose stream ends, or cannot be opened, works on, tries again after a second at first and after about a minute in the end, and reads everything again once the stream is there; after 30 seconds without one it says that it does not update by itself now.
+  A plan revision and the form for a new Work Item do not say so, because their contents never update by themselves.
 - **Sign-in.**
   Omnigrex checks who a person is when the stream opens, so an open stream stays open after their sign-in ended, until it breaks off.
   It names Work Items, Stages, and tools, and no text.

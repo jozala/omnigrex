@@ -102,7 +102,33 @@ func (server *Server) compare(basehead string) (int, any, *apiError) {
 	case behind > 0:
 		status = "behind"
 	}
-	return ok(map[string]any{"status": status, "ahead_by": ahead, "behind_by": behind, "base_commit": map[string]any{"sha": baseSHA}})
+	// Find a common ancestor from repository history, not the caller's
+	// desired answer. Prefer a common ancestor not reachable from another
+	// common ancestor (a merge base).
+	baseHistory, headHistory := server.history(baseSHA), server.history(headSHA)
+	common := []string{}
+	for sha := range baseHistory {
+		if headHistory[sha] {
+			common = append(common, sha)
+		}
+	}
+	slices.Sort(common)
+	mergeBase := ""
+	for _, candidate := range common {
+		latest := true
+		for _, other := range common {
+			if candidate != other && server.history(other)[candidate] {
+				latest = false
+				break
+			}
+		}
+		if latest {
+			mergeBase = candidate
+			break
+		}
+	}
+	return ok(map[string]any{"status": status, "ahead_by": ahead, "behind_by": behind, "total_commits": ahead,
+		"base_commit": map[string]any{"sha": baseSHA}, "merge_base_commit": map[string]any{"sha": mergeBase}})
 }
 
 // missing counts the commits of the history of from that the history of

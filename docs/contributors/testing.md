@@ -40,7 +40,7 @@ Put here what one page does, such as a refusal, an empty list, or a text that is
 
 ### The program behind the pages
 
-The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty overview to a merged Change Proposal.
+The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty Home page to a merged Change Proposal.
 Its configuration, `ui/playwright.program.config.ts`, starts the Go test `TestServesTheUIToABrowser` of `internal/scenario/configurabletarget`, which serves the UI over a fake Code Host and scripted agents at `127.0.0.1:4197`.
 That test has the build tag `browser`, so `go test ./...` leaves it out.
 Put here only what a person does across several pages, because a run takes longer and its failures say less.
@@ -98,7 +98,7 @@ Golden transcripts live in each scenario package's `testdata/baseline/`; after r
 
 ## Investigate test duration
 
-The PR `check` job captures the host-side unit, general Docker integration, and Pi protocol test commands with `go test -json -count=1`.
+The PR `docker-check` job captures the database, container, and Pi protocol test commands with `go test -json -count=1`.
 It preserves readable test progress and test failures, publishes a job summary, and uploads the `check-test-timings` artifact for seven days, including available evidence after failure.
 The two `postgres-scenarios` jobs do the same for the scenarios, in the `scenario-test-timings-first` and `scenario-test-timings-rest` artifacts.
 An interrupted or unstarted command is reported as incomplete, not as zero time.
@@ -119,14 +119,17 @@ Each capture writes `<label>.events.jsonl` and `<label>.run.json`; reporting wri
 The JSON summary includes all completed test results and fixture samples, while the Markdown tables show the slowest twenty entries per category.
 The runner expects a JSON-producing Go test command and returns its failing exit code; malformed capture output also fails an otherwise successful command.
 
-Ordinary store integration fixtures lazily share one PostgreSQL process per test-binary invocation, but each fixture gets a distinct empty database cloned from `template0`.
-The normal migration path still runs for every store initialization; no migrated application template, shared tables, or rollback-only isolation replaces fresh databases.
+Ordinary store integration fixtures lazily share one PostgreSQL process per test-binary invocation, but each fixture gets a distinct database.
+`startPostgres` gives an empty one, on which the store runs its migrations; use it for a test of migrations or of the first start of a store.
+`startMigratedPostgres`, which `openCleanStore` and `openPhaseFiveStores` use, gives a copy of a template that the migrations fill once per test binary; see [decision 0121](../decisions/0121-let-store-tests-copy-a-migrated-database.md).
+No tables are shared, and no rollback-only isolation replaces a test's own database.
 Test cleanup drops only its database, including any leaked connections, and `TestMain` removes the owned shared container after all tests finish.
 Dedicated startup/password and concurrent-migration tests, the fresh/existing migration probes, and the separate migration-engine package retain fresh PostgreSQL processes.
 The shared server retains filesystem hardening and normal durability settings; bounded WAL/checkpoint settings keep repeated fixture creation within its disposable tmpfs budget.
-This changes fixture allocation, not the suite's application-test parallelism.
-The tmpfs budget leaves room for the databases of the parallel PostgreSQL scenario tests.
-The scenario driver's PostgreSQL target is not a store test, so it copies each target's database from one template migrated per test binary instead of migrating every copy; the store suites keep migrating fresh databases.
+Store tests run in parallel, one per CPU, which `TestEveryTestRunsInParallel` enforces; it also names the few that must run alone, and why.
+More parallel tests than CPUs make the suite slower, and at four per CPU tests with short leases begin to fail.
+The tmpfs budget leaves room for the databases of the parallel store and PostgreSQL scenario tests.
+The scenario driver's PostgreSQL target copies each target's database from a migrated template in the same way.
 
 Store integration fixtures log PostgreSQL container startup, port discovery, readiness polling, removal, isolated database creation/drop, and each writable `store.Open` call.
 Reports count container-start attempts separately from per-database creation attempts so process reuse is visible.
@@ -154,6 +157,9 @@ On that host, obtain the group with `stat -c '%g' /dev/kvm`.
 From macOS, use an existing authorized remote `DOCKER_HOST=ssh://USER@HOST` and that host's numeric KVM group.
 Most source gates transfer fixtures over stdin rather than mounting client-side files.
 Image-only deployment smoke must run on the daemon host because Compose secrets are host files.
+The Microsandbox gate runs its test groups side by side.
+The memory limits of their containers add up to more than 16 GB, but in CI they left 11 GB of a 16 GB machine free.
+On a smaller host, `MISE_JOBS=1 mise run test-microsandbox` runs them one after another.
 
 | Focus | Docker task | Microsandbox task |
 | --- | --- | --- |
@@ -194,11 +200,17 @@ Never substitute real credentials into ordinary fixture gates.
 
 ## Release evidence
 
-CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
-`docker-check` also runs the checks and the browser suite of the UI.
+CI runs `docker-check`, `ui`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
+Pull Requests reuse the Go packages and the `agentd` that `main` compiled, while runs on `main` build everything from scratch ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
+The unit tests run once, in the development image of `development-qualification` ([decision 0124](../decisions/0124-run-the-unit-tests-once-in-the-development-image.md)).
+A test that skips there, for example because a tool is missing or too old, must also run by name in `docker-check`.
+`docker-check` runs three groups side by side: Go checks, the database tests, and the tests that start containers.
+The last group runs one command after another, because Omnigrex recovers every Runtime Process on its Docker host.
+A new store test that starts a Runtime Process belongs in `STORE_CONTAINER_TESTS` in `ci.yaml`.
+The checks and the browser suite of the UI run in `ui`, on a machine of their own ([decision 0125](../decisions/0125-run-the-ui-checks-in-their-own-job.md)).
 The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
-It succeeds only when all four pass, except as described next.
-A Pull Request that changes only documentation or website sources skips those four jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
+It succeeds only when all five pass, except as described next.
+A Pull Request that changes only documentation or website sources skips those five jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
 Such a Pull Request runs `non-code-qualification` instead, and `check` requires that job to pass.
 A new integration test that reads `docs/` or `website/` must run in `non-code-qualification` or the Website workflow.
 The development job pulls the exact selected golden digest, verifies the cold/offline module source, and runs the real development-container unit suite with its resource limits.

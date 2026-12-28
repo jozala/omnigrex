@@ -72,9 +72,8 @@ func deployedRun(t *testing.T, target readableTarget, files map[string]string, l
 
 // infra-retry-limit with the legacy limit, one retry (DIVERGENCES entry
 // 13): V7's specified transcript, with the order of Omnigrex label changes
-// and comments within a run of them free, the legacy golden under the
-// reviewed V7 scope rules, and, on the Work Item, one activation whose two
-// Turns both crashed, handed off TURN_FAILED.
+// and comments within a run of them free, and, on the Work Item, one
+// activation whose two Turns both crashed, handed off TURN_FAILED.
 func TestV7InfraRetryLimitBaseline(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
@@ -86,10 +85,9 @@ func TestV7InfraRetryLimitBaseline(t *testing.T) {
 		run.Step()
 		settleForADay(run)
 
-		if got, want := v3Scoped(t, "V7 replay", run.Transcript(), nil), v3Scoped(t, "V7 transcript", []byte(v7InfraRetryLimit), nil); string(got) != string(want) {
+		if got, want := v3Scoped(t, run.Transcript()), v3Scoped(t, []byte(v7InfraRetryLimit)); string(got) != string(want) {
 			t.Errorf("transcript, Omnigrex label changes and comments canonical within each run:\n%s\nwant:\n%s", got, want)
 		}
-		compareV7WithLegacyGolden(t, "infra-retry-limit", run.Transcript())
 		attempt := wantHandoff(t, mustRead(t, read), repository.HandoffTurnFailed)
 		if len(attempt.Activations) != 1 || attempt.Handoff.Activation != attempt.Activations[0].ID {
 			t.Errorf("activations %+v, Handoff %+v, want the one retried activation, named by the Handoff", attempt.Activations, attempt.Handoff)

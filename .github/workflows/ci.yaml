@@ -24,6 +24,14 @@ on:
 permissions:
   contents: read
 
+# No job uses a GitHub Actions cache, not even the default one of actions/setup-go, because a cache does not say which run saved it.
+cache-mode: none
+
+# A newer push to a Pull Request replaces its running checks. Every other run has a group of its own, so it always finishes.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -44,6 +52,12 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # Store tests that start Runtime Processes on the Docker host. Name every such test here.
+      STORE_CONTAINER_TESTS: '^(TestExecutionOrphanCleanupPreservesLegitimateProfileReservation|TestNeverStartedRuntimeRecoveryCompletesWithRealDocker)$'
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,6 +68,13 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Only main uploads them, and only Pull Requests reuse them: every run on main builds from scratch.
+      - name: Reuse the Go packages that main compiled
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci-reuse-from-main.sh go-packages "$HOME"
+
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -61,39 +82,6 @@ jobs:
             printf '%s\n' "$unformatted"
             exit 1
           fi
-
-      - name: Run static analysis
-        run: go vet ./...
-
-      - name: Run pinned dead-code gate
-        run: sh scripts/deadcode.sh go run golang.org/x/tools/cmd/deadcode@v0.50.0
-
-      - name: Set up Node
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.22.2'
-
-      - name: Check the UI
-        working-directory: ui
-        run: |
-          npm ci --no-audit --no-fund
-          npm run check
-
-      - name: Run the UI's browser suite
-        working-directory: ui
-        run: |
-          npm run build
-          npx playwright install --with-deps --only-shell chromium
-          npm run test:browser
-
-      - name: Build test timing tool
-        run: go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings
-
-      - name: Run unit tests
-        run: '"$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" unit -- go test -race -count=1 -json ./...'
-
-      - name: Test CI qualification contract
-        run: go test -race ./.github/workflows
 
       - name: Validate Docker Compose
         env:
@@ -115,30 +103,100 @@ jobs:
           docker compose -f deploy/compose.pi.yaml -f deploy/compose.pi-docker.yaml config --quiet
           docker compose -f deploy/compose.pi.yaml -f deploy/compose.pi-microsandbox.yaml config --quiet
 
-      - name: Build image
-        run: docker build --tag omnigrex/orchestrator:dev .
+      - name: Build test timing tool
+        run: go build -o "$RUNNER_TEMP/omnigrex-test-timings" ./scripts/test-timings
 
-      - name: Verify non-root image user
-        run: test "$(docker image inspect --format '{{.Config.User}}' omnigrex/orchestrator:dev)" = "10001:10001"
-
-      - name: Run Docker-backed integration tests
+      # The rest of the job runs in three groups side by side, because the tests mostly wait.
+      # The unit tests are not here: development-qualification runs them in the development image.
+      - name: Check the Go code
+        id: go-checks
+        background: true
         run: |
-          docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/pi:1.10.0 .
-          docker build --file agent/pi/diagnostic/Dockerfile --tag omnigrex/pi-diagnostic:step09 .
-          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" integration -- go test -p 1 -race -tags=integration -timeout 30m -count=1 -json ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./cmd/omnigrex
+          go vet ./...
+          sh scripts/deadcode.sh go run golang.org/x/tools/cmd/deadcode@v0.50.0
+          go test -tags=live ./internal/github -run '^$'
+          go test -race -count=1 ./.github/workflows
+          # The Git of the development image is too old for one part of this test, which skips there.
+          go test -race -count=1 -run '^TestDefaultSnapshotResolvesFilesRefAndRejectsReftable$' ./internal/workspace
+
+      - name: Run the database tests
+        id: database
+        background: true
+        run: |
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" integration -- go test -p 1 -race -tags=integration -timeout 30m -count=1 -json -skip "$STORE_CONTAINER_TESTS" ./internal/store ./internal/store/migrations ./internal/deployment ./cmd/omnigrex
+
+      - name: Build the image of the container tests
+        run: docker build --file agent/pi/Dockerfile --target golden --tag omnigrex/pi:1.10.0 .
+
+      - name: Build the image of the Pi protocol tests
+        id: diagnostic-image
+        background: true
+        run: docker build --file agent/pi/diagnostic/Dockerfile --tag omnigrex/pi-diagnostic:step09 .
+
+      - name: Build the images of the Pi workflow tests
+        id: workflow-images
+        background: true
+        run: OMNIGREX_PI_BACKEND=docker sh scripts/build-pi-workflow-images.sh
+
+      # Omnigrex recovers every Runtime Process on its Docker host, so the commands of the next four test steps must stay one after another.
+      - name: Run the container tests
+        run: |
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" containers -- go test -race -tags=integration -timeout 30m -count=1 -json ./internal/runtime/docker
+          "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" store-containers -- go test -race -tags=integration -timeout 30m -count=1 -json -run "$STORE_CONTAINER_TESTS" ./internal/store
+
+      # Only the deployment test needs this image, so its build leaves the processors to the other images first.
+      - name: Build the image of the deployment test
+        id: orchestrator-image
+        background: true
+        run: |
+          docker build --tag omnigrex/orchestrator:dev .
+          test "$(docker image inspect --format '{{.Config.User}}' omnigrex/orchestrator:dev)" = "10001:10001"
+
+      - name: Wait for the image of the Pi protocol tests
+        wait: [diagnostic-image]
+
+      - name: Run the Pi protocol tests
+        run: |
           OMNIGREX_PI_PROTOCOL_INTEGRATION=1 OMNIGREX_PI_BACKEND=docker "$RUNNER_TEMP/omnigrex-test-timings" run "$RUNNER_TEMP/test-timings" pi-protocol -- go test -race -tags=integration -timeout 15m -count=1 -json ./internal/runtime/pi
-          OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap)$' sh scripts/test-pi-workflow.sh
-          OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^TestPiFailureRecovery$' sh scripts/test-pi-workflow.sh
+
+      - name: Wait for the images of the Pi workflow tests
+        wait: [workflow-images]
+
+      - name: Run the Pi workflow and upgrade tests
+        run: |
+          OMNIGREX_PI_BACKEND=docker OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' sh scripts/test-pi-workflow.sh
           OMNIGREX_PI_UPGRADE_MODE=bundle OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-upgrade.sh
           OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-bundle-requalification.sh
-          OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-deployment.sh
 
-      - name: Compile live GitHub App gate
-        run: go test -tags=live ./internal/github -run '^$'
+      - name: Wait for the image of the deployment test
+        wait: [orchestrator-image]
+
+      - name: Run the deployment test
+        run: OMNIGREX_PI_BACKEND=docker sh scripts/test-pi-deployment.sh
+
+      - name: Wait for the other groups
+        wait: [go-checks, database]
+
+      # These files only help Pull Requests, so main does not fail without them.
+      - name: Pack the Go packages for Pull Requests
+        id: go-packages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: tar -C "$HOME" -cf "$RUNNER_TEMP/go-packages.tar" .cache/go-build go/pkg/mod
+
+      - name: Upload the Go packages for Pull Requests
+        if: steps.go-packages.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: go-packages
+          path: ${{ runner.temp }}/go-packages.tar
+          compression-level: 1
+          retention-days: 7
 
       - name: Summarize test timings
         if: always()
-        run: go run ./scripts/test-timings report "$RUNNER_TEMP/test-timings" unit integration pi-protocol >> "$GITHUB_STEP_SUMMARY"
+        run: go run ./scripts/test-timings report "$RUNNER_TEMP/test-timings" integration containers store-containers pi-protocol >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload test timings
         if: always()
@@ -149,10 +207,51 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # Browser tests that open many pages can run out of time next to other work, so the UI has a machine of its own.
+  ui:
+    needs: changes
+    if: needs.changes.outputs.code_qualification == 'required'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.2'
+
+      - name: Build the UI
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Check the UI
+        working-directory: ui
+        run: npm run check
+
+      # The last tests of the suite start Omnigrex itself, which needs Go.
+      - name: Run the browser suite
+        working-directory: ui
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:browser
+
   postgres-scenarios:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -167,6 +266,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      # Only main uploads them, and only Pull Requests reuse them: every run on main builds from scratch.
+      - name: Reuse the Go packages that main compiled
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci-reuse-from-main.sh go-packages "$HOME"
 
       - name: Run the scenarios on PostgreSQL
         run: |
@@ -197,7 +303,7 @@ jobs:
       - name: Build the development environment and qualify its module source
         run: |
           golden="$(jq -er .image agent/pi/selected-bundle.json)"
-          docker pull "$golden"
+          sh scripts/docker-pull.sh "$golden"
           docker build --platform linux/amd64 --file agent/environments/omnigrex/Dockerfile --target development \
             --build-arg "OMNIGREX_GOLDEN_IMAGE=$golden" --tag omnigrex/development:dev .
           sh scripts/test-development-image-cache.sh
@@ -207,6 +313,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 90
     steps:
       - name: Check out repository
@@ -225,10 +334,36 @@ jobs:
           echo '2af841603ad2981529f230add15c601c64e3a81a79f4f41e9860eb38b7672771  /tmp/mise' | sha256sum -c -
           chmod 0755 /tmp/mise
           echo /tmp >> "$GITHUB_PATH"
+      # agentd takes minutes to compile and test. A Pull Request reuses main's only when all of its sources are the same.
+      - name: Reuse the agentd that main compiled
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
+        run: |
+          mkdir "$RUNNER_TEMP/agentd"
+          sh scripts/ci-reuse-from-main.sh "$NAME" "$RUNNER_TEMP/agentd"
+          if [ -e "$RUNNER_TEMP/agentd/agentd" ]; then echo "OMNIGREX_MICROSANDBOX_AGENTD=$RUNNER_TEMP/agentd" >> "$GITHUB_ENV"; fi
       - name: Qualify shared conformance and Pi lifecycle on microVMs
         run: |
           mise install
           mise run test-microsandbox
+      # This file only helps Pull Requests, so main does not fail without it.
+      - name: Pack the compiled agentd for Pull Requests
+        id: agentd
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: |
+          docker build --file Dockerfile.microsandbox --target agentd --output "$RUNNER_TEMP/agentd" .
+          tar -C "$RUNNER_TEMP/agentd" -cf "$RUNNER_TEMP/agentd.tar" agentd
+      - name: Upload the compiled agentd for Pull Requests
+        if: steps.agentd.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}
+          path: ${{ runner.temp }}/agentd.tar
+          retention-days: 30
 
   # A Pull Request that changes only documentation or website sources cannot change the product's code, images, or deployment files.
   # Website deployment files such as website/scripts/deploy.sh are qualified by the Website workflow.
@@ -265,7 +400,7 @@ jobs:
   # Keep the existing required check context while the qualifications run independently.
   check:
     if: always()
-    needs: [changes, docker-check, postgres-scenarios, development-qualification, microsandbox, non-code-qualification]
+    needs: [changes, docker-check, ui, postgres-scenarios, development-qualification, microsandbox, non-code-qualification]
     runs-on: ubuntu-latest
     steps:
       - name: Require every applicable qualification to pass
@@ -274,6 +409,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           CODE_QUALIFICATION: ${{ needs.changes.outputs.code_qualification }}
           DOCKER_CHECK: ${{ needs.docker-check.result }}
+          UI: ${{ needs.ui.result }}
           POSTGRES_SCENARIOS: ${{ needs.postgres-scenarios.result }}
           DEVELOPMENT_QUALIFICATION: ${{ needs.development-qualification.result }}
           MICROSANDBOX: ${{ needs.microsandbox.result }}
@@ -283,6 +419,7 @@ jobs:
           case "$CODE_QUALIFICATION" in
             required)
               test "$DOCKER_CHECK" = success
+              test "$UI" = success
               test "$POSTGRES_SCENARIOS" = success
               test "$DEVELOPMENT_QUALIFICATION" = success
               test "$MICROSANDBOX" = success
@@ -293,6 +430,7 @@ jobs:
               test "$EVENT_NAME" = pull_request
               test "$NON_CODE_QUALIFICATION" = success
               test "$DOCKER_CHECK" = skipped
+              test "$UI" = skipped
               test "$POSTGRES_SCENARIOS" = skipped
               test "$DEVELOPMENT_QUALIFICATION" = skipped
               test "$MICROSANDBOX" = skipped
@@ -424,15 +562,16 @@ jobs:
           sh scripts/test-pi-deployment.sh
 
   development-smoke-microsandbox:
-    needs: [publish, deploy-smoke, deploy-smoke-microsandbox]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.deploy-smoke.result == 'success' && needs.deploy-smoke-microsandbox.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
     env:
       OMNIGREX_DEVELOPMENT_IMAGE: ${{ needs.publish.outputs.development_image }}
+      OMNIGREX_MICROSANDBOX_RUNTIME_IMAGE: ${{ needs.publish.outputs.orchestrator_microsandbox_image }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -448,7 +587,7 @@ jobs:
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
       - name: Qualify the exact published module source
         run: |
-          docker pull "$OMNIGREX_DEVELOPMENT_IMAGE"
+          sh scripts/docker-pull.sh "$OMNIGREX_DEVELOPMENT_IMAGE"
           sh scripts/test-development-image-cache.sh
       - name: Qualify the exact published environment on Microsandbox
         run: sh scripts/test-development-image-microsandbox.sh
