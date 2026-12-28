@@ -109,17 +109,35 @@ test('a footnote and its reference lead to each other, also when two texts name 
   expect(new Set(ids).size, ids.join(' ')).toBe(ids.length);
 });
 
-test('a link to another page of Omnigrex is like any other of its links', async ({ page }) => {
+test('a link to another page of Omnigrex does not leave it, and keeps what the person writes', async ({ page }) => {
   await answer(page, {});
   await page.goto('/');
   const { origin, hostname } = new URL(page.url());
   // What another port serves is not Omnigrex.
-  await open(page, `Like ${origin}/work-items/W-12, but not [there](http://${hostname}:1/work-items/W-12).`);
+  const description = [
+    `Like ${origin}/work-items/W-12, but not [there](http://${hostname}:1/work-items/W-12).`,
+    // The browser takes this one as relative to the page.
+    `[Here](${new URL(origin).protocol}W-12)`,
+  ].join('\n\n');
+  await answer(page, {
+    pages: [{ work_item: logo, description, timeline: [], plan_revisions: [] }],
+    actions: { 'W-1': { actions: [], review_commit: 'a'.repeat(40) } },
+  });
+  await page.goto('/work-items/W-1');
 
-  const link = page.getByRole('link', { name: `${origin}/work-items/W-12`, exact: true });
-  await expect(link).toHaveAttribute('href', `${origin}/work-items/W-12`);
-  await expect(link).toHaveAccessibleDescription('');
-  await expect(link).not.toHaveAttribute('target');
-  await expect(link.locator('svg')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'there' })).toHaveAccessibleDescription('Leaves Omnigrex');
+  const draft = page.getByRole('textbox', { name: 'Text', exact: true });
+  await draft.fill('Greet them by name.');
+  for (const name of [`${origin}/work-items/W-12`, 'Here']) {
+    const link = page.getByRole('link', { name, exact: true });
+    await expect(link).toHaveJSProperty('href', `${origin}/work-items/W-12`);
+    await expect(link).toHaveAccessibleDescription('');
+    await expect(link.locator('svg')).toHaveCount(0);
+    const opened = page.context().waitForEvent('page');
+    await link.click();
+    const other = await opened;
+    await expect(other).toHaveURL('/work-items/W-12');
+    await other.close();
+    await expect(draft).toHaveValue('Greet them by name.');
+  }
 });

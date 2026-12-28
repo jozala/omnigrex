@@ -22,6 +22,7 @@ Your name at its end says as whom you are signed in.
 On a phone, the button **Menu** at the top opens the navigation, and the plus beside it opens the form for new work.
 
 A link with the icon of an arrow that leaves a box leads out of Omnigrex, such as to GitHub, and opens in a new tab.
+A link to Omnigrex in a text that a person or an agent wrote opens in a new tab, too, so you keep what you are writing.
 
 ## The overview
 

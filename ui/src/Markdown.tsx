@@ -34,9 +34,13 @@ function Link({ id, href, children, ...rest }: JSX.IntrinsicElements['a']) {
     );
   }
   const words = <InLink value={true}>{children}</InLink>;
-  // People paste the addresses of Work Items, too.
-  if (new URL(href).origin === window.location.origin) {
-    return <a href={href}>{words}</a>;
+  // People paste the addresses of Work Items, too. A new tab keeps what somebody writes in this one.
+  if (new URL(href, window.location.href).origin === window.location.origin) {
+    return (
+      <a href={href} target="_blank" rel="noopener">
+        {words}
+      </a>
+    );
   }
   return <ExternalLink href={href}>{words}</ExternalLink>;
 }
