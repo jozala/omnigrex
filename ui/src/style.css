@@ -218,24 +218,6 @@ main > section {
   margin-top: calc(0.5 * var(--space));
 }
 
-.entry {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
-  padding: 0.75rem var(--space);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
-}
-
-.origin {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
 .writing {
   display: grid;
   gap: 0.75rem;
