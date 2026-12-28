@@ -153,7 +153,7 @@ func TestWebhookFailureAcknowledgementKeepsTransientFailureRetryableAfterDelay(t
 	deliveryID := uuid.NewString()
 	insertWebhook(t, inbox, ctx, deliveryID)
 	claim := claimWebhook(t, inbox, ctx, "transient-processor")
-	if err := inbox.AcknowledgeFailure(ctx, claim.DeliveryID, claim.ClaimToken, claim.AttemptCount, errors.New("temporarily unavailable"), true, 300*time.Millisecond); err != nil {
+	if err := inbox.AcknowledgeFailure(ctx, claim.DeliveryID, claim.ClaimToken, claim.AttemptCount, errors.New("temporarily unavailable"), true, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if status, lastError := webhookStatus(t, pool, ctx, deliveryID); status != "PENDING" || lastError != "temporarily unavailable" {
@@ -162,7 +162,7 @@ func TestWebhookFailureAcknowledgementKeepsTransientFailureRetryableAfterDelay(t
 	if early, err := inbox.ClaimDelivery(ctx, "transient-processor", time.Minute); err != nil || early != nil {
 		t.Fatalf("ClaimDelivery() before the retry delay = (%#v, %v), want nothing", early, err)
 	}
-	time.Sleep(350 * time.Millisecond)
+	passTime(t, pool, ctx, time.Minute)
 	if retried := claimWebhook(t, inbox, ctx, "transient-processor"); retried.DeliveryID != deliveryID || retried.AttemptCount != 2 {
 		t.Fatalf("retried claim = %#v", retried)
 	}
@@ -187,7 +187,7 @@ func TestWebhookFailureAcknowledgementTerminallyFailsDeterministicError(t *testi
 
 func TestClaimWebhookDeliveryOrdersDueRetriesAndKeepsImmediateRetriesBehindFreshWork(t *testing.T) {
 	t.Parallel()
-	databases, _ := openPhaseFiveStores(t, 1)
+	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -210,7 +210,7 @@ func TestClaimWebhookDeliveryOrdersDueRetriesAndKeepsImmediateRetriesBehindFresh
 	if err := inbox.AcknowledgeFailure(ctx, delayed.DeliveryID, delayed.ClaimToken, delayed.AttemptCount, errors.New("delayed"), true, 100*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	passTime(t, pool, ctx, 150*time.Millisecond)
 	laterID := uuid.NewString()
 	insertWebhook(t, inbox, ctx, laterID)
 	if next := claimWebhook(t, inbox, ctx, "processor"); next.DeliveryID != poisonID {
