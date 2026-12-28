@@ -12,6 +12,7 @@ import (
 )
 
 func TestPostgresRetryLineageSkipsANeverAdmittedRetry(t *testing.T) {
+	t.Parallel()
 	runRetryLineageSkipsANeverAdmittedRetry(t, newPostgresLineagePlatform)
 }
 
@@ -21,6 +22,7 @@ func TestPostgresRetryLineageSkipsANeverAdmittedRetry(t *testing.T) {
 // Sessions, which the retry admission's own-Session check guards only in
 // Go.
 func TestPostgresLineageRootIsATurnOfTheSameSession(t *testing.T) {
+	t.Parallel()
 	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
 	ctx := t.Context()
 	turnOf := func(session platformSession) string {

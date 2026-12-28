@@ -636,6 +636,9 @@ touch "$stage"
 			if err := os.Mkdir(filepath.Join(dir, "scripts"), 0o700); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(dir, "scripts/docker-pull.sh"), []byte("exec docker pull \"$@\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			for script, stage := range map[string]string{"test-development-image-cache.sh": "module-source", "test-development-image-unit.sh": "unit-suite"} {
 				body := "set -eu\ntest -f development\necho " + stage + " >> events\ntest \"$FAIL\" != " + stage + "\n"
 				if err := os.WriteFile(filepath.Join(dir, "scripts", script), []byte(body), 0o600); err != nil {

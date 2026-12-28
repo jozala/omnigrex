@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"unicode"
 )
@@ -181,6 +182,22 @@ func checkLinks(root, path string) []error {
 	return problems
 }
 
+var documentAnchors sync.Map // path -> map[string]bool
+
+// anchorsOf reads each document once, however many links point into it.
+func anchorsOf(path string) (map[string]bool, error) {
+	if anchors, ok := documentAnchors.Load(path); ok {
+		return anchors.(map[string]bool), nil
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	anchors, _ := markdown(string(content))
+	documentAnchors.Store(path, anchors)
+	return anchors, nil
+}
+
 func checkTarget(root, source, target string) error {
 	parsed, err := url.Parse(target)
 	if err != nil {
@@ -210,11 +227,10 @@ func checkTarget(root, source, target string) error {
 	if parsed.Fragment == "" || !strings.EqualFold(filepath.Ext(path), ".md") {
 		return nil
 	}
-	content, err := os.ReadFile(path)
+	anchors, err := anchorsOf(path)
 	if err != nil {
 		return err
 	}
-	anchors, _ := markdown(string(content))
 	if !anchors[parsed.Fragment] {
 		return fmt.Errorf("missing anchor #%s", parsed.Fragment)
 	}

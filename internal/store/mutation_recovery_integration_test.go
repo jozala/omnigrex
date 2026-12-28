@@ -20,6 +20,7 @@ import (
 )
 
 func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 21)
@@ -210,6 +211,7 @@ func TestAgentTurnMutationReconciliationWorkerSeams(t *testing.T) {
 }
 
 func TestRecoveredSubmitReviewBindsReviewerActor(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	fixture := seedAgentSession(t, pool, 34)
@@ -321,6 +323,7 @@ func TestRecoveredSubmitReviewBindsReviewerActor(t *testing.T) {
 }
 
 func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -399,6 +402,7 @@ func TestSucceededMutationVerificationExhaustionKeepsTheSucceededLedger(t *testi
 // stop keeps failing. This is what keeps the reconciliation from running
 // before the stop, which the worker no longer waits for in-process.
 func TestMutationReconciliationIsClaimableOnlyOnceTheRuntimeStopIsDurable(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -477,6 +481,7 @@ func recoveredWithSucceededMutation(t *testing.T, database *store.Store, pool *p
 // claimed lease, as a divergence of the gate and Prepare's guard would.
 // The binding offers the release as Release(context.Context) error.
 func TestAnUnsettledMutationReconciliationReleasesItsLease(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -525,6 +530,7 @@ func TestAnUnsettledMutationReconciliationReleasesItsLease(t *testing.T) {
 }
 
 func TestConcurrentSucceededMutationVerificationRunsOnce(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 4)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

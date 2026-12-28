@@ -18,6 +18,7 @@ import (
 )
 
 func TestRuntimeProfileCompatibilityResultRecordIsIdempotentAndConflictDetecting(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	source, target := compatibilityProfile(t, "a", "amd64"), compatibilityProfile(t, "b", "amd64")
@@ -57,6 +58,7 @@ func TestRuntimeProfileCompatibilityResultRecordIsIdempotentAndConflictDetecting
 }
 
 func TestPiCompatibilityResultsAreBackendScopedAndImmutable(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	source, target := compatibilityProfile(t, "a", "amd64"), compatibilityProfile(t, "b", "amd64")
@@ -79,6 +81,7 @@ func TestPiCompatibilityResultsAreBackendScopedAndImmutable(t *testing.T) {
 }
 
 func TestPiCompatibilityImportRollsBackOnExistingEvidenceConflict(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	source, target := compatibilityProfile(t, "a", "amd64"), compatibilityProfile(t, "b", "amd64")
@@ -100,6 +103,7 @@ func TestPiCompatibilityImportRollsBackOnExistingEvidenceConflict(t *testing.T) 
 }
 
 func TestPiQualificationCannotRebindProtectedParticipantOrSession(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	source, target := compatibilityProfile(t, "a", "amd64"), compatibilityProfile(t, "b", "amd64")
@@ -119,6 +123,7 @@ func TestPiQualificationCannotRebindProtectedParticipantOrSession(t *testing.T) 
 }
 
 func TestPiQualificationPersistsEveryExactAxis(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	source, target := compatibilityProfile(t, "a", "amd64"), compatibilityProfile(t, "b", "amd64")
@@ -160,6 +165,7 @@ func TestPiQualificationPersistsEveryExactAxis(t *testing.T) {
 }
 
 func TestPiCompatibilityImportRejectsUnsupportedEvidenceAtomically(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	source, target := compatibilityProfile(t, "a", "amd64"), compatibilityProfile(t, "b", "amd64")
@@ -197,6 +203,7 @@ func TestPiCompatibilityImportRejectsUnsupportedEvidenceAtomically(t *testing.T)
 }
 
 func TestRuntimeProfileCompatibilityResultPersistsAcrossStoreRestart(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()

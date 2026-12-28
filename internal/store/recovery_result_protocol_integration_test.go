@@ -33,6 +33,7 @@ import (
 // a late stop-failure acknowledgment does not reopen the barrier.
 // Consumption settles the recovery exactly once.
 func TestRecoveryStopAcknowledgmentPublishesRecoveredResult(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -77,6 +78,7 @@ func TestRecoveryStopAcknowledgmentPublishesRecoveredResult(t *testing.T) {
 // whose stop worker confirmed an OOM kill: the published result carries the
 // evidence.
 func TestRecoveredOOMResultKeepsRuntimeEvidence(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -108,6 +110,7 @@ func TestRecoveredOOMResultKeepsRuntimeEvidence(t *testing.T) {
 // leaves the mutation barrier pending and publishes nothing; the
 // reconciliation completion closes the last barrier and publishes once.
 func TestMutationReconciliationCompletionPublishesRecoveredResult(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -145,6 +148,7 @@ func TestMutationReconciliationCompletionPublishesRecoveredResult(t *testing.T) 
 // unknown, and recovery found the pushed head on the branch. A later Turn of the
 // Work Item knows it as published.
 func TestAReconciledPublicationIsAPublishedHead(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -185,6 +189,7 @@ func TestAReconciledPublicationIsAPublishedHead(t *testing.T) {
 // a technical fact and publishes the exhaustion with its diagnostic for the
 // owner to act on.
 func TestMutationReconciliationExhaustionPublishesFailureFact(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -216,6 +221,7 @@ func TestMutationReconciliationExhaustionPublishesFailureFact(t *testing.T) {
 // replay; a checkpoint with another digest is a conflict that rolls the
 // acknowledgment back and is never replaced.
 func TestRecoveryPublicationReplayRequiresTheSameDigest(t *testing.T) {
+	t.Parallel()
 	for index, test := range []struct {
 		name     string
 		digest   func(turnID string, epoch int64) []byte

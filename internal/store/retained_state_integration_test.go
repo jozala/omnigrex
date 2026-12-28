@@ -21,6 +21,7 @@ import (
 )
 
 func TestRetainedStateBindingsPersistAndFenceWriters(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -102,6 +103,7 @@ func TestRetainedStateBindingsPersistAndFenceWriters(t *testing.T) {
 }
 
 func TestRetainedStateOfflineRecoveryExcludesCollectionAndConcurrentWriters(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -139,6 +141,7 @@ func TestRetainedStateOfflineRecoveryExcludesCollectionAndConcurrentWriters(t *t
 }
 
 func TestRetainedStateCollectionKeepsNeighborProtectedAndReadinessAvailable(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

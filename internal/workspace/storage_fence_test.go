@@ -29,7 +29,11 @@ func TestStorageFenceExcludesCollectionAndRejectsLateWriters(t *testing.T) {
 	go func() {
 		done <- l.WithParticipantStorageWriter(context.Background(), cleanupID, func(context.Context) error { close(entered); <-release; return nil })
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("the writer ended before it had the storage: %v", err)
+	}
 	collecting.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

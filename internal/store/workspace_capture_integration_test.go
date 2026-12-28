@@ -24,6 +24,7 @@ import (
 )
 
 func TestTerminalCaptureFixtureRetainsOriginalWorkspaceEvidence(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx := context.Background()
 	_, lease, _ := openCollaborationTurn(t, databases[0], pool, ctx, 1081, role.Developer, "")

@@ -24,6 +24,7 @@ import (
 )
 
 func TestWorkspaceCaptureLedgerSurvivesStoreReopenWithOneConnection(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	password := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(password, []byte(postgresPassword), 0o600); err != nil {
@@ -99,6 +100,7 @@ func TestWorkspaceCaptureLedgerSurvivesStoreReopenWithOneConnection(t *testing.T
 }
 
 func TestWorkspaceCaptureLedgerKeepsSealedIdentityAfterEntireArtifactLoss(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ref, _ := workspaceLedgerFixture(t, database, pool, 1705)
@@ -131,6 +133,7 @@ func TestWorkspaceCaptureLedgerKeepsSealedIdentityAfterEntireArtifactLoss(t *tes
 }
 
 func TestWorkspaceCaptureLedgerRejectsReinterpretationAndInvalidDurableKeys(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx := context.Background()
@@ -229,6 +232,7 @@ func TestWorkspaceCaptureLedgerRejectsReinterpretationAndInvalidDurableKeys(t *t
 }
 
 func TestWorkspaceCaptureLedgerSerializesCompetingSeals(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ref, _ := workspaceLedgerFixture(t, databases[0], pool, 1703)
 	other := ref
@@ -275,6 +279,7 @@ func TestWorkspaceCaptureLedgerSerializesCompetingSeals(t *testing.T) {
 }
 
 func TestWorkspaceCaptureLedgerRejectsMalformedRequests(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ref, _ := workspaceLedgerFixture(t, databases[0], pool, 1704)
 	for _, edit := range []func(*execution.CaptureRef){
@@ -378,6 +383,7 @@ func workspaceLedgerArchive(t *testing.T, content string) []byte {
 // A Turn's heartbeat runs while its publication seals the workspace capture, so
 // both must lock the Participant, the Session, and the Turn in the same order.
 func TestWorkspaceCaptureSealsWhileTheTurnsHeartbeatRuns(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

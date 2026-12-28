@@ -15,6 +15,7 @@ import (
 )
 
 func TestSnapshotInstallationCannotSucceedAfterControlLoss(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 1802)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -64,6 +65,7 @@ func TestSnapshotInstallationCannotSucceedAfterControlLoss(t *testing.T) {
 }
 
 func TestSnapshotInstallationKeepsHeartbeatsLive(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 1801)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

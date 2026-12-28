@@ -20,6 +20,7 @@ import (
 )
 
 func TestTheCoordinatorActivationsHoldOnlyTheProvidersOpaqueState(t *testing.T) {
+	t.Parallel()
 	columns := tableColumns(t, embeddedMigrations(t), "coordinator_activations")
 	for _, githubShaped := range []string{"checks_base_sha", "checks_test_merge", "checks_required", "review_watermark", "review_watermark_proposal"} {
 		if slices.Contains(columns, githubShaped) {
@@ -46,6 +47,7 @@ func TestTheCoordinatorActivationsHoldOnlyTheProvidersOpaqueState(t *testing.T) 
 // repository is the core's own (M8 slice S1, UI-Q3), and its Linked Issue is
 // a row of work_item_linked_issues (UI-Q15).
 func TestNoCoordinatorTableHoldsAGitHubShapedColumn(t *testing.T) {
+	t.Parallel()
 	schema := embeddedMigrations(t)
 	tables := regexp.MustCompile(`(?m)^CREATE TABLE public\.(coordinator_[a-z_]+) \(`).FindAllStringSubmatch(schema, -1)
 	if len(tables) < 8 {

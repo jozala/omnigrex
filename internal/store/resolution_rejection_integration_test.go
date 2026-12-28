@@ -17,6 +17,7 @@ import (
 )
 
 func TestResolutionRejectionDurableReceiptAndFreshCorrection(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

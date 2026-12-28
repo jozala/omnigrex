@@ -24,6 +24,7 @@ import (
 // evidence unavailable until delivery attempts are exhausted, keeps failing
 // past the budget, and then lets the same delivery consume the result.
 func TestResultDeliveryExhaustionKeepsTheResultPending(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -73,6 +74,7 @@ func TestResultDeliveryExhaustionKeepsTheResultPending(t *testing.T) {
 // result pending; claiming never fails, and a later consumer consumes the
 // result once.
 func TestResultDeliveryLeaseExpiryOnFinalAttemptKeepsTheResultPending(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

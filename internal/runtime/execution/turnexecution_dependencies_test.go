@@ -26,16 +26,14 @@ package execution_test
 //     reads.
 
 import (
-	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -55,58 +53,31 @@ var turnExecutionForbiddenFamilies = []string{
 func TestTurnExecutionPlatformExistsAndDoesNotReachApplicationOrBackends(t *testing.T) {
 	const internal = "github.com/jozala/omnigrex/internal/"
 	reported := map[string]bool{}
-	for _, target := range []struct{ os, arch string }{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
-		for _, tags := range []string{"", "integration", "microsandbox", "integration,microsandbox"} {
-			// The explicit root makes a missing package fail go list; the
-			// pattern adds any package placed under it.
-			command := exec.Command("go", "list", "-json", "-tags="+tags, turnExecutionPackage, turnExecutionPackage+"/...")
-			command.Env = append(os.Environ(), "GOOS="+target.os, "GOARCH="+target.arch, "CGO_ENABLED=0")
-			output, err := command.Output()
-			if err != nil {
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) {
-					t.Fatalf("go list %s (%s/%s, tags %q): %v\n%s", turnExecutionPackage, target.os, target.arch, tags, err, exitErr.Stderr)
-				}
-				t.Fatal(err)
+	for _, variant := range buildVariants("0") {
+		listing := listModule(t, variant)
+		if _, ok := listing[turnExecutionPackage]; !ok {
+			t.Fatalf("go list did not report %s (%s)", turnExecutionPackage, variant)
+		}
+		ownsSession := false
+		for path, pkg := range listing {
+			if !packageFamily(path, turnExecutionPackage) {
+				continue
 			}
-			decoder := json.NewDecoder(strings.NewReader(string(output)))
-			sawRoot, ownsSession := false, false
-			for {
-				var pkg struct {
-					ImportPath string
-					Imports    []string
-					Deps       []string
+			ownsSession = ownsSession || slices.Contains(pkg.Imports, internal+"runtime/session")
+			for _, dependency := range pkg.Deps {
+				forbidden := backendPackage(dependency)
+				for _, family := range turnExecutionForbiddenFamilies {
+					forbidden = forbidden || packageFamily(dependency, internal+family)
 				}
-				if err := decoder.Decode(&pkg); err == io.EOF {
-					break
-				} else if err != nil {
-					t.Fatal(err)
-				}
-				if !packageFamily(pkg.ImportPath, turnExecutionPackage) {
-					t.Fatalf("unexpected package %s in go list output", pkg.ImportPath)
-				}
-				sawRoot = sawRoot || pkg.ImportPath == turnExecutionPackage
-				for _, imported := range pkg.Imports {
-					ownsSession = ownsSession || imported == internal+"runtime/session"
-				}
-				for _, dependency := range pkg.Deps {
-					forbidden := backendPackage(dependency)
-					for _, family := range turnExecutionForbiddenFamilies {
-						forbidden = forbidden || packageFamily(dependency, internal+family)
-					}
-					if forbidden && !reported[pkg.ImportPath+" "+dependency] {
-						reported[pkg.ImportPath+" "+dependency] = true
-						t.Errorf("%s reaches %s (%s/%s, tags %q)", pkg.ImportPath, dependency, target.os, target.arch, tags)
-					}
+				if forbidden && !reported[path+" "+dependency] {
+					reported[path+" "+dependency] = true
+					t.Errorf("%s reaches %s (%s)", path, dependency, variant)
 				}
 			}
-			if !sawRoot {
-				t.Fatalf("go list did not report %s (%s/%s, tags %q)", turnExecutionPackage, target.os, target.arch, tags)
-			}
-			if !ownsSession && !reported["session owner"] {
-				reported["session owner"] = true
-				t.Errorf("internal/turnexecution does not import internal/runtime/session; the execution owner constructs Session coordination (%s/%s, tags %q)", target.os, target.arch, tags)
-			}
+		}
+		if !ownsSession && !reported["session owner"] {
+			reported["session owner"] = true
+			t.Errorf("internal/turnexecution does not import internal/runtime/session; the execution owner constructs Session coordination (%s)", variant)
 		}
 	}
 }

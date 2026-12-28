@@ -16,6 +16,7 @@ import (
 )
 
 func TestProtectedRuntimeBindingsRemainUntilCollectionFinalization(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -43,6 +44,7 @@ func TestProtectedRuntimeBindingsRemainUntilCollectionFinalization(t *testing.T)
 }
 
 func TestProtectedRuntimeBindingsIncludeDistinctActiveAndRetainedDigests(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -56,6 +58,7 @@ func TestProtectedRuntimeBindingsIncludeDistinctActiveAndRetainedDigests(t *test
 }
 
 func TestProtectedRuntimeBindingsRejectInconsistentAssignmentAndSession(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -70,6 +73,7 @@ func TestProtectedRuntimeBindingsRejectInconsistentAssignmentAndSession(t *testi
 }
 
 func TestProtectedRuntimeBindingsRejectMutableTagsAndLocalImageIDs(t *testing.T) {
+	t.Parallel()
 	for index, image := range []string{
 		"registry.example/omnigrex/pi:latest",
 		"sha256:" + strings.Repeat("f", 64),
