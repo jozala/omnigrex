@@ -54,14 +54,17 @@ The binary embeds the built application, and one listener serves both ([decision
 A page learns what changed from one event stream, and then reads it again from the API:
 
 ```text
-write to a Work Item -> repository.Announcing -+
-                                               +-> Coordinator.Listen -> GET /api/events -> page -> GET /api/...
-Agent Events of a running Turn ----------------+
+write to a Work Item -> repository.Announcing --+
+claim of a queued Turn -> Coordinator.BindTurn -+
+                                                +-> Coordinator.Listen -> GET /api/events -> page -> GET /api/...
+Agent Events of a running Turn -----------------+
 ```
 
 The stream names the Work Items that changed, and says for each running Turn its Stage, its last tool, and its steps.
 It carries no text of a Work Item, and nothing in it is stored: a page that lost it connects again and reads everything anew.
 So a page works without the stream, too, but does not update by itself.
+The API tells what the active Stage of a running Work Item waits for (`stage_waits`): the checks of the Code Host, by the kind of the Stage in the Attempt's Definition, or a free agent, while the Stage's Turn request is queued on the execution platform (`TurnRequests.Queued`).
+An agent that takes a queued Turn writes nothing to the Work Item, so `Coordinator.BindTurn` tells the stream of it, before the Runtime Process is launched.
 [Live updates](../reference/omnigrex-ui.md#live-updates) has the times and limits, and `ui/src/live/` the application's side.
 
 ## Execution platform and Workflow coordination

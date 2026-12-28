@@ -52,6 +52,12 @@ PostgreSQL notifications were rejected, because one orchestrator process writes 
 A second orchestrator over the same database would need them.
 What a commit holds on the Code Host never changes, so the provider keeps the Definitions, the Agent Profiles, and their lists in a bounded memory; it asks for them only at a commit that it just read as the head of the default branch, so a repository without access is never served from there.
 
+## Amendment (2026-12-28, queued Turns)
+The API tells that a Stage waits for a free agent, which ends when an agent takes the queued Turn and not with a write to the Work Item.
+The coordinator therefore tells the stream of that claim where it binds the claimed Turn, which both bindings of the execution platform do after the claim is stored and before the Runtime Process is launched.
+Whether a Turn is queued is read from the execution platform when somebody reads the Work Item.
+Recording the claim on the Work Item was rejected, because the platform knows it already, and a second record could differ from it.
+
 ## Rationale
 Signing in with GitHub would tie the UI to GitHub, and accounts of its own would add passwords and sessions that a proxy such as Authelia already handles.
 Pages rendered by Go would avoid a Node toolchain, but Mariusz prefers a REST API with a TypeScript framework.
