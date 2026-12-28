@@ -24,6 +24,9 @@ on:
 permissions:
   contents: read
 
+# GitHub refuses every cache access that a job does not declare, also the default cache of actions/setup-go.
+cache-mode: none
+
 # A newer push to a Pull Request replaces its running checks. Every other run has a group of its own, so it always finishes.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -49,6 +52,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
+    cache-mode: write
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,6 +182,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-latest
+    cache-mode: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -243,6 +248,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code_qualification == 'required'
     runs-on: ubuntu-24.04
+    cache-mode: write
     timeout-minutes: 90
     steps:
       - name: Check out repository
@@ -322,6 +328,9 @@ jobs:
     if: always()
     needs: [changes, docker-check, postgres-scenarios, development-qualification, microsandbox, non-code-qualification]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Require every applicable qualification to pass
         env:
@@ -354,6 +363,18 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
+      # This job runs after every restore, and again whenever one of them is repeated.
+      - name: Check out repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refuse caches that did not come from main
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: sh scripts/ci-refuse-own-caches.sh
 
   # GitHub's implicit success() skips a job when any ancestor was skipped, even if its own needs succeeded.
   # Qualifications are skipped by design, so every job downstream of a conditional job states !cancelled() and each need's result.

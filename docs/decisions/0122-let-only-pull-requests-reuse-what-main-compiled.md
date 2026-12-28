@@ -16,6 +16,8 @@ A run on `main` saves two caches after its checks pass: the Go build and module 
 Only Pull Requests restore them, and only in the qualification jobs.
 A Pull Request reuses `agentd` only when `Dockerfile.microsandbox` and the files in `agent/microsandbox/` are the same as on `main`; otherwise it compiles and tests `agentd` itself.
 Runs on `main` restore nothing, and the jobs that publish or smoke-test a release use no cache at all.
+The CI and release workflows set `cache-mode: none`, so GitHub refuses cache access to every job that does not declare it.
+The required `check` job, which runs after every restore, fails a Pull Request whose merge ref, head branch, or base branch other than `main` holds any cache, because GitHub could have restored that one.
 Tests still run every time, because CI runs them with `-count=1`.
 A newer push to a Pull Request cancels its older CI run; a run on `main` is never cancelled.
 
@@ -23,6 +25,8 @@ A newer push to a Pull Request cancels its older CI run; a run on `main` is neve
 
 Go checks the content of every input before it reuses a compiled package, so a changed package is always compiled again.
 `agentd` has no such check, so its key covers all of its sources and there is no fallback to an older key.
+A key does not prove who saved a cache, and GitHub searches the caches of a Pull Request before those of `main`.
+A Pull Request that changed the workflow for one push could therefore reuse its own `agentd` later, with nothing left to see in its diff.
 Saving Docker's build layers would cover more, but the Docker installation of the GitHub runners cannot export them, and another image store changes the image identifiers that the Pi fixtures use.
 Publishing `agentd` as an image of its own would also speed up `main`, but it adds an artifact to release and to keep.
 
