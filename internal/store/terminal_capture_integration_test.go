@@ -215,7 +215,7 @@ func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
 			captures := 0
 			unavailable := errors.New("no current environment available to capture")
 			worker, err := turnexecution.NewStopWorker(database, cleaner, fakeWorkspaceDiscarder{captureErr: unavailable, captures: &captures}, turnexecution.StopWorkerConfig{
-				ClaimOwner: "capture-stop", LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
+				ClaimOwner: "capture-stop", LeaseDuration: unattendedStopLease, HeartbeatInterval: unattendedStopLease / 2,
 				IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 			})
 			if err != nil {

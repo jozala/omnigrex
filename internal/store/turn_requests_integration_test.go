@@ -113,7 +113,7 @@ func newPostgresNeutralRecoveredResult(t *testing.T, harness *postgresPlatformHa
 		t.Fatalf("ClaimAndRecoverExpiredAgentTurn() = (%t, %v), want the expired Turn recovered", recovered, err)
 	}
 	stopWorker, err := turnexecution.NewStopWorker(harness.database, &fakeExactCleaner{}, fakeWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
-		ClaimOwner: "neutral-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 500 * time.Millisecond,
+		ClaimOwner: "neutral-stop", LeaseDuration: unattendedStopLease, HeartbeatInterval: unattendedStopLease / 2,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 	})
 	if err != nil {

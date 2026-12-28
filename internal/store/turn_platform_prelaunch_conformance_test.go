@@ -440,10 +440,14 @@ func runPreLaunchSubscriptionRecoveryConformance(t *testing.T, newHarness platfo
 	})
 }
 
+// unattendedStopLease outlasts every test, and so does the time to its first heartbeat.
+// A heartbeat during the stop worker's own acknowledgement makes the worker report a lost lease.
+const unattendedStopLease = 10 * time.Minute
+
 func newConformanceStopWorker(t *testing.T, harness platformHarness, runtime turnexecution.ExactRuntimeCleaner, workspaces turnexecution.WorkspaceDiscarder) *turnexecution.StopWorker {
 	t.Helper()
 	worker, err := turnexecution.NewStopWorker(harness.StopJobs(), runtime, workspaces, turnexecution.StopWorkerConfig{
-		ClaimOwner: "conformance-stop", LeaseDuration: 5 * time.Second, HeartbeatInterval: 100 * time.Millisecond,
+		ClaimOwner: "conformance-stop", LeaseDuration: unattendedStopLease, HeartbeatInterval: unattendedStopLease / 2,
 		IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Millisecond,
 	})
 	if err != nil {
