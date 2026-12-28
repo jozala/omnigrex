@@ -113,11 +113,13 @@ The "After" of slices 1, 6 and 7 and of the browser tests comes from runs of the
 | 8 Publication | none | 400 s | 393 s in a trial, so the change was dropped |
 | 9 Test quality | #404 | 24 scenario tests that others cover | removed, with about 1,750 lines |
 | Later: browser tests that control the time | #417 | 591 tests in 4.3-5.0 minutes | 2.6-3.9 minutes |
+| Later: `main` publishes beside the tests | #418 | 30.3-41.3 minutes to `release-candidate` | 19.2-19.7 minutes |
 
-Four things differ from the plan or came up on the way:
+Five things differ from the plan or came up on the way:
 
 - Artifacts of runs on `main` replace the caches of Q6, because GitHub does not record who saved a cache ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
 - The sixth job of Q5 is in use, as `microsandbox-pi` ([decision 0126](../decisions/0126-run-the-microvm-tests-on-two-machines.md)).
+- Runs on `main` use up to nine large jobs at once instead of the six of Q5, which Mariusz approved with [decision 0127](../decisions/0127-publish-main-beside-the-qualifications.md).
 - `docker-check` runs groups side by side, and so does `microsandbox`.
   Both changes first made tests fail that depended on a fast machine or on files of another suite; #406, #408 and #409 fixed those.
 - Two rare races in Omnigrex itself showed up as failing tests.
@@ -126,20 +128,21 @@ Four things differ from the plan or came up on the way:
 ### Complete runs
 
 All times are from the push, including the wait for a free runner, and only green runs count.
-One more Pull Request run of the final layout failed, probably because of the race that #414 fixes.
+Two more Pull Request runs of the final layout failed.
+One failed probably because of the race that #414 fixes, the other because of a mistake in a new test of #418 and a store test that #419 fixes.
 
 | Run | Before | Final layout | Target |
 | --- | --- | --- | --- |
-| Pull Request, to a green `check` | about 34 minutes | 10.8-15.8 minutes, half of them in 13.4 or less (10 green runs) | under 15 minutes |
-| `main`, to `release-candidate` | 88-114 minutes (the last 5 green runs before #391) | 30.3-33.7 minutes (5 runs) | under 30 minutes |
+| Pull Request, to a green `check` | about 34 minutes | 10.8-15.8 minutes, half of them in 13.4 or less (17 green runs) | under 15 minutes |
+| `main`, to `release-candidate` | 88-114 minutes (the last 5 green runs before #391) | 19.2-19.7 minutes since #418 (2 runs) | under 30 minutes |
 
 GitHub assigns machines with different processors, and the same tests take up to 1.7 times as long on the slowest.
 The browser suite of the UI is part of `development-qualification` and grows with the UI: it had 298 tests in the morning of that day and 591 in the evening.
 The one Pull Request over 15 minutes waited for it, before #417 made it faster, so this job is the first to watch.
 
-`main` misses its target.
-The tests take 14-16 minutes there, and then `publish` and the smoke tests of the published images take 16-19 minutes more, one after the other.
-Mariusz therefore decided to publish beside the tests ([decision 0127](../decisions/0127-publish-main-beside-the-qualifications.md)).
+Before #418, `main` missed its target and took 30.3-41.3 minutes (10 runs).
+The tests took 14-19 minutes there, and only then did `publish` and the smoke tests of the published images start, which took 16-22 minutes more.
+Both parts now run at the same time, so the slower one decides: usually `publish` and then the development smoke.
 
 ### What the scenarios catch in memory and on PostgreSQL
 
