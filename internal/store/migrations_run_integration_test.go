@@ -12,6 +12,7 @@ import (
 )
 
 func TestRunRejectsIncompatibleHistoryBeforeApplyingSchema(t *testing.T) {
+	t.Parallel()
 	for _, recorded := range []string{"(1, 'previous_baseline', decode(repeat('ab', 32), 'hex'))", "(37, 'unknown_release', decode(repeat('ab', 32), 'hex'))"} {
 		t.Run(recorded[:2], func(t *testing.T) {
 			postgres := startPostgres(t)
@@ -39,6 +40,7 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES `+recorded); err 
 }
 
 func TestRunRollsBackFailedBaselineAndRetries(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	pool := openPool(t, postgres.databaseURL(true))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -77,6 +79,7 @@ CREATE EVENT TRIGGER baseline_test_failure ON ddl_command_end WHEN TAG IN ('CREA
 }
 
 func TestRunCancellationReleasesMigrationLock(t *testing.T) {
+	t.Parallel()
 	postgres := startPostgres(t)
 	pool := openPool(t, postgres.databaseURL(true))
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

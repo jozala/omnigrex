@@ -119,14 +119,17 @@ Each capture writes `<label>.events.jsonl` and `<label>.run.json`; reporting wri
 The JSON summary includes all completed test results and fixture samples, while the Markdown tables show the slowest twenty entries per category.
 The runner expects a JSON-producing Go test command and returns its failing exit code; malformed capture output also fails an otherwise successful command.
 
-Ordinary store integration fixtures lazily share one PostgreSQL process per test-binary invocation, but each fixture gets a distinct empty database cloned from `template0`.
-The normal migration path still runs for every store initialization; no migrated application template, shared tables, or rollback-only isolation replaces fresh databases.
+Ordinary store integration fixtures lazily share one PostgreSQL process per test-binary invocation, but each fixture gets a distinct database.
+`startPostgres` gives an empty one, on which the store runs its migrations; use it for a test of migrations or of the first start of a store.
+`startMigratedPostgres`, which `openCleanStore` and `openPhaseFiveStores` use, gives a copy of a template that the migrations fill once per test binary; see [decision 0121](../decisions/0121-let-store-tests-copy-a-migrated-database.md).
+No tables are shared, and no rollback-only isolation replaces a test's own database.
 Test cleanup drops only its database, including any leaked connections, and `TestMain` removes the owned shared container after all tests finish.
 Dedicated startup/password and concurrent-migration tests, the fresh/existing migration probes, and the separate migration-engine package retain fresh PostgreSQL processes.
 The shared server retains filesystem hardening and normal durability settings; bounded WAL/checkpoint settings keep repeated fixture creation within its disposable tmpfs budget.
-This changes fixture allocation, not the suite's application-test parallelism.
-The tmpfs budget leaves room for the databases of the parallel PostgreSQL scenario tests.
-The scenario driver's PostgreSQL target is not a store test, so it copies each target's database from one template migrated per test binary instead of migrating every copy; the store suites keep migrating fresh databases.
+Store tests run in parallel, one per CPU, which `TestEveryTestRunsInParallel` enforces; it also names the few that must run alone, and why.
+More parallel tests than CPUs make the suite slower, and at four per CPU tests with short leases begin to fail.
+The tmpfs budget leaves room for the databases of the parallel store and PostgreSQL scenario tests.
+The scenario driver's PostgreSQL target copies each target's database from a migrated template in the same way.
 
 Store integration fixtures log PostgreSQL container startup, port discovery, readiness polling, removal, isolated database creation/drop, and each writable `store.Open` call.
 Reports count container-start attempts separately from per-database creation attempts so process reuse is visible.

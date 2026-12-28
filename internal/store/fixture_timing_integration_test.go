@@ -67,6 +67,7 @@ func (buffer *fixtureTimingBuffer) Logf(format string, args ...any) {
 }
 
 func TestFixtureTimingRecordsSafeMetadataOnSuccessAndFailure(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []error{nil, fmt.Errorf("private-database-password")} {
 		var logger fixtureTimingBuffer
 		finish := beginFixturePhase(&logger, "1", "postgres_ready")
@@ -86,6 +87,7 @@ func TestFixtureTimingRecordsSafeMetadataOnSuccessAndFailure(t *testing.T) {
 }
 
 func TestTimedStoreOpenPreservesErrorsWithoutLoggingConnectionDetails(t *testing.T) {
+	t.Parallel()
 	var logger fixtureTimingBuffer
 	database, err := openTimedStore(&logger, context.Background(), "postgres://private-user:private-password@localhost/private-database", "/private-secret", store.Config{})
 	if database != nil || err == nil || !strings.Contains(err.Error(), "read database password secret") {
@@ -97,6 +99,7 @@ func TestTimedStoreOpenPreservesErrorsWithoutLoggingConnectionDetails(t *testing
 }
 
 func TestStoreOpenTimingDistinguishesDatabasesOnOneServer(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"first", "second"} {
 		key := "fixture.invalid:5432\x00/" + name
 		fixtureTimingDatabases.Store(key, name+"-fixture")

@@ -13,14 +13,17 @@ import (
 // PostgreSQL bindings.
 
 func TestPostgresNeverStartedRecoveryConformance(t *testing.T) {
+	t.Parallel()
 	runNeverStartedRecoveryConformance(t, newPostgresPlatformHarness)
 }
 
 func TestPostgresNeverStartedProofRefusedAfterPromptActivityConformance(t *testing.T) {
+	t.Parallel()
 	runNeverStartedProofRefusedAfterPromptActivityConformance(t, newPostgresPlatformHarness)
 }
 
 func TestPostgresPromptEvidenceClosureConformance(t *testing.T) {
+	t.Parallel()
 	runPromptEvidenceClosureConformance(t, newPostgresPlatformHarness)
 }
 

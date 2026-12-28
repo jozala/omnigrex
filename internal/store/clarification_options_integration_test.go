@@ -19,6 +19,7 @@ import (
 // A round is stored only as its operation reserved it, with its introduction,
 // options, and recommendation, since recovery compares them.
 func TestARoundIsStoredOnlyAsItWasReserved(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 981, role.Developer, "")
@@ -59,6 +60,7 @@ func TestARoundIsStoredOnlyAsItWasReserved(t *testing.T) {
 // A structured answer that its Turn can only retrieve in chunks stays pending
 // until the Turn has read every chunk of the text that shows the answer.
 func TestALargeAnswerToQuestionsIsDeliveredByItsChunks(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database, ctx := databases[0], t.Context()
 	fixture, lease, _ := openCollaborationTurn(t, database, pool, ctx, 982, role.Developer, "head")

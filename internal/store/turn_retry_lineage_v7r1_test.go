@@ -21,6 +21,7 @@ import (
 )
 
 func TestMemoryRetryLineageSkipsANeverAdmittedRetry(t *testing.T) {
+	t.Parallel()
 	runRetryLineageSkipsANeverAdmittedRetry(t, newMemoryLineagePlatform)
 }
 
@@ -59,6 +60,7 @@ func runRetryLineageSkipsANeverAdmittedRetry(t *testing.T, newPlatform lineagePl
 }
 
 func TestCanonicalizeRefusesARequestThatRetriesItself(t *testing.T) {
+	t.Parallel()
 	request := turnexecution.TurnRequest{ID: "request-1", SessionID: uuid.NewString(), Route: conformanceRoute, Intent: []byte(`{"task":"retry"}`)}
 	request.RetryOf = request.ID
 	if _, err := turnexecution.Canonicalize(request); !errors.Is(err, turnexecution.ErrTurnRequestInvalid) {

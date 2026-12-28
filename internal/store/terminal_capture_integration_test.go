@@ -15,6 +15,7 @@ import (
 )
 
 func TestAgentTurnTerminalCaptureRequiredUsesDurableSessionAndTurnEvidence(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -149,6 +150,7 @@ func TestAgentTurnTerminalCaptureRequiredUsesDurableSessionAndTurnEvidence(t *te
 }
 
 func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
+	t.Parallel()
 	for index, test := range []struct {
 		name           string
 		mainDispatched bool
@@ -241,6 +243,7 @@ func TestExistingSessionRecoveryCapturesOnlyCurrentMainDispatch(t *testing.T) {
 }
 
 func TestUnpromptedCleanupProofRejectsSessionAndTurnActivity(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -331,6 +334,7 @@ WHERE agent_turn_id = $1 AND execution_epoch = $2`, lease.ID, lease.ExecutionEpo
 // Admission that opened stays activity
 // (TestAgentTurnTerminalCaptureRequiredUsesDurableSessionAndTurnEvidence).
 func TestPreparationOnlyProofsAcceptEarlyPrerequisiteEvidence(t *testing.T) {
+	t.Parallel()
 	for index, test := range []struct {
 		name string
 		// existingSession seeds a Session an earlier Turn already bound.

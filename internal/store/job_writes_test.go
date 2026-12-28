@@ -6,6 +6,7 @@ import (
 )
 
 func TestValidateJobInsertPreservesJSONIntegers(t *testing.T) {
+	t.Parallel()
 	payload := json.RawMessage(`{"revision":9007199254740993}`)
 	validated, err := validateJobInsert(jobInsert{
 		queue:          "test",

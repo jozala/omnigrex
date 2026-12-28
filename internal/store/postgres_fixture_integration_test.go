@@ -16,6 +16,7 @@ import (
 )
 
 func TestPostgresFixturesShareServerButNotSchemaOrRows(t *testing.T) {
+	t.Parallel()
 	first := startPostgres(t)
 	second := startPostgres(t)
 	if first.hostPort != second.hostPort {
@@ -60,6 +61,7 @@ func TestPostgresFixturesShareServerButNotSchemaOrRows(t *testing.T) {
 }
 
 func TestPostgresFixtureCleanupDropsOnlyItsDatabaseDespiteLeakedConnections(t *testing.T) {
+	t.Parallel()
 	survivor := startPostgres(t)
 	survivorPool := openPool(t, survivor.databaseURL(true))
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -94,6 +96,7 @@ func TestPostgresFixtureCleanupDropsOnlyItsDatabaseDespiteLeakedConnections(t *t
 }
 
 func TestPostgresFixturesAllocateIsolatedDatabasesConcurrently(t *testing.T) {
+	t.Parallel()
 	for index := range 2 {
 		t.Run(fmt.Sprint(index), func(t *testing.T) {
 			t.Parallel()
@@ -113,6 +116,7 @@ func TestPostgresFixturesAllocateIsolatedDatabasesConcurrently(t *testing.T) {
 }
 
 func TestPostgresFixtureFailureStillRemovesTheSharedServer(t *testing.T) {
+	t.Parallel()
 	name := postgresContainerName()
 	// Establish exact parent ownership before the child starts. Even a child
 	// killed during initialization cannot hide a container behind a late receipt.
@@ -140,6 +144,7 @@ func TestPostgresFixtureFailureStillRemovesTheSharedServer(t *testing.T) {
 }
 
 func TestPostgresFixtureFailureHelper(t *testing.T) {
+	t.Parallel()
 	name := os.Getenv("OMNIGREX_POSTGRES_FAILURE_HELPER")
 	if name == "" {
 		t.Skip("subprocess helper")

@@ -43,7 +43,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0033: Resolve orchestrator packages from signed distribution repositories](0033-resolve-orchestrator-packages-from-signed-alpine-repositories.md) | Accepted | 2026-10-20 |
 | [0034: Preserve Microsandbox failure evidence without changing cleanup policy](0034-microsandbox-diagnostics.md) | Accepted | 2026-10-20 |
 | [0036: Aggregate independent CI qualification behind the existing required check](0036-aggregate-parallel-ci-qualification.md) | Accepted; amended by [0105](0105-skip-code-qualification-for-documentation-and-website-pull-requests.md) | 2026-10-21 |
-| [0037: Reuse PostgreSQL test processes while isolating databases](0037-reuse-postgres-processes-with-isolated-test-databases.md) | Accepted | 2026-10-21 |
+| [0037: Reuse PostgreSQL test processes while isolating databases](0037-reuse-postgres-processes-with-isolated-test-databases.md) | Accepted; amended by [0121](0121-let-store-tests-copy-a-migrated-database.md) | 2026-10-21 |
 | [0038: Derive publication read targets without rebinding Turn authority](0038-derive-publication-read-targets-from-the-turn-ledger.md) | Accepted; later changes noted in the record | 2026-10-24 |
 | [0039: Project Pi events at the owned RPC subscription](0039-project-pi-control-events.md) | Accepted | 2026-10-25 |
 | [0040: Use native Pi compaction within the existing Turn lifecycle](0040-use-native-pi-compaction-within-turn-lifecycle.md) | Accepted | 2026-10-25 |
@@ -127,6 +127,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0117: Limit the GitHub accounts of an installation](0117-limit-the-github-accounts-of-an-installation.md) | Accepted; amends [0106](0106-own-work-items-in-omnigrex.md) | 2026-12-27 |
 | [0118: Build the UI from a design system on shadcn/ui](0118-build-the-ui-from-a-design-system-on-shadcn.md) | Accepted | 2026-12-27 |
 | [0119: Show what needs a person on Home](0119-show-what-needs-a-person-on-home.md) | Accepted | 2026-12-27 |
+| [0121: Let store tests copy a migrated database](0121-let-store-tests-copy-a-migrated-database.md) | Accepted; amends [0037](0037-reuse-postgres-processes-with-isolated-test-databases.md) | 2026-12-28 |
 
 ## Architectural decision records
 

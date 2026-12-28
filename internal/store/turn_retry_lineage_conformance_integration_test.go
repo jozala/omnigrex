@@ -16,6 +16,7 @@ import (
 // turn_retry_lineage_conformance_test.go on the PostgreSQL bindings: the
 // ledger TurnSource binds to a claimed execution.
 func TestPostgresTurnRetryLineageConformance(t *testing.T) {
+	t.Parallel()
 	runTurnRetryLineageConformance(t, newPostgresLineagePlatform)
 }
 

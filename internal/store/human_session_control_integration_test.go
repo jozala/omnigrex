@@ -18,6 +18,7 @@ import (
 )
 
 func TestHumanControlIsUniquePerOwner(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	database := databases[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -58,6 +59,7 @@ FROM agent_sessions WHERE id = $4`,
 }
 
 func TestHumanPromptAdmissionLeaseEnforcesFencesAndFailsClosedAfterExpiry(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

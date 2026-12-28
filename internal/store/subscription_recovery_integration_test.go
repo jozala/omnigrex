@@ -12,6 +12,7 @@ import (
 )
 
 func TestSubscriptionAdmissionFailureCanBeRecordedBeforeMutationAdmission(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
