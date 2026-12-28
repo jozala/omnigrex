@@ -31,7 +31,7 @@ A commit reaches `main` only after its Pull Request passed `check`, so a commit 
 
 The registry can contain `sha-<commit>` images of a commit that failed `check`.
 Such a tag was never a recommendation: only the `release-candidate` evidence is, and a release verifies that `check` succeeded in the same run and attempt.
-The `development-environment` artifact can exist for such a commit too, so it may be promoted only after `release-candidate` has passed.
+The development smoke uploads its environment as unqualified, and `release-candidate` publishes it as the `development-environment` artifact, so that artifact still implies passed tests.
 When a qualification fails on `main`, **Re-run failed jobs** no longer leads to a release candidate, because `publish` belongs to the earlier attempt.
 It fails closed, and **Re-run all jobs** is needed, as after a failed smoke.
 A run that fails `check` still spends the time of publication and the smokes.

@@ -514,7 +514,7 @@ func TestReusedBundleQualificationRequiresOriginalProvenance(t *testing.T) {
 			b.PiBundle = &bundle
 			b.Images["pi"] = bundle.Image
 			jobs := fixtureBundleJobs(bundle)
-			for _, mutation := range []string{"none", "current-build", "failure", "missing", "job-id", "attempt", "wrong-commit", "unavailable"} {
+			for _, mutation := range []string{"none", "current-build", "failure", "missing", "job-id", "attempt", "wrong-commit", "unavailable", "last-job-failed"} {
 				t.Run(mutation, func(t *testing.T) {
 					changed := append([]Job{}, jobs...)
 					switch mutation {
@@ -526,6 +526,8 @@ func TestReusedBundleQualificationRequiresOriginalProvenance(t *testing.T) {
 						}
 					case "failure":
 						changed[1].Conclusion = "failure"
+					case "last-job-failed": // In version 1 this is check, which the smokes do not wait for.
+						changed[len(changed)-1].Conclusion = "failure"
 					case "missing":
 						changed = changed[:1]
 					case "job-id":
@@ -628,10 +630,16 @@ func fixtureBundleJobs(bundle piresources.Bundle) []Job {
 		commit = bundle.Qualification.Commit
 		names = []string{"qualify-pi-bundle-docker", "qualify-pi-bundle-microsandbox"}
 	}
-	return []Job{
+	jobs := []Job{
 		{ID: bundle.Qualification.DockerJobID, Name: names[0], RunID: bundle.Qualification.RunID, Attempt: bundle.Qualification.Attempt, Commit: commit, Status: "completed", Conclusion: "success"},
 		{ID: bundle.Qualification.MicrosandboxJobID, Name: names[1], RunID: bundle.Qualification.RunID, Attempt: bundle.Qualification.Attempt, Commit: commit, Status: "completed", Conclusion: "success"},
 	}
+	if bundle.Version == 1 {
+		check := jobs[0]
+		check.ID, check.Name = 1, "check"
+		jobs = append(jobs, check)
+	}
+	return jobs
 }
 
 func bundleAPI(t *testing.T, bundle piresources.Bundle, jobs []Job) githubAPI {

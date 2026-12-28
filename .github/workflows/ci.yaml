@@ -612,16 +612,16 @@ jobs:
           sh scripts/test-development-image-cache.sh
       - name: Qualify the exact published environment on Microsandbox
         run: sh scripts/test-development-image-microsandbox.sh
-      - name: Prepare qualified repository environment configuration
-        run: |
-          sh scripts/write-development-environment.sh "$OMNIGREX_DEVELOPMENT_IMAGE" > development-environment.yaml
-          printf '## Qualified development environment\n\nImage: `%s`\n\nOnce `release-candidate` of this run has passed, promote the `development-environment` artifact to `.omnigrex/environment.yaml` after provisioning.\n' "$OMNIGREX_DEVELOPMENT_IMAGE" >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload qualified repository environment configuration
+      # The qualifications run beside this job, so only release-candidate may hand out the environment as qualified.
+      - name: Write the repository environment configuration
+        run: sh scripts/write-development-environment.sh "$OMNIGREX_DEVELOPMENT_IMAGE" > development-environment.yaml
+      - name: Upload unqualified repository environment configuration
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: development-environment
+          name: development-environment-unqualified-${{ github.run_id }}-${{ github.run_attempt }}
           path: development-environment.yaml
           if-no-files-found: error
+          retention-days: 14
 
   release-candidate:
     needs: [check, publish, deploy-smoke, deploy-smoke-microsandbox, development-smoke-microsandbox]
@@ -647,15 +647,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/release ready candidate
-      - name: Download qualified repository environment
+      - name: Download tested repository environment
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
         with:
-          name: development-environment
+          name: development-environment-unqualified-${{ github.run_id }}-${{ github.run_attempt }}
           path: qualified-development
       - name: Render qualified deployment guidance
         run: |
           go run ./scripts/release guidance candidate qualified-development/development-environment.yaml > deployment-guidance.md
           cat deployment-guidance.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload qualified repository environment
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
+        with:
+          name: development-environment
+          path: qualified-development/development-environment.yaml
+          if-no-files-found: error
       - name: Upload derived deployment guidance
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7
         with:

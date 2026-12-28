@@ -41,8 +41,8 @@ The release workflow verifies the run's repository, workflow ID/path, push event
 Required artifacts have 14-day retention; unavailable, expired, skipped, failed, cancelled, or incomplete evidence is not eligible.
 Older qualified main commits are allowed while this evidence exists.
 If a run is rerun, use **Re-run all jobs** so every required job and payload belongs to that attempt.
-A partial rerun cannot reuse old qualification evidence; it fails closed.
-This also applies when only a test failed, because `publish` has already run in the earlier attempt.
+A partial rerun that does not repeat `publish` fails closed, because the payload belongs to the earlier attempt.
+This also applies when only a test failed, because `publish` runs beside the tests.
 A rerun can republish commit image tags; release operations never resolve those tags.
 After evidence expires, select a newly qualified build rather than bypassing validation or rebuilding inside a release workflow.
 

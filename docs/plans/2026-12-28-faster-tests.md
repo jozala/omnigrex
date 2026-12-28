@@ -121,7 +121,7 @@ Four things differ from the plan or came up on the way:
 - `docker-check` runs groups side by side, and so does `microsandbox`.
   Both changes first made tests fail that depended on a fast machine or on files of another suite; #406, #408 and #409 fixed those.
 - Two rare races in Omnigrex itself showed up as failing tests.
-  Their fixes change production behavior, so Mariusz decides on them: #407 and #414.
+  Their fixes change production behavior, and Mariusz approved them: #407 and #414.
 
 ### Complete runs
 
@@ -139,7 +139,7 @@ The one Pull Request over 15 minutes waited for it, before #417 made it faster, 
 
 `main` misses its target.
 The tests take 14-16 minutes there, and then `publish` and the smoke tests of the published images take 16-19 minutes more, one after the other.
-Publishing beside the tests would save most of that, but it contradicts decisions [0018](../decisions/0018-gate-pi-publication-on-both-backend-deployments.md) and [0036](../decisions/0036-aggregate-parallel-ci-qualification.md), so Mariusz decides on it.
+Mariusz therefore decided to publish beside the tests ([decision 0127](../decisions/0127-publish-main-beside-the-qualifications.md)).
 
 ### What the scenarios catch in memory and on PostgreSQL
 

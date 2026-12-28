@@ -2,7 +2,10 @@ package workflows
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -129,10 +132,35 @@ func TestReleaseEvidenceNamesEveryJobThatTheCandidateNeeds(t *testing.T) {
 	if evidence == nil {
 		t.Fatal("missing the required jobs of the release evidence")
 	}
-	for _, need := range ciNeeds(t, readCIJobs(t)["release-candidate"]) {
+	jobs := readCIJobs(t)
+	for _, need := range ciNeeds(t, jobs["release-candidate"]) {
+		if jobs[need].ContinueOnError != "" {
+			t.Errorf("%s must not hide a failure", need)
+		}
 		if !strings.Contains(string(evidence[1]), strconv.Quote(need)) {
 			t.Errorf("the release evidence does not name %s", need)
 		}
+	}
+}
+
+const unqualifiedEnvironment = "development-environment-unqualified-${{ github.run_id }}-${{ github.run_attempt }}"
+
+// The development smoke runs beside the qualifications, so its environment gets its final name only in release-candidate.
+func TestOnlyTheReleaseCandidateHandsOutTheQualifiedEnvironment(t *testing.T) {
+	unqualified := false
+	for name, job := range readCIJobs(t) {
+		for _, step := range job.Steps {
+			if !strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+				continue
+			}
+			if step.With["name"] == "development-environment" && name != "release-candidate" {
+				t.Errorf("%s uploads the qualified environment", name)
+			}
+			unqualified = unqualified || name == "development-smoke-microsandbox" && step.With["name"] == unqualifiedEnvironment
+		}
+	}
+	if !unqualified {
+		t.Error("the development smoke must upload the environment that it tested")
 	}
 }
 
@@ -141,15 +169,21 @@ func TestDeploymentGuidanceFollowsReadiness(t *testing.T) {
 	if job.If != afterNeedsSucceed([]string{"check", "publish", "deploy-smoke", "deploy-smoke-microsandbox", "development-smoke-microsandbox"}, "github.event_name == 'push' && github.ref == 'refs/heads/main'") {
 		t.Fatal("guidance must remain main-push only and follow every qualification and smoke")
 	}
-	ready, download, render, upload := -1, -1, -1, -1
+	ready, download, environment, render, upload := -1, -1, -1, -1, -1
 	for i, step := range job.Steps {
 		if step.Run == "go run ./scripts/release ready candidate" {
 			ready = i
 		}
-		if step.With["name"] == "development-environment" {
+		if step.With["name"] == unqualifiedEnvironment {
 			download = i
 			if step.With["path"] != "qualified-development" {
 				t.Fatal("wrong development source")
+			}
+		}
+		if step.With["name"] == "development-environment" {
+			environment = i
+			if step.With["path"] != "qualified-development/development-environment.yaml" || step.If != "" {
+				t.Fatal("the qualified environment must be the tested one")
 			}
 		}
 		if strings.Contains(step.Run, "go run ./scripts/release guidance") {
@@ -165,7 +199,7 @@ func TestDeploymentGuidanceFollowsReadiness(t *testing.T) {
 			}
 		}
 	}
-	if ready < 0 || download <= ready || render <= download || upload <= render {
+	if ready < 0 || download <= ready || environment <= download || render <= download || upload <= render {
 		t.Fatal("guidance must follow readiness and qualified artifact download")
 	}
 }

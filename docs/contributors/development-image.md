@@ -88,9 +88,9 @@ It checks what only this environment can show:
 - The Pi Session continues in the second microVM, nested background containers end with it, and Pi initializes against the diagnostic MCP server.
 
 It does not run the repository's own suites, which other CI jobs run; see [decision 0120](../decisions/0120-check-only-the-environment-in-the-development-smoke.md).
-Only a successful job emits the digest-pinned `development-environment` artifact for repository promotion.
-The job runs beside the tests of the same commit, so promote the artifact only after the run's `release-candidate` job has passed.
-After product release readiness also succeeds, the `release-candidate` job reuses this artifact in its qualified deployment guidance summary and `deployment-guidance-RUN-ATTEMPT` Markdown artifact.
+The job runs beside the tests of the same commit, so it uploads the digest-pinned environment only as `development-environment-unqualified-RUN-ATTEMPT`.
+After product release readiness also succeeds, the `release-candidate` job uploads the same file as the `development-environment` artifact for repository promotion.
+It also uses the file in its qualified deployment guidance summary and `deployment-guidance-RUN-ATTEMPT` Markdown artifact.
 The development YAML is specific to the Omnigrex repository and independently adopted, not an automatic update for every managed repository or part of the product release payload.
 
 To repeat qualification on a Linux/amd64 Docker host with KVM:
@@ -108,7 +108,7 @@ It does not provide nested KVM; native Microsandbox qualification remains a sepa
 
 ## Promote to the repository
 
-Publish and qualify before promoting the artifact to `.omnigrex/environment.yaml` on the default branch, and take it only from a run whose `release-candidate` job passed.
+Publish and qualify before promoting the artifact to `.omnigrex/environment.yaml` on the default branch.
 The checked-in `.omnigrex/environment.yaml.example` has no usable digest and is never loaded as configuration.
 Ask the operator to provision the exact image, retain readable registry artifacts for flat materialization, and run repository doctor before work.
 Later promotions update the digest explicitly; retained Participants keep their original images/caches.

@@ -227,7 +227,7 @@ They execute the aggregate shell against success, failure, cancellation, skipped
 On `main`, CI publishes the images beside these jobs, and then repeats image-only smoke against the actual published registry digests ([decision 0127](../decisions/0127-publish-main-beside-the-qualifications.md)).
 `release-candidate` requires `check`, the publication, and every smoke, so published images alone do not mean that the commit passed its tests.
 The development image has additional exact-digest native qualification before repository promotion.
-Only after release readiness succeeds does `release-candidate` render backend-specific deployment guidance from verified packaged metadata and the qualified `development-environment` artifact.
+Only after release readiness succeeds does `release-candidate` render backend-specific deployment guidance from verified packaged metadata and the environment that the development smoke tested, and upload that environment as the `development-environment` artifact.
 The early publication summary is unqualified build information, not a deployment recommendation.
 Passing unit tests or fixture aliases alone does not establish a deployable release.
 See [runtime qualification](runtime-qualification.md) and [release publication](releases.md#select-an-exact-candidate).
