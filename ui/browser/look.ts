@@ -30,6 +30,17 @@ export async function lookOf(locator: Locator) {
   });
 }
 
+/** The colours of the lines at the sides of the element of locator, each with its side. */
+export async function linesOf(locator: Locator): Promise<string[]> {
+  await settled(locator.page());
+  return locator.evaluate((element) => {
+    const of = getComputedStyle(element);
+    return ['top', 'right', 'bottom', 'left']
+      .filter((side) => of.getPropertyValue(`border-${side}-width`) !== '0px')
+      .map((side) => `${side} ${of.getPropertyValue(`border-${side}-color`)}`);
+  });
+}
+
 /** The colour and the size of a checkbox. The browser draws the rest of it itself. */
 export const checkboxLookOf = (locator: Locator) =>
   locator.evaluate((element) => {

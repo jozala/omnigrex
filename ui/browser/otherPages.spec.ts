@@ -5,7 +5,7 @@ import { answer, expect, type Schemas } from './api';
 import { phone } from './appShell';
 import { test } from './events';
 import { openReview } from './forms';
-import { checkboxLookOf, faintOn, type Look, levelsOn, lookOf, lowOn, strangersOn } from './look';
+import { checkboxLookOf, faintOn, type Look, levelsOn, linesOf, lookOf, lowOn, strangersOn } from './look';
 import { ann, desktop, expectFits, minute, omnigrex, pageOf, run, sizes } from './reading';
 
 // Slice D6 of the redesign: every page has the design system, and nothing has the look of the old stylesheet any more
@@ -471,14 +471,61 @@ for (const { what, texts, lines, choices, buttons } of [
           await lookOf(control('button', name)),
         );
       }
-      const form = main(page)
-        .locator('form, section')
-        .filter({ has: control('button', buttons.at(-1) ?? '') })
+      // The innermost part of the page that has all of these buttons. That of the Mirroring has a form in it, too.
+      const form = buttons
+        .reduce(
+          (parts, name) => parts.filter({ has: page.getByRole('button', { name, exact: true }) }),
+          main(page).locator('form, section'),
+        )
         .last();
-      expect((await filledIn(form)).length, `the filled buttons of a form on a ${size}`).toBeLessThanOrEqual(1);
+      await expect(form, `the part with ${buttons.join(' and ')} on a ${size}`).toBeVisible();
+      const filled = await filledIn(form);
+      expect(filled.length, `the filled buttons on a ${size}: ${filled.join(', ')}`).toBeLessThanOrEqual(1);
     }
   });
 }
+
+// The old stylesheet gave these their colours by a class. The words tell the same.
+test('a CI that failed or timed out does not have the colour of one that passed', async ({ page }) => {
+  const colourOf = async (ci_outcome: Schemas['CIOutcome'], name: string) => {
+    await answer(page, { ...everything, pages: [pageOf({ ...farewell, ci_outcome })] });
+    await page.goto('/work-items/W-3');
+    return (await lookOf(main(page).getByRole('definition').getByText(name, { exact: true }))).colour;
+  };
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    const passed = await colourOf('passed', 'Passed');
+    expect(await colourOf('failed', 'Failed'), `failed, ${colorScheme}`).not.toBe(passed);
+    expect(await colourOf('timed_out', 'Timed out'), `timed out, ${colorScheme}`).not.toBe(passed);
+  }
+});
+
+test('a write that was refused does not have the line of one that is done', async ({ page }) => {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await answer(page, {
+      ...everything,
+      ...ofGreeting({ mirror: { kind: 'Ticket', key: 'mirror' } }),
+      writes: {
+        '/api/work-items/W-5/mirror/link': ({ body }) =>
+          (body as Schemas['ExistingMirror']).number === 7
+            ? { accepted: false, reason: 'it belongs to W-4.' }
+            : { accepted: true, by: ann },
+      },
+    });
+    await page.goto('/work-items/W-5');
+    const link = async (number: string) => {
+      await main(page).getByRole('spinbutton', { name: 'Ticket number' }).fill(number);
+      await main(page).getByRole('button', { name: 'Link this Ticket' }).click();
+    };
+    await link('7');
+    const refused = await linesOf(main(page).getByRole('alert').filter({ hasText: 'it belongs to W-4.' }));
+    await link('12');
+    const done = await linesOf(main(page).getByRole('status').filter({ hasText: 'Done, by Ann Nowak.' }));
+    expect(refused.length, `the lines of a refusal, ${colorScheme}`).toBeGreaterThan(0);
+    expect(refused, colorScheme).not.toEqual(done);
+  }
+});
 
 test('no-old-stylesheet-left: the checkbox of the form looks like that on Home', async ({ page }) => {
   await answer(page, everything);
