@@ -142,14 +142,14 @@ for (const [size, viewport] of sizes) {
         timeline: [...(busy.timeline ?? []), { kind: 'refusal', at: minute(at), text: title }],
       });
       await shows(page, updated('Updated once', 3));
-      events.changed('W-3');
+      await events.changed('W-3');
       await expect(page.getByRole('heading', { level: 1 })).toContainText('Updated once');
       await giveReview(page).click();
       await expectBegun(page);
       await text(page).focus();
       await text(page).evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 7));
       await shows(page, updated('Updated twice', 4));
-      events.changed('W-3');
+      await events.changed('W-3');
       await expect(page.locator('h1')).toContainText('Updated twice');
       await expectBegun(page);
       await expect(text(page)).toBeFocused();
@@ -304,7 +304,7 @@ test('review-draft-survives-closing also when no Review can be given any more', 
     timeline: busy.timeline,
     list: { actions: [reopen] },
   });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(buttonOf(column(page), 'Reopen')).toBeVisible();
   await expectNoPanel(page);
   await giveReview(page).click();

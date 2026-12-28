@@ -260,7 +260,7 @@ test('inadmissible-action-shows-reason in the panel, for a resume', async ({ pag
 
   await expect.poll(events.open).toBe(1);
   await shows(page, { ...stopped, timeline: [...(stopped.timeline ?? []), handoff(35, blocked)] });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(buttonOf(panel(page), 'Resume')).toBeEnabled();
   await expect(noteOf(panel(page))).toBeVisible();
 });
@@ -278,7 +278,7 @@ test('the panel comes and goes with what the Work Item needs, on the open page',
     [completed, 'Merge Pull Request #382'],
   ] as const) {
     await shows(page, shown);
-    events.changed('W-3');
+    await events.changed('W-3');
     await (heading ? expectPanel(page, heading) : expectNoPanel(page));
   }
 });
@@ -557,7 +557,7 @@ test('a note stays beside the reason when somebody else resumes the work first',
   await noteOf(panel(page)).fill('Call it welcome.txt.');
   await expect.poll(events.open).toBe(1);
   await shows(page, resumed);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Resumed');
   await expectNoPanel(page);
   await expect(noteOf(main(page))).toHaveValue('Call it welcome.txt.');
@@ -605,7 +605,7 @@ for (const { what, result, says, keys } of [
     // Somebody else goes on with the work meanwhile.
     await expect.poll(events.open).toBe(1);
     await shows(page, { ...resumed, list: list('implement-2', 'a Stage runs.') });
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Resumed');
     await expectNoPanel(page);
     arrive.resolve();
@@ -616,7 +616,7 @@ for (const { what, result, says, keys } of [
 
     // The work comes back to the person, who sends the same again.
     await shows(page, { ...choice, item: { state: 'idle', title: 'Idle again' }, list: list('implement-3') });
-    events.changed('W-3');
+    await events.changed('W-3');
     await expectPanel(page, 'Choose how to go on');
     await expectDraft(panel(page), 'implement', 'Mind the commas.');
     await buttonOf(panel(page), 'implement').click();

@@ -312,7 +312,7 @@ test.describe('an inbox whose last read failed hides nothing and claims nothing'
 
     await answer(page, { ...before, workItems: [{ ...idle, state: 'running', active_stage: 'develop' }, mine] });
     await fails(page, wholeInbox);
-    events.changed('W-5');
+    await events.changed('W-5');
     // The one that the person sees under "Needs you" is not there, too, also while nobody can tell all that waits.
     await expect(rows(page)).toHaveText([/W-5/]);
     await expect(needsYou(page).getByRole('listitem')).toHaveText([/W-4/]);
@@ -338,7 +338,7 @@ test.describe('an inbox whose last read failed hides nothing and claims nothing'
       const goesOn = workItem({ reference: 'W-5', title: 'Look at the names', state: 'running' });
       await answer(page, { ...before, workItems: [goesOn, ...workItems()] });
       await fails(page, '**/api/inbox*');
-      events.changed('W-5');
+      await events.changed('W-5');
       await expect(rows(page)).toHaveText([/W-5/, /W-3/]);
 
       // Without the filter the old entry is shown, so the Work Item is there and not among those that run.
@@ -359,7 +359,7 @@ test.describe('an inbox whose last read failed hides nothing and claims nothing'
       inbox: [waits(before)],
     });
     await fails(page, wholeInbox);
-    events.changed('W-5');
+    await events.changed('W-5');
     await expect(page.getByLabel('Workflow').getByRole('option')).toHaveText(['All Workflows', 'delivery', 'triage']);
   });
 
@@ -371,7 +371,7 @@ test.describe('an inbox whose last read failed hides nothing and claims nothing'
 
     await answer(page, { workItems: [{ ...mine, state: 'waiting_for_input', active_stage: 'develop' }] });
     await fails(page, wholeInbox);
-    events.changed('W-4');
+    await events.changed('W-4');
     await expect(page.getByRole('row', { name: 'W-4' })).toContainText('Waiting for input');
     await expect(page.getByRole('row', { name: 'W-4' })).not.toContainText('Question answered');
   });
@@ -421,7 +421,7 @@ for (const { what, path, api, ready } of [
     await expect(page.getByRole('link', { name: ready })).toBeVisible();
     await expect.poll(events.open).toBe(1);
     await fails(page, api);
-    events.changed('W-5');
+    await events.changed('W-5');
     await expect
       .poll(async () => {
         // A stream without a word for 40 seconds would end by itself, and the page would say so for that reason.
@@ -495,7 +495,7 @@ test('who hears the page learns what a filter leaves, and nothing at an update t
 
   const before = await spoken();
   await answer(page, { ...shown, workItems: [asleep, ...workItems().slice(0, 1)] });
-  events.changed('W-2');
+  await events.changed('W-2');
   await expect(rows(page)).toHaveCount(1);
   expect(await spoken()).toBe(before);
 });
@@ -584,7 +584,7 @@ test('a change reaches both lists after the same pause', async ({ page, events }
   const both = () => [reads.of('/api/inbox'), reads.of('/api/work-items')];
   /** Tells of a change, and waits until the page knows it, which the step beside it shows. */
   const changed = async (step: number) => {
-    events.changed('W-3');
+    events.changedAtOnce('W-3');
     events.runs({ work_item: 'W-3', stage: 'review', steps_used: step });
     await expect(page.getByText(`${step} steps`)).toBeVisible();
   };
@@ -593,19 +593,18 @@ test('a change reaches both lists after the same pause', async ({ page, events }
   await expect.poll(events.open).toBe(1);
   // From here on, the time goes on only where the test says so. After 40 seconds of silence the stream would end.
   await page.clock.pauseAt(start + 30_000);
+  // The pause after the last read of the beginning is over then, too.
   await reads.forget();
-  // The pause after the last read of the beginning is over.
-  await page.clock.runFor(3000);
 
   await changed(11);
   await page.clock.runFor(500);
   await expect.poll(both).toEqual([1, 1]);
-  await reads.forget();
+  await reads.answered();
   await changed(12);
   await page.clock.runFor(2300);
   // What the page learns now, it shows after it asked for whatever was due before.
   await changed(13);
-  expect(both()).toEqual([0, 0]);
+  expect(both()).toEqual([1, 1]);
   await page.clock.runFor(1000);
-  await expect.poll(both).toEqual([1, 1]);
+  await expect.poll(both).toEqual([2, 2]);
 });

@@ -206,7 +206,7 @@ test('usage-shows-total-first, and an update leaves the token counts as the pers
   await expect.poll(events.open).toBe(1);
   const update = async (...costs: string[]) => {
     await answer(page, { usage: costing(...costs) });
-    events.changed('W-1');
+    await events.changed('W-1');
     await page.clock.runFor(31_000);
     await expect.poll(() => totalOf(page)).toContain(`$${costs.reduce((sum, cost) => sum + Number(cost), 0)}.00`);
   };
