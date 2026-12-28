@@ -1609,9 +1609,12 @@ type competingAcquire struct {
 }
 
 // competingAgentTurns prepares two Agent Turns. The first holds the only slot for a minute.
-func competingAgentTurns(t *testing.T, ctx context.Context) ([]*store.Store, *pgxpool.Pool, store.AgentTurnLease) {
+func competingAgentTurns(t *testing.T) (context.Context, []*store.Store, *pgxpool.Pool, store.AgentTurnLease) {
 	t.Helper()
 	databases, pool := openPhaseFiveStores(t, 2)
+	// The deadline starts here, because the first tests also wait until PostgreSQL has started.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
 	firstFixture := seedAgentSession(t, pool, 1)
 	secondFixture := seedAgentSession(t, pool, 2)
 	firstTurn, err := prepareFixtureAgentTurn(t, databases[0], pool, ctx, firstFixture.turnSpec())
@@ -1626,7 +1629,7 @@ func competingAgentTurns(t *testing.T, ctx context.Context) ([]*store.Store, *pg
 	if err != nil {
 		t.Fatalf("first ClaimAndAcquireAgentTurn() error = %v", err)
 	}
-	return databases, pool, firstLease
+	return ctx, databases, pool, firstLease
 }
 
 func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) {
@@ -1641,9 +1644,7 @@ func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) 
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			databases, pool, firstLease := competingAgentTurns(t, ctx)
+			ctx, databases, pool, firstLease := competingAgentTurns(t)
 			passTime(t, pool, ctx, test.elapsed)
 
 			start := make(chan struct{})
@@ -1677,9 +1678,7 @@ func TestAgentTurnHeartbeatAndCompetingAcquireSerializeGlobalSlot(t *testing.T) 
 
 func TestAgentTurnHeartbeatKeepsItsSlotWhenTheOldLeaseEndsBeforeItCommits(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	databases, pool, firstLease := competingAgentTurns(t, ctx)
+	ctx, databases, pool, firstLease := competingAgentTurns(t)
 	passTime(t, pool, ctx, time.Minute-2*time.Second)
 
 	// The heartbeat reads this table only after its lease was accepted, so it stays open
