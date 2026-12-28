@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CIOutcome, WorkItem } from './api/client';
+import { ExternalLink } from './components/ExternalLink';
 import { elapsed } from './overview/elapsed';
 import { states } from './overview/filters';
 
@@ -23,11 +24,7 @@ export function LastCI({ outcome }: { outcome: CIOutcome }) {
 }
 
 export function ChangeProposal({ proposal }: { proposal: NonNullable<WorkItem['change_proposal']> }) {
-  return (
-    <a href={proposal.url} target="_blank" rel="noopener noreferrer">
-      {proposal.name}
-    </a>
-  );
+  return <ExternalLink href={proposal.url}>{proposal.name}</ExternalLink>;
 }
 
 export function Started({ at, now }: { at: string; now: number }) {

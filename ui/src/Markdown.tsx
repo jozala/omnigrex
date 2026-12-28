@@ -2,6 +2,7 @@ import { createContext, type JSX, useContext, useId } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import { ExternalLink } from './components/ExternalLink';
 
 const protocols = ['http:', 'https:', 'mailto:'];
 
@@ -33,9 +34,9 @@ function Link({ id, href, children, ...rest }: JSX.IntrinsicElements['a']) {
     );
   }
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
+    <ExternalLink href={href}>
       <InLink value={true}>{children}</InLink>
-    </a>
+    </ExternalLink>
   );
 }
 
