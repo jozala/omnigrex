@@ -18,7 +18,8 @@ It says "no outcome" when the run ended without one, also when the agent asked a
 The API does not tell which outcome only asked, so when a person answered or instructed the agent before it declared that it needs input, that outcome can stand there instead.
 When an agent was blocked, the Human Handoff repeats its report, and the timeline shows that report only once, in the entry of the Stage.
 Any other Human Handoff tells its details itself.
-The address `/work-items/W-12#R1` leads to the question round R1 on the page.
+The address `/work-items/W-12#actions` leads to what a person can do, which is the panel while the Work Item needs a person.
+The address `/work-items/W-12#R1` leads to the question round R1 in the timeline.
 
 The navigation of every page counts the Work Items that wait for a person beside "Home".
 It counts all entries of [the inbox](#needs-you-the-inbox), whatever filters Home has.
@@ -101,7 +102,7 @@ When what a person can do is out of date for another reason, such as a new commi
 
 A Review is of the commit that the page showed when the person began it, so after a new commit Omnigrex refuses it.
 After a refusal for any reason, the page reads the Change Proposal again.
-When that is at another commit, the form says so and the button to submit the Review names it; only this button takes the new commit, and the text and the comments on lines stay.
+When that is at another commit, the dialog says so and the button to submit the Review names it; only this button takes the new commit, and the text and the comments on lines stay.
 Until the page knows the new commit, the button stays as it was, and Omnigrex refuses the next click again.
 
 When a write got no answer and the person repeats it, the page sends it as the same one, also after it updated itself, so nothing is done twice.

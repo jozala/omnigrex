@@ -94,17 +94,10 @@ The link beside the Stages, such as "3 earlier", leads to the ones before them i
 
 Below that, from top to bottom:
 
-- **What you can do**: what is possible now.
-  A button that is not possible now says why.
-  - **Resume** goes on after a [Human Handoff](human-handoffs.md), or starts the Workflow again after it completed; the page names the Stage at which it starts.
-  - A Workflow can have [actions](planning.md) of its own, such as `implement`, each with a description.
-  - **Close** ends the work, and stops an agent that works on it.
-    While it is running, waiting for input, or idle, a confirmation says that closing cancels the active Attempt and stops any agent working on it.
-    Choose **Keep open** or press Escape to go back without closing.
-    With no active work, closing takes one click.
-    **Reopen** undoes the closing, but starts nothing; resuming begins a new Attempt.
-    After a merge no agent starts on the Work Item any more, also when it was reopened, so create a new one for more work.
-- **Start a Workflow**: starts the first one, or another one after the last has ended.
+- **What needs you**: a panel, only while the work waits for you, with everything that you need for the next step.
+  Its heading says what to do; see [The panel](#the-panel).
+- **Start a Workflow**: starts the first one.
+  Once a Workflow was started, it stands at the right.
 - **Description**: what the work is about.
   Once a Workflow was started, only its beginning is there until you open it.
   **Edit** in the opened description changes the title and the description.
@@ -112,18 +105,8 @@ Below that, from top to bottom:
   Each run of a Stage is one entry with the beginning of what the agent reported; click it to read everything.
   **Jump to latest** leads to what happened last, and opens it when it is the report of a Stage.
   A Stage stands where it started, so a question that it asked and your answer come after it.
-  Questions are answered here, and **Amend** corrects something that you told an agent.
+  **Amend** corrects something that you told an agent.
 - **Write**: a comment or an [instruction](clarification.md#give-an-instruction).
-- **Give a Review**: approves the Change Proposal, requests changes, or only comments, also on single lines.
-  The Review is of the commit that the page names.
-  Omnigrex posts it on the Pull Request as a comment, which GitHub never counts as an approval: where GitHub requires one before the merge, approve on GitHub.
-  A request for changes starts the Developer in the shipped Workflows `development` and `planned-development`.
-  Which Reviews start work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#when-a-person-requests-changes); until the merge, agents read it in any case when they next work on the Work Item.
-  The form says beside each verdict which Stage it starts, if any.
-  A Stage that a Review or an action starts may first wait for another one.
-  It never starts when the work ends or stops first, such as when the agent that reviews approves, or when the change has a new commit by then, if the page says so; the timeline then tells that it did not start, and you do it again if the page still offers it, or choose **Resume**.
-  After the merge no agent reads a Review, a comment, or an instruction any more, and the page says so.
-  A closed Work Item offers no Review.
 
 At the right, or at the end on a narrow screen:
 
@@ -132,8 +115,59 @@ At the right, or at the end on a narrow screen:
   You see it only where [GitHub collaboration](../operators/github-collaboration.md) is on.
 - **Plan revisions**: every plan that a Planner wrote, to read in full.
 - **Usage**: the estimated cost, and under **Tokens by Stage** what each Stage used.
+- **Actions**: what else you can do; see [Actions](#actions).
+- **Start a Workflow**: starts another one after the last has ended.
+  It is there only while one can start.
 
 When two people do the same thing at the same time, it happens once, and the second one learns who did it.
+
+### The panel
+
+| Heading | When | What it holds |
+| --- | --- | --- |
+| **Answer the developer**, or another agent | An agent asked | The questions, each with its options and a field, and **Send answers** |
+| **Resume the work** | [Human Handoff](human-handoffs.md) | Why the work stopped, what the agent reported, a note for the agent, and **Resume** |
+| **Choose how to go on** | The Workflow waits for you to choose its next step | What the last Stage reported, the plan if it wrote one, and each [action](planning.md) that is possible, such as `implement`, with what it does |
+| **Merge Pull Request #7** | The Workflow completed | What the last Stage reported, the last result of the checks, what follows after the merge, the link to the Pull Request, and **Ask for changes**, which opens [the Review](#give-a-review) |
+| **Close the Work Item** | The Pull Request was merged, and the work did not end | That no agent goes on, and **Close** |
+
+When no action is possible, the panel says so in place of **Choose how to go on**, with the reasons.
+**Add a note** beside an action opens a field for what the agent should know.
+What an action would stop, or wait for first, stands beside its button.
+
+What you began to write stays when the work moves on: it goes to the right side, with the reason why it cannot be sent.
+
+### Actions
+
+- An action of the Workflow that takes a text opens its field first; a second click sends it.
+  One that is not possible now says why.
+- **Resume** starts the Workflow again after it completed; the page names the Stage at which it starts.
+- **Close** ends the work, and stops an agent that works on it.
+  While it is running, waiting for input, or idle, a confirmation says that closing cancels the active Attempt and stops any agent working on it.
+  Choose **Keep open** or press Escape to go back without closing.
+  With no active work, closing takes one click.
+- **Reopen** undoes the closing, but starts nothing; resuming begins a new Attempt.
+  After a merge no agent starts on the Work Item any more, also when it was reopened, so create a new one for more work.
+- **Give a Review** opens [the Review](#give-a-review).
+
+A Stage that a Review or an action starts may first wait for another one.
+It never starts when the work ends or stops first, such as when the agent that reviews approves, or when the change has a new commit by then, if the page says so.
+The timeline then tells that it did not start, and you do it again if the page still offers it, or choose **Resume**.
+
+### Give a Review
+
+**Give a Review** opens a dialog in which you approve the Change Proposal, request changes, or only comment, also on single lines.
+What you wrote stays when you close the dialog with **Back** or Escape.
+
+The Review is of the commit that the dialog names.
+Omnigrex posts it on the Pull Request as a comment, which GitHub never counts as an approval: where GitHub requires one before the merge, approve on GitHub.
+
+A request for changes starts the Developer in the shipped Workflows `development` and `planned-development`.
+Which Reviews start work is up to the [Workflow of the repository](../repository-owners/development-workflow.md#when-a-person-requests-changes); until the merge, agents read it in any case when they next work on the Work Item.
+The dialog says beside each verdict which Stage it starts, if any.
+
+After the merge no agent reads a Review, a comment, or an instruction any more, and the page says so.
+A closed Work Item offers no Review.
 
 ## Usage and cost
 

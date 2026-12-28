@@ -65,7 +65,7 @@ You do not have to watch: when somebody is needed, the Work Item appears on **Ho
 
 An agent that needs a decision asks, and the state becomes **Waiting for input**.
 
-1. Choose **Answer** at the Work Item on **Home**, or follow **Answer R1** at the top of its page.
+1. Choose **Answer** at the Work Item on **Home**, which leads to the questions on its page.
 2. Choose an option for each question, or write your own answer.
    An option that the agent recommends is marked, and nothing is chosen for you.
 3. Choose **Send answers**.
@@ -80,7 +80,7 @@ See [Questions and instructions](clarification.md) for more.
 
 If an agent is blocked, or repairs did not help after a few tries, the state becomes **Human Handoff** and nothing runs.
 
-1. Read the cause under **What you can do**.
+1. Choose **Resume** at the Work Item on **Home**, and read the cause under **Resume the work**.
 2. Remove the cause, or decide what the agent asks for.
 3. Write what the agent should know into **Note for the agent**.
 4. Choose **Resume**.
@@ -93,14 +93,14 @@ The work goes on where it stopped.
 When the Reviewer approved the change, the state becomes **Completed**, and Home lists the Work Item under **Needs you** because it now waits for you.
 Its page says what is next: a person merges the Pull Request on GitHub, and Omnigrex then closes the Work Item.
 
-1. Follow the link of the **Change Proposal** to read the Pull Request on GitHub.
+1. Choose the button to open the Pull Request, such as **Open Pull Request #7**, to read it on GitHub.
 2. Look at the changed files, the checks, and the Review.
 
-If something is missing, choose **Request changes** under **Give a Review**, say what, also on single lines, and send it.
-The form says before that this starts the Stage `review_fix`: the Developer reads your Review and goes on with the same Pull Request, and the checks and the Reviewer follow.
+If something is missing, choose **Ask for changes**, say what, also on single lines, and submit the Review.
+The dialog says before that this starts the Stage `review_fix`: the Developer reads your Review and goes on with the same Pull Request, and the checks and the Reviewer follow.
 Each such Review starts agents, which costs tokens.
 An approval and a Review that only comments start nothing.
-If the form says that a request for changes starts nothing either, your repository has [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes): choose **Resume** after it.
+If the dialog says that a request for changes starts nothing either, your repository has [another Workflow](../repository-owners/development-workflow.md#when-a-person-requests-changes): choose **Resume** after it.
 
 ## 6. Merge on GitHub
 

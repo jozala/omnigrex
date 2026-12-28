@@ -199,8 +199,8 @@ A plan revision keeps its own page, in the new layout.
 | D6 Other pages and guides | New Work Item, Usage, plan revision, user guides, removal of the old stylesheet | RD-2, RD-13 | D3, D5 | `work-item-created-from-new-form`, `usage-shows-total-first`, `no-old-stylesheet-left` | M |
 
 `working-agent-needs-nothing` of D4 covers the header, and `actions-stay-closed-while-an-agent-works` of D5 the actions.
-"Choose", "Answer", and "Resume" on Home lead to `#actions` on the page of the Work Item, which D5 keeps as the address of the panel.
-Until D5, "Answer" leads to the round itself, such as `#R1`, because its form is still in the timeline.
+"Choose", "Answer", and "Resume" on Home lead to `#actions` on the page of the Work Item, which is the address of the panel.
+The address of a question round, such as `#R1`, leads to the round in the timeline.
 
 D1 begins with a check of the risks before anything is built on them: the dialog, the sheet, and the select under the Content Security Policy, and the build in both images without install scripts.
 If Base UI fails there, the native `<dialog>` that the UI uses today takes its place, and the rest of the plan stands.
