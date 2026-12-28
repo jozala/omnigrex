@@ -296,13 +296,23 @@ test('a page that cannot be read again keeps what it shows and what the person w
   await page.goto('/work-items/W-1');
   await page.getByRole('textbox', { name: 'Text', exact: true }).fill('Greet them by name.');
   await page.getByRole('textbox', { name: /polish/ }).fill('Mention the licence.');
-  await page.route(/\/api\/work-items\/W-1(\/actions)?$/, (route) =>
-    route.fulfill({ status: 500, json: { error: 'Omnigrex could not read this.' } satisfies Schemas['Error'] }),
-  );
+  const fails = (path: string) =>
+    page.route(path, (route) =>
+      route.fulfill({ status: 500, json: { error: 'Omnigrex could not read this.' } satisfies Schemas['Error'] }),
+    );
+  await fails('**/api/work-items/W-1');
+  await fails('**/api/work-items/W-1/actions');
   await page.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Close Work Item', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'The page may be out of date' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'What you can do now is not known' })).toBeVisible();
+  const outOfDate = page.getByRole('alert').filter({ hasText: 'The page may be out of date' });
+  await expect(outOfDate).toBeVisible();
+  const unknown = page.getByRole('heading', { name: 'What you can do now is not known' });
+  await expect(unknown).toHaveCount(0);
+
+  await page.unroute('**/api/work-items/W-1');
+  await outOfDate.getByRole('button', { name: 'Try again' }).click();
+  await expect(unknown).toBeVisible();
+  await expect(outOfDate).toHaveCount(0);
   await expect(page.getByText('Which file?')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toHaveValue('Greet them by name.');
   await expect(page.getByRole('textbox', { name: /polish/ })).toHaveValue('Mention the licence.');

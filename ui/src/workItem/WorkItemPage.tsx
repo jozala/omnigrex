@@ -131,8 +131,9 @@ function usePossible(page: Loaded<Page>, version: number): number {
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a write counts only once the page was read after it, which makes another page.
   useEffect(() => {
-    // What could not be read anew tells nothing, and what a person can do can hardly be read then, too.
-    if (page.status === 'loading' || (page.status === 'loaded' && page.outdated)) {
+    // What could not be read anew tells nothing, and what a person can do can hardly be read then, too. After a first read
+    // that failed, any later one counts.
+    if (page.status === 'loading' || (page.status === 'loaded' ? page.outdated : page.last)) {
       return;
     }
     const stands = standing(latest(page));

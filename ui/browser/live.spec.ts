@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { answer, expect, type Schemas } from './api';
+import { answer, decides, expect, type Schemas } from './api';
 import { readsOf, test } from './events';
 
 // M9 slice U6 "Live activity" (UI-Q23, Q36, Q42, Q45; decisions 0039 and 0111; M9 plan section 2.3).
@@ -507,6 +507,34 @@ test('what a person can do is read once the page could be read again after the t
   await tabIs(page, 'visible');
   // Once for the tab, and again after the read that failed.
   await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked + 1);
+  away = false;
+  await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('what a person can do is read once the page could be read again after a write', async ({ page, events }) => {
+  await showsPage(page, farewell, [], [close]);
+  const reads = readsOf(page);
+  let away = false;
+  await decides(page, 'W-3/comments', async () => {
+    away = true;
+    await showsPage(page, farewell, [said('Hello.')], [close, polish]);
+    await page.route('**/api/work-items/W-3{,/actions,/workflows}', (route) =>
+      away ? route.fulfill({ status: 500, json: { error: 'It could not be read.' } }) : route.fallback(),
+    );
+    return { accepted: true, by: ann };
+  });
+  await page.goto('/work-items/W-3');
+  await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+  await expect.poll(events.open).toBe(1);
+  await reads.forget();
+
+  await comment(page).fill('Hello.');
+  const asked = events.asked();
+  await page.getByRole('button', { name: 'Send comment' }).click();
+  await expect(page.getByRole('heading', { name: 'The page may be out of date' })).toBeVisible();
+  await expect.poll(events.asked, { timeout: 15_000 }).toBeGreaterThan(asked);
+  expect(reads.of(actionsPath)).toBe(0);
   away = false;
   await expect(page.getByRole('button', { name: 'polish' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('alert')).toHaveCount(0);
