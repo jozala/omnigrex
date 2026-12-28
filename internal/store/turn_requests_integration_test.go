@@ -51,6 +51,54 @@ func TestCancelledRequestOfANeverLaunchedSessionIsConsumable(t *testing.T) {
 	}
 }
 
+// A cancellation that meets a concurrent claim leaves the Turn QUEUED, since it skips
+// the execution job that the claimant locked. The request is cancelled all the same, so
+// it does not wait for an agent any more.
+func TestPostgresARequestCancelledDuringItsClaimIsNotQueued(t *testing.T) {
+	t.Parallel()
+	harness := newPostgresPlatformHarness(t).(*postgresPlatformHarness)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	session := harness.NewSession(t)
+	request := platformRequest(session, "request-"+uuid.NewString(), "count")
+	acceptance := submitPlatform(t, session, request)
+	queued := func() bool {
+		t.Helper()
+		found, err := session.Requests.Queued(ctx, []string{request.ID})
+		if err != nil {
+			t.Fatalf("Queued() error = %v", err)
+		}
+		return found[request.ID]
+	}
+	if !queued() {
+		t.Fatal("Queued() lacks an accepted request")
+	}
+
+	claimant, err := harness.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = claimant.Rollback(context.WithoutCancel(ctx)) }()
+	var job string
+	if err := claimant.QueryRow(ctx, `SELECT id::text FROM jobs WHERE agent_turn_id = $1 AND kind = $2 FOR UPDATE`,
+		acceptance.AgentTurnID, store.RunAgentTurnJobKind).Scan(&job); err != nil {
+		t.Fatalf("lock the execution job: %v", err)
+	}
+	if _, err := session.Requests.Cancel(ctx, request.ID); err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+	var status string
+	if err := harness.pool.QueryRow(ctx, `SELECT status FROM agent_turns WHERE id = $1`, acceptance.AgentTurnID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(store.AgentTurnQueued) {
+		t.Fatalf("the Turn is %s after the cancellation, want it still QUEUED under the claimant's lock", status)
+	}
+	if queued() {
+		t.Error("Queued() has a cancelled request, want none whose cancellation was accepted")
+	}
+}
+
 func TestPostgresConsumedDeliveryFencingConformance(t *testing.T) {
 	t.Parallel()
 	runConsumedDeliveryFencingConformance(t, newPostgresPlatformHarness)

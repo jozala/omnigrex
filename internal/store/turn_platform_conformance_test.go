@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -386,6 +387,40 @@ func runTurnRequestConformance(t *testing.T, newHarness platformHarnessFactory) 
 		}
 		claimPlatform(t, harness, "worker-1", 8)
 		requireNoClaim(t, harness, 8, "replayed submissions admit one Turn")
+	})
+
+	t.Run("queued until the claim", func(t *testing.T) {
+		harness := newHarness(t)
+		session := harness.NewSession(t)
+		next, cancelled, unasked := harness.NewSession(t), harness.NewSession(t), harness.NewSession(t)
+		first := submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "count")).RequestID
+		second := submitPlatform(t, next, platformRequest(next, "request-"+uuid.NewString(), "count")).RequestID
+		third := submitPlatform(t, cancelled, platformRequest(cancelled, "request-"+uuid.NewString(), "count")).RequestID
+		submitPlatform(t, unasked, platformRequest(unasked, "request-"+uuid.NewString(), "count"))
+		requireQueued := func(when string, want ...string) {
+			t.Helper()
+			wanted := map[string]bool{}
+			for _, id := range want {
+				wanted[id] = true
+			}
+			queued, err := session.Requests.Queued(ctx, []string{first, second, third, "request-unknown"})
+			if err != nil || !maps.Equal(queued, wanted) {
+				t.Fatalf("Queued() %s = (%v, %v), want %v", when, queued, err, wanted)
+			}
+		}
+		requireQueued("before a claim", first, second, third)
+		if _, err := cancelled.Requests.Cancel(ctx, third); err != nil {
+			t.Fatalf("Cancel(%s) error = %v", third, err)
+		}
+		requireQueued("after a cancellation", first, second)
+		turn := claimPlatform(t, harness, "worker-1", 1)
+		requireNoClaim(t, harness, 1, "one Turn executes at once")
+		requireQueued("while the first Turn executes", second)
+		publishPlatform(t, turn)
+		requireQueued("once the result of the first Turn is published", second)
+		if queued, err := session.Requests.Queued(ctx, nil); err != nil || len(queued) != 0 {
+			t.Fatalf("Queued() of nothing = (%v, %v), want nothing", queued, err)
+		}
 	})
 }
 

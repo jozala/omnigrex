@@ -50,11 +50,11 @@ func TestARepositoryPublishStageTakesItsDocumentPathMessageAndMerge(t *testing.T
 	}
 	publish, _ := parsed.Stage("publish")
 	settings := githubprovider.Publish(publish)
-	if !publish.Evaluated() || publish.Publishes() != definition.DocumentPlan || publish.Deadline() != 30*time.Minute ||
+	if !publish.Evaluated() || !publish.WaitsForChecks() || publish.Publishes() != definition.DocumentPlan || publish.Deadline() != 30*time.Minute ||
 		settings.Path != "docs/plans/{source_work_item}/slice-{work_item}.md" || settings.Message != "Add revision {revision} of the plan for {work_item}" ||
 		settings.Merge == nil || settings.Merge.Method != "rebase" {
-		t.Errorf("publish Stage = evaluated %t, publishes %q, deadline %s, settings %+v, want an evaluated publish of plan merged by rebase within 30m",
-			publish.Evaluated(), publish.Publishes(), publish.Deadline(), settings)
+		t.Errorf("publish Stage = evaluated %t, waits for checks %t, publishes %q, deadline %s, settings %+v, want an evaluated publish of plan that waits for checks, merged by rebase within 30m",
+			publish.Evaluated(), publish.WaitsForChecks(), publish.Publishes(), publish.Deadline(), settings)
 	}
 	if outcomes := publish.Outcomes(); len(outcomes) != 1 || outcomes[0].Name != "published" {
 		t.Errorf("publish outcomes = %+v, want published only", outcomes)
@@ -81,9 +81,9 @@ func TestARepositoryPublishStageTakesItsDocumentPathMessageAndMerge(t *testing.T
 		t.Fatalf("Parse() of a pinned_plan publish error = %v", err)
 	}
 	publish, _ = pinned.Stage("publish")
-	if publish.Publishes() != definition.DocumentPinnedPlan || githubprovider.Publish(publish).Merge != nil || publish.Deadline() <= 0 {
-		t.Errorf("pinned_plan publish = publishes %q, settings %+v, deadline %s, want pinned_plan without merge and a write deadline",
-			publish.Publishes(), githubprovider.Publish(publish), publish.Deadline())
+	if publish.WaitsForChecks() || publish.Publishes() != definition.DocumentPinnedPlan || githubprovider.Publish(publish).Merge != nil || publish.Deadline() <= 0 {
+		t.Errorf("pinned_plan publish = waits for checks %t, publishes %q, settings %+v, deadline %s, want pinned_plan without merge and a write deadline",
+			publish.WaitsForChecks(), publish.Publishes(), githubprovider.Publish(publish), publish.Deadline())
 	}
 
 	for name, members := range map[string]string{

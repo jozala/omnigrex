@@ -244,6 +244,19 @@ func (platform *Platform) Cancel(_ context.Context, requestID string) (turnexecu
 	return turnexecution.TurnCancellation{RequestID: requestID, AgentTurnID: request.turn.id}, nil
 }
 
+// Queued implements turnexecution.TurnRequests.
+func (platform *Platform) Queued(_ context.Context, requestIDs []string) (map[string]bool, error) {
+	platform.mutex.Lock()
+	defer platform.mutex.Unlock()
+	queued := map[string]bool{}
+	for _, id := range requestIDs {
+		if request := platform.requests[id]; request != nil && request.turn.phase == phaseQueued {
+			queued[id] = true
+		}
+	}
+	return queued, nil
+}
+
 // next returns a new lease generation. Callers hold the mutex.
 func (platform *Platform) next() uint64 {
 	platform.generation++

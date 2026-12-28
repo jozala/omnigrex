@@ -290,7 +290,7 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 		Turns: database.TurnSource(bindings), Launcher: launcher, Workspace: runtime, AgentEventSink: built.adapter.AgentEvents(),
 	}, turnexecution.ExecutionWorkerConfig{
 		ClaimOwner: claimOwner + ":execute-agent-turn", LeaseDuration: leaseDuration, HeartbeatInterval: heartbeatInterval,
-		IdlePollInterval: pollInterval, TurnTimeout: time.Hour, CleanupTimeout: 10 * time.Second, ConcurrencyLimit: 1,
+		IdlePollInterval: pollInterval, TurnTimeout: time.Hour, CleanupTimeout: 10 * time.Second, ConcurrencyLimit: environment.Deployment.TurnConcurrencyLimit(),
 		ProviderCredentialJSON: providerCredential,
 	})
 	if err != nil {
@@ -318,7 +318,10 @@ func newTarget(ctx context.Context, environment scenario.Environment, databaseUR
 	if err != nil {
 		return nil, fmt.Errorf("postgrestarget: webhook handler: %w", err)
 	}
-	built.workers = append(built.adapter.Workers()[:1:1], scenario.RunsTurns(scriptedEndings{worker: executions}))
+	built.workers = built.adapter.Workers()[:1:1]
+	for range environment.Deployment.TurnConcurrencyLimit() {
+		built.workers = append(built.workers, scenario.RunsTurns(scriptedEndings{worker: executions}))
+	}
 	built.workers = append(built.workers, built.adapter.Workers()[1:]...)
 	built.workers = append(built.workers, scriptedStopFailures{staleStops}, mutationRecovery, scenario.WorkerFunc(func(ctx context.Context) (bool, error) {
 		recovered, err := expiredTurns.Reconcile(ctx)
