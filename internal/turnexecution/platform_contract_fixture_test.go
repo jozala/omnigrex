@@ -688,6 +688,10 @@ func contractRPC(ctx context.Context, gateway *mcp.Gateway, endpoint agent.MCPEn
 	}()
 	select {
 	case <-done:
+		// The gateway also ends a cancelled request, without an answer.
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if response.Code != http.StatusOK && response.Code != http.StatusAccepted {
 			return "", fmt.Errorf("MCP response %d: %s", response.Code, response.Body.String())
 		}

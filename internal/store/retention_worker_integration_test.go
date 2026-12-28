@@ -373,7 +373,7 @@ WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(&generationStatus, &jobS
 func newIntegrationRetentionWorker(t *testing.T, database *store.Store, cleaner *integrationRetentionCleaner, owner string) *retention.Worker {
 	t.Helper()
 	worker, err := retention.NewWorker(database.ParticipantCollections(), cleaner, retention.WorkerConfig{
-		ClaimOwner: owner, LeaseDuration: time.Second, HeartbeatInterval: 100 * time.Millisecond,
+		ClaimOwner: owner, LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2,
 		IdlePollInterval: time.Millisecond, RetryDelay: time.Microsecond,
 	})
 	if err != nil {

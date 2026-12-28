@@ -426,7 +426,7 @@ func (f *piWorkflowFixture) reconcileMutations(t *testing.T) *turnexecution.Muta
 // fixture's real gateway and its GitHub and clarification groups.
 func (f *piWorkflowFixture) mutationWorker(t *testing.T) *turnexecution.MutationRecoveryWorker {
 	t.Helper()
-	worker, err := turnexecution.NewMutationRecoveryWorker(f.database.MutationReconciliationJobs(f.applications()), f.gateway, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
+	worker, err := turnexecution.NewMutationRecoveryWorker(f.database.MutationReconciliationJobs(f.applications()), f.gateway, turnexecution.MutationRecoveryWorkerConfig{ClaimOwner: "mutation-recovery", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +562,7 @@ func (f *piWorkflowFixture) assertRecoveryBarrier(t *testing.T, turn piGateTurn)
 
 func (f *piWorkflowFixture) stopWorker(t *testing.T, cleaner turnexecution.ExactRuntimeCleaner) *turnexecution.StopWorker {
 	t.Helper()
-	worker, err := turnexecution.NewStopWorker(f.database, cleaner, f.workspaces, turnexecution.StopWorkerConfig{ClaimOwner: "fresh-stop-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Microsecond})
+	worker, err := turnexecution.NewStopWorker(f.database, cleaner, f.workspaces, turnexecution.StopWorkerConfig{ClaimOwner: "fresh-stop-worker", LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2, IdlePollInterval: time.Millisecond, CleanupRetryInterval: time.Microsecond})
 	if err != nil {
 		t.Fatal(err)
 	}

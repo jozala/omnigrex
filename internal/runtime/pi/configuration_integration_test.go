@@ -54,6 +54,10 @@ func TestPiConfigurationAndRoleAuthority(t *testing.T) {
 		{"production budget N", role.Developer, "configuration-budget", "budget-3"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// The step budget cases change the environment of the process, so they run alone.
+			if settings.ExecutionBackend == "docker" && tc.prompt != "configuration-budget" {
+				t.Parallel()
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			inputs, err := composition.PiConfigurationDiagnostic(tc.role)
