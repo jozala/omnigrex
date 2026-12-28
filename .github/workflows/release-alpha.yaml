@@ -27,6 +27,8 @@ on:
 permissions:
   contents: read
 
+cache-mode: none
+
 # Serialize both entry points; never cancel a partially published release.
 concurrency:
   group: product-release
