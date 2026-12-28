@@ -73,6 +73,27 @@ func TestReleaseWorkflowBoundaries(t *testing.T) {
 	}
 }
 
+func TestDevelopmentSmokeQualifiesThePublishedImages(t *testing.T) {
+	job := readCIJobs(t)["development-smoke-microsandbox"]
+	if got := ciNeeds(t, job); !reflect.DeepEqual(got, []string{"publish"}) {
+		t.Errorf("the smoke runs beside the deployment smokes, got needs %v", got)
+	}
+	for name, output := range map[string]string{
+		"OMNIGREX_DEVELOPMENT_IMAGE":          "development_image",
+		"OMNIGREX_MICROSANDBOX_RUNTIME_IMAGE": "orchestrator_microsandbox_image",
+	} {
+		if want := "${{ needs.publish.outputs." + output + " }}"; job.Env[name] != want {
+			t.Errorf("%s = %q, want %q", name, job.Env[name], want)
+		}
+	}
+	for _, step := range job.Steps {
+		if step.Run == "sh scripts/test-development-image-microsandbox.sh" {
+			return
+		}
+	}
+	t.Error("missing the native qualification")
+}
+
 func TestAppCreatedTagsCannotTriggerReleaseOrCIBuildLoops(t *testing.T) {
 	b, err := os.ReadFile("ci.yaml")
 	if err != nil {

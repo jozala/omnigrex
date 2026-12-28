@@ -15,9 +15,10 @@ import (
 )
 
 type ciJob struct {
-	If    string    `yaml:"if"`
-	Needs yaml.Node `yaml:"needs"`
-	Steps []ciStep  `yaml:"steps"`
+	If    string            `yaml:"if"`
+	Needs yaml.Node         `yaml:"needs"`
+	Env   map[string]string `yaml:"env"`
+	Steps []ciStep          `yaml:"steps"`
 }
 
 type ciStep struct {
