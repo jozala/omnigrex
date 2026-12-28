@@ -664,6 +664,10 @@ type Evaluation struct {
 	// Warning, beside a decided outcome, is what the decision left undone,
 	// such as a head branch GitHub refused to delete, for the core to log.
 	Warning string
+	// WaitingDiagnostic is a bounded, sanitized explanation of a retryable
+	// evidence blocker, emitted only when it changes. It is not an API failure
+	// or a post-decision warning.
+	WaitingDiagnostic string
 	// SubjectClosed reports that the provider read the Work Item's subject
 	// closed, so the core ends the Work Item as the subject's closure does
 	// (Q12), after the decided outcome, if any: an outcome that may close

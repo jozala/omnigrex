@@ -2,6 +2,7 @@ import { createContext, type JSX, useContext, useId } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
+import { ExternalLink } from './components/ExternalLink';
 
 const protocols = ['http:', 'https:', 'mailto:'];
 
@@ -32,11 +33,16 @@ function Link({ id, href, children, ...rest }: JSX.IntrinsicElements['a']) {
       </a>
     );
   }
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      <InLink value={true}>{children}</InLink>
-    </a>
-  );
+  const words = <InLink value={true}>{children}</InLink>;
+  // People paste the addresses of Work Items, too. A new tab keeps what somebody writes in this one.
+  if (new URL(href, window.location.href).origin === window.location.origin) {
+    return (
+      <a href={href} target="_blank" rel="noopener">
+        {words}
+      </a>
+    );
+  }
+  return <ExternalLink href={href}>{words}</ExternalLink>;
 }
 
 /** An image is a link with its alternative text, since the page loads nothing from other sites. */

@@ -4,20 +4,29 @@ import { ChangeProposal, needsNoAnswer, State } from '../facts';
 import { useCurrent } from '../live/useCurrent';
 import { Markdown } from '../Markdown';
 import { LoadingFailed, Notice } from '../Notice';
+import type { Loaded } from '../useLoaded';
 import { useTitle } from '../useTitle';
 import { At } from '../workItem/At';
 import { onceMergedAdvice } from '../workItem/Facts';
 import { Questions } from '../workItem/Questions';
 
+type Props = {
+  /** Every Work Item that waits, which the navigation counts on every page. */
+  all: Loaded<{ entries: InboxEntry[] }>;
+  /** Whether to show only what involves the person. */
+  mine: boolean;
+  setMine: (mine: boolean) => void;
+};
+
 /** The Work Items that wait for a person, the one that waits longest first (UI-Q22). */
-export function Inbox() {
-  const [mine, setMine] = useMine();
+export function Inbox({ all, mine, setMine }: Props) {
   useTitle('Inbox');
-  const inbox = useCurrent(
-    mine ? 'mine' : 'all',
-    (signal) => api.GET('/api/inbox', { params: { query: mine ? { involving_me: true } : {} }, signal }),
+  const involving = useCurrent(
+    mine ? 'mine' : 'none',
+    mine ? (signal) => api.GET('/api/inbox', { params: { query: { involving_me: true } }, signal }) : undefined,
     { pause: 2000 },
   );
+  const inbox = mine ? involving : all;
   const entries = inbox.status === 'loaded' ? inbox.data.entries : [];
   return (
     <>
@@ -101,7 +110,7 @@ function Needed({ entry }: { entry: TimelineEntry }) {
 const involvingMe = 'involving_me';
 
 /** Whether to show only what involves the person. It is in the address, so the way back from a Work Item keeps it. */
-function useMine(): [boolean, (mine: boolean) => void] {
+export function useMine(): [boolean, (mine: boolean) => void] {
   const [mine, setMine] = useState(() => new URLSearchParams(window.location.search).get(involvingMe) === 'true');
   return [
     mine,

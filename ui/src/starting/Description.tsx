@@ -4,7 +4,6 @@ import { Decided } from '../Decided';
 import { Markdown } from '../Markdown';
 import { notBlank } from '../notBlank';
 import { useWrites } from '../writes';
-import './starting.css';
 
 /**
  * What a person writes, and the texts that they started from or saved last. A text is missing there after a save of it

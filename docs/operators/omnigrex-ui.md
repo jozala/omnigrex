@@ -315,7 +315,8 @@ Only `POST /webhooks/github` on port 8080 has to be public.
 ## Check it
 
 1. Run [doctor](health-and-diagnostics.md#repository-preflight).
-2. Open the address, sign in, and look for "Signed in as" with your name at the top.
+2. Open the address, sign in, and look for your name at the end of the navigation.
+   On a phone, open **Menu** first.
 3. Make sure that nobody gets in without signing in, also with a forged header.
    The answer has to be 401, or 302 to the sign-in, and never 200:
 

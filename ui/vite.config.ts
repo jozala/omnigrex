@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
@@ -7,7 +8,7 @@ const contentSecurityPolicy = () =>
 
 // The Go binary embeds the output (internal/ui/application.go).
 export default defineConfig(({ isPreview }) => ({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   build: {
     outDir: '../internal/ui/application/dist',
     emptyOutDir: true,

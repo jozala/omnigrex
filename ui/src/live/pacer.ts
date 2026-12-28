@@ -1,3 +1,5 @@
+import { pauseAfter } from './events.ts';
+
 /** How long several changes are gathered into one read. */
 const gathered = 300;
 
@@ -11,6 +13,8 @@ export class Pacer {
   #reading = false;
   #due: 'no' | 'soon' | 'now' = 'no';
   #ended = Number.NEGATIVE_INFINITY;
+  /** How many reads failed one after another. */
+  #failures = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   /** `read` starts a read, unless it cannot now. Then the next change starts it. */
@@ -42,9 +46,17 @@ export class Pacer {
 
   /** The read that started last ended. */
   settled(): void {
-    this.#reading = false;
-    this.#ended = Date.now();
-    this.#wait();
+    this.#failures = 0;
+    this.#end();
+  }
+
+  /** The read that started last failed. The next one is due without a change, after a pause that grows with each failure. */
+  failed(): void {
+    this.#failures++;
+    if (this.#due === 'no') {
+      this.#due = 'soon';
+    }
+    this.#end();
   }
 
   stop(): void {
@@ -52,12 +64,19 @@ export class Pacer {
     this.#timer = undefined;
   }
 
+  #end(): void {
+    this.#reading = false;
+    this.#ended = Date.now();
+    this.#wait();
+  }
+
   #wait(): void {
     if (this.#reading || this.#due === 'no' || (this.#timer !== undefined && this.#due === 'soon')) {
       return;
     }
     this.stop();
-    const wait = this.#due === 'now' ? 0 : Math.max(gathered, this.#ended + this.#pause - Date.now());
+    const pause = this.#failures ? Math.max(this.#pause, pauseAfter(this.#failures, Math.random())) : this.#pause;
+    const wait = this.#due === 'now' ? 0 : Math.max(gathered, this.#ended + pause - Date.now());
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       this.#read();
