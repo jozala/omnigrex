@@ -105,17 +105,31 @@ The work was done on 2026-12-28.
 | 3 Pi cases on microVMs | #398 | 9 minutes | 4 minutes |
 | 4 Slow and flaky tests | #393, #399, #405 | Dependency tests 46 s, health check test 21 s, browser suite 172 s | 3 s, no wait, 112 s; store tests move the time of their database instead of sleeping |
 | 5 Reuse from `main` | #396 | 185 s for the microVM image, 195 s for vet and compiling | 43 s and 84 s, on Pull Requests only |
-| 6 `microsandbox` | #400, #411 | 23-28 minutes | two jobs of 7-12 minutes on Pull Requests |
-| 7 `docker-check` | #401, #406, #411 | 21-30 minutes | 12-13 minutes; the UI checks run after the unit tests in `development-qualification` |
+| 6 `microsandbox` | #400, #411 | 23-28 minutes | two jobs of 7-12 minutes on Pull Requests, and of 13-14 on `main` |
+| 7 `docker-check` | #401, #406, #411 | 21-30 minutes | 9-13 minutes; the UI checks run after the unit tests in `development-qualification` |
 | 8 Publication | none | 400 s | 393 s in a trial, so the change was dropped |
 | 9 Test quality | #404 | 24 scenario tests that others cover | removed, with about 1,750 lines |
 
-Three things differ from the plan:
+Four things differ from the plan or came up on the way:
 
 - Artifacts of runs on `main` replace the caches of Q6, because GitHub does not record who saved a cache ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
 - The sixth job of Q5 is in use, as `microsandbox-pi` ([decision 0126](../decisions/0126-run-the-microvm-tests-on-two-machines.md)).
 - `docker-check` runs groups side by side, and so does `microsandbox`.
   Both changes first made tests fail that depended on a fast machine or on files of another suite; #406, #408 and #409 fixed those.
+- Two rare races in Omnigrex itself showed up as failing tests.
+  Their fixes change production behavior, so Mariusz decides on them: #407 and #414.
+
+### Complete runs
+
+All times are from the push, including the wait for a free runner.
+
+| Run | Before | Final layout | Target |
+| --- | --- | --- | --- |
+| Pull Request, to a green `check` | about 34 minutes | @@PR@@ | under 15 minutes |
+| `main`, to `release-candidate` | about 90 minutes or more | @@MAIN@@ | under 30 minutes |
+
+GitHub assigns machines with different processors, and the same tests take up to 1.6 times as long on the slowest.
+The browser suite of the UI is part of `development-qualification` and grows with the UI, so this job is the first to watch.
 
 ### What the scenarios catch in memory and on PostgreSQL
 
@@ -146,5 +160,3 @@ Both runs got every fault.
   The sample is small, so rare differences are still possible.
 - Their own value is the connection between the coordinator and the store, where they caught 2 faults of 119 alone.
 - Both runs stay, as decided in Q4.
-
-The times of complete runs follow when enough runs of the final layout are measured.
