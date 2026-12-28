@@ -218,11 +218,7 @@ test('one list of Home that cannot be read anew is enough to say that it does no
   await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
   await expect.poll(events.open).toBe(1);
 
-  await page.route('**/api/work-items', async (route) => {
-    // The inbox is read well before, while the stream is open.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await route.fulfill({ status: 500, json: { error: 'It failed.' } });
-  });
+  await page.route('**/api/work-items', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
   events.changed('W-3');
   await expect
     .poll(async () => {
