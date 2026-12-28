@@ -119,7 +119,11 @@ func TestSnapshotInstallationKeepsHeartbeatsLive(t *testing.T) {
 	go func() {
 		installed <- databases[0].WithSnapshotInstallationFence(ctx, olderCopy(lease, time.Minute), key, func(context.Context) error { close(entered); <-release; return nil })
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-installed:
+		t.Fatal("installation did not start", err)
+	}
 	heartbeatCtx, stop := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer stop()
 	refreshed, err := databases[1].RefreshAgentTurnLease(heartbeatCtx, lease, time.Hour)
