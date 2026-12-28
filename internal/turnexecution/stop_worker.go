@@ -143,8 +143,14 @@ func (worker *StopWorker) ProcessNext(ctx context.Context) (processed bool, err 
 	operationErr := worker.stopRuntime(workCtx, job, key)
 	stopHeartbeat()
 	heartbeatErr := <-heartbeatDone
+	// The acknowledgement ends the lease as it commits, so no heartbeat may run beside it.
+	if operationErr == nil && heartbeatErr == nil {
+		if err := job.AcknowledgeStopped(workCtx); err != nil {
+			operationErr = fmt.Errorf("acknowledge stale Runtime Process stopped: %w", err)
+		}
+	}
 	cancelWork()
-	if operationErr == nil {
+	if operationErr == nil && heartbeatErr == nil {
 		return true, nil
 	}
 	if heartbeatErr != nil {
@@ -226,9 +232,6 @@ func (worker *StopWorker) stopRuntime(ctx context.Context, job StopJob, key exec
 		}
 	}
 
-	if err := job.AcknowledgeStopped(ctx); err != nil {
-		return fmt.Errorf("acknowledge stale Runtime Process stopped: %w", err)
-	}
 	return nil
 }
 

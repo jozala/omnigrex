@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
@@ -545,6 +546,92 @@ func TestStopWorkerRunReportsFailureWithoutBusyLoop(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v, want context.Canceled", err)
 	}
+}
+
+// An acknowledgement ends the lease as it commits, so a heartbeat before the
+// database answers would find the lease lost and cancel the answer.
+func TestStopWorkerStopsHeartbeatBeforeAcknowledgement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lease := staleRuntimeLease()
+		durable := &stopWorkerStore{
+			lease: &lease, cleaner: &recordingRuntimeCleaner{},
+			cleanupContext: turnexecution.StopCleanup{AssignmentID: lease.AgentParticipantID},
+		}
+		worker, err := turnexecution.NewStopWorker(slowlyAcknowledgedStops{durable}, durable.cleaner, &recordingWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
+			ClaimOwner: "runtime-stop-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second,
+			IdlePollInterval: time.Second, CleanupRetryInterval: time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if processed, err := worker.ProcessNext(t.Context()); !processed || err != nil {
+			t.Errorf("ProcessNext() = (%t, %v), want the stop acknowledged", processed, err)
+		}
+		if durable.acknowledgements != 1 || durable.failureAcknowledgements != 0 {
+			t.Errorf("acknowledgements = %d stopped, %d failed; want one stopped", durable.acknowledgements, durable.failureAcknowledgements)
+		}
+	})
+}
+
+// slowlyAcknowledgedStops answers an acknowledgement three seconds after it
+// ended the lease.
+type slowlyAcknowledgedStops struct{ *stopWorkerStore }
+
+func (stops slowlyAcknowledgedStops) ClaimStaleRuntimeStop(ctx context.Context, owner string, duration time.Duration) (turnexecution.StopJob, bool, error) {
+	job, claimed, err := stops.stopWorkerStore.ClaimStaleRuntimeStop(ctx, owner, duration)
+	return slowlyAcknowledgedStop{job, stops.stopWorkerStore}, claimed, err
+}
+
+type slowlyAcknowledgedStop struct {
+	turnexecution.StopJob
+	durable *stopWorkerStore
+}
+
+func (job slowlyAcknowledgedStop) AcknowledgeStopped(ctx context.Context) error {
+	if err := job.StopJob.AcknowledgeStopped(ctx); err != nil {
+		return err
+	}
+	job.durable.mutex.Lock()
+	job.durable.heartbeatErr = errJobLeaseLost
+	job.durable.mutex.Unlock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(3 * time.Second):
+		return nil
+	}
+}
+
+func TestStopWorkerDoesNotAcknowledgeAStopThatFinishesWithoutItsLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lease := staleRuntimeLease()
+		cleaner := &recordingRuntimeCleaner{}
+		durable := &stopWorkerStore{
+			lease: &lease, cleaner: cleaner, heartbeatErr: errJobLeaseLost,
+			cleanupContext: turnexecution.StopCleanup{AssignmentID: lease.AgentParticipantID},
+		}
+		worker, err := turnexecution.NewStopWorker(durable, uninterruptedCleaner{cleaner}, &recordingWorkspaceDiscarder{}, turnexecution.StopWorkerConfig{
+			ClaimOwner: "runtime-stop-worker", LeaseDuration: time.Minute, HeartbeatInterval: time.Second,
+			IdlePollInterval: time.Second, CleanupRetryInterval: time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if processed, err := worker.ProcessNext(t.Context()); !processed || !errors.Is(err, errJobLeaseLost) {
+			t.Errorf("ProcessNext() = (%t, %v), want the lost lease", processed, err)
+		}
+		if durable.acknowledgements != 0 || durable.failureAcknowledgements != 0 {
+			t.Errorf("acknowledgements = %d stopped, %d failed; want none", durable.acknowledgements, durable.failureAcknowledgements)
+		}
+	})
+}
+
+// uninterruptedCleaner finishes a stop of three seconds although its context is cancelled.
+type uninterruptedCleaner struct{ *recordingRuntimeCleaner }
+
+func (cleaner uninterruptedCleaner) EnsureKeyStopped(ctx context.Context, key execution.Key) error {
+	time.Sleep(3 * time.Second)
+	return cleaner.recordingRuntimeCleaner.EnsureKeyStopped(ctx, key)
 }
 
 func TestStopWorkerCancelsCleanupAndStopsPollingWhenHeartbeatFenceIsStale(t *testing.T) {
