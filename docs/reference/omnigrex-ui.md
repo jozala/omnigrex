@@ -15,6 +15,7 @@ This page has the exact rules behind the pages of the UI.
 The timeline holds what people and agents said, the starts and ends of the Attempts, and one entry for each run of a Stage.
 That entry has the last outcome of the run, how long it took, and everything that the agent reported in it.
 It says "no outcome" when the run ended without one, also when the agent asked a question before and declared nothing after it.
+The API does not tell which outcome only asked, so when a person answered or instructed the agent before it declared that it needs input, that outcome can stand there instead.
 When an agent was blocked, the Human Handoff repeats its report, and the timeline shows that report only once, in the entry of the Stage.
 Any other Human Handoff tells its details itself.
 The address `/work-items/W-12#R1` leads to the question round R1 on the page.
