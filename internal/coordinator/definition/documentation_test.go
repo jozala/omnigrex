@@ -2,23 +2,26 @@ package definition_test
 
 import (
 	"regexp"
+	"strings"
 	"testing"
-
-	"github.com/jozala/omnigrex/internal/coordinator/definition"
 )
 
-// TestTheGuideToWritingAWorkflowShowsValidDefinitions parses each complete
-// Definition of the guide, which readers copy.
-func TestTheGuideToWritingAWorkflowShowsValidDefinitions(t *testing.T) {
+// TestTheDocumentedWorkflowsAreValid loads each complete Definition of the
+// README and the guide, which readers copy, together with the Agent Profiles
+// that it names.
+func TestTheDocumentedWorkflowsAreValid(t *testing.T) {
 	t.Parallel()
-	guide := string(repositoryFile(t, "docs/repository-owners/write-a-workflow.md"))
-	examples := regexp.MustCompile("(?s)\n```yaml\n(version: 1\n.*?)```\n").FindAllStringSubmatch(guide, -1)
-	if len(examples) != 2 {
-		t.Fatalf("found %d complete Definitions in the guide, want 2", len(examples))
-	}
-	for _, example := range examples {
-		if _, err := definition.Parse(".omnigrex/workflows/docs.yaml", []byte(example[1])); err != nil {
-			t.Error(err)
+	for page, want := range map[string]int{"README.md": 1, "docs/repository-owners/write-a-workflow.md": 2} {
+		examples := regexp.MustCompile("(?s)\n```yaml\n(version: 1\n.*?)```\n").FindAllStringSubmatch(string(repositoryFile(t, page)), -1)
+		if len(examples) != want {
+			t.Fatalf("found %d complete Definitions in %s, want %d", len(examples), page, want)
+		}
+		for _, example := range examples {
+			files := repositoryFiles(map[string]string{definitionX: example[1]})
+			files[".omnigrex/team/security-reviewer.md"] = strings.Replace(reviewerProfile, "name: reviewer", "name: security-reviewer", 1)
+			if _, err := load(newFakeSource(map[string]map[string]string{commitA: files}, commitA)); err != nil {
+				t.Errorf("%s: %v", page, err)
+			}
 		}
 	}
 }
