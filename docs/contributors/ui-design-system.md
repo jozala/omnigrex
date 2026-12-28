@@ -58,7 +58,8 @@ Add one with its first use, and not before.
 1. Look for it in [shadcn/ui](https://ui.shadcn.com/docs/components), in the variant on Base UI.
 2. Copy its source into `ui/src/components/ui/`, keep only the parts and variants that a page uses, and take its colours from the theme.
    A component that knows terms of Omnigrex goes into `ui/src/components/` instead.
-3. Make every control at least 44 pixels high on a phone, such as with `min-h-11 md:min-h-9`.
+3. Make every control at least 44 pixels high for a finger, such as with `min-h-11 md:pointer-fine:min-h-9`.
+   The width alone does not tell a phone, because one that is held sideways is as wide as `md`.
 4. Name the file and the revision under "Components of shadcn/ui" in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and there also each new npm package.
 5. Add a row to this page.
 6. Run the [browser suites](testing.md#browser-suites-of-the-ui), which fail when a page breaks the Content Security Policy.

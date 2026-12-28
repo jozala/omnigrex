@@ -87,6 +87,22 @@ test('the menu closes once the navigation stands beside the page', async ({ page
   await openMenu(page);
   await page.setViewportSize({ width: phone.height, height: phone.width });
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The button that opened it is gone, so the focus goes to what is beside it.
+  await expect(page.getByRole('link', { name: 'Omnigrex', exact: true })).toBeFocused();
   await navigation(page).getByRole('link', { name: 'Usage' }).click();
   await expect(page).toHaveURL('/usage');
+});
+
+test.describe('on a phone held sideways', () => {
+  test.use({ viewport: { width: phone.height, height: phone.width }, isMobile: true, hasTouch: true });
+
+  test('a finger hits every link of the navigation', async ({ page }) => {
+    await answer(page, {});
+    await page.goto('/');
+    await expect(navigation(page)).toBeVisible();
+    const links = page.getByRole('banner').getByRole('link');
+    await expect(links).toHaveCount(5);
+    const heights = await links.evaluateAll((all) => all.map((link) => link.getBoundingClientRect().height));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+  });
 });

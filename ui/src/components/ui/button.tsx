@@ -11,10 +11,10 @@ const variants = {
   ghost: 'text-foreground hover:bg-accent',
 };
 
-// A finger hits what is 44 pixels high.
+// A finger hits what is 44 pixels high, also on a phone held sideways, which is as wide as `md`.
 const sizes = {
-  default: 'min-h-11 px-3.5 md:min-h-9',
-  icon: 'size-11 [&_svg]:size-5 md:size-9 md:[&_svg]:size-4',
+  default: 'min-h-11 px-3.5 md:pointer-fine:min-h-9',
+  icon: 'size-11 [&_svg]:size-5 md:pointer-fine:size-9 md:pointer-fine:[&_svg]:size-4',
 };
 
 type Look = { variant?: keyof typeof variants; size?: keyof typeof sizes; className?: string };

@@ -1,5 +1,5 @@
 import { ChartColumn, House, Inbox, type LucideIcon, Menu as MenuIcon, Plus } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useLoaded } from '../useLoaded';
 import { cn } from './cn';
@@ -20,11 +20,12 @@ type Props = {
 export function AppShell({ children, ...props }: Props) {
   // When that fails, the page itself tells why.
   const me = useLoaded('me', (signal) => api.GET('/api/me', { signal }));
+  const home = useRef<HTMLAnchorElement>(null);
   const navigation = <Navigation {...props} person={me.status === 'loaded' ? me.data.name : undefined} />;
   return (
     <div className="md:flex md:items-start">
       <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border bg-sidebar pr-2 pl-4 md:sticky md:top-0 md:h-dvh md:w-56 md:flex-col md:items-stretch md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 md:px-3 md:py-5">
-        <a href="/" className="flex min-h-11 items-center gap-2 font-bold md:min-h-9 md:px-2">
+        <a ref={home} href="/" className="flex min-h-11 items-center gap-2 font-bold md:px-2 md:pointer-fine:min-h-9">
           <img src="/favicon.png" alt="" className="size-6" />
           Omnigrex
         </a>
@@ -40,7 +41,7 @@ export function AppShell({ children, ...props }: Props) {
         >
           <Plus />
         </a>
-        <Menu>{navigation}</Menu>
+        <Menu instead={home}>{navigation}</Menu>
         <div className="hidden grow md:flex">{navigation}</div>
       </header>
       <main className="min-w-0 grow">{children}</main>
@@ -51,8 +52,14 @@ export function AppShell({ children, ...props }: Props) {
 /** Where the classes that begin with `md:` apply. */
 const wide = '(width >= 48rem)';
 
+type MenuProps = {
+  /** What gets the focus when the button is gone. */
+  instead: RefObject<HTMLElement | null>;
+  children: ReactNode;
+};
+
 /** The navigation on a phone, which a button opens. */
-function Menu({ children }: { children: ReactNode }) {
+function Menu({ instead, children }: MenuProps) {
   const [open, setOpen] = useState(false);
   // Turned to its side, a phone can be wide enough for the navigation beside the page.
   useEffect(() => {
@@ -66,7 +73,7 @@ function Menu({ children }: { children: ReactNode }) {
       <SheetTrigger aria-label="Menu" render={<Button variant="ghost" size="icon" className="md:hidden" />}>
         <MenuIcon />
       </SheetTrigger>
-      <SheetContent className="bg-sidebar">
+      <SheetContent className="bg-sidebar" finalFocus={() => (matchMedia(wide).matches ? instead.current : true)}>
         <SheetTitle className="flex h-14 shrink-0 items-center px-5">Menu</SheetTitle>
         <div className="flex grow px-3 pb-5">{children}</div>
       </SheetContent>
@@ -123,7 +130,7 @@ function Place({ to, icon: Icon, path, className, children }: PlaceProps) {
       href={to}
       aria-current={path === to ? 'page' : undefined}
       className={cn(
-        'flex min-h-11 items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent aria-[current]:bg-accent aria-[current]:font-semibold md:min-h-9',
+        'flex min-h-11 items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-accent aria-[current]:bg-accent aria-[current]:font-semibold md:pointer-fine:min-h-9',
         className,
       )}
     >
