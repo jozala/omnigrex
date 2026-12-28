@@ -141,7 +141,7 @@ func (f *piWorkflowFixture) testPlanningPublishesPlan(t *testing.T) {
 func (f *piWorkflowFixture) declaredActivation(t *testing.T, turn piGateTurn) repository.Activation {
 	t.Helper()
 	var intent []byte
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&intent); err != nil {
+	if err := f.queries.QueryRow(f.ctx, `SELECT intent FROM agent_turn_requests WHERE agent_turn_id=$1`, turn.turnID).Scan(&intent); err != nil {
 		t.Fatalf("read the Turn request of %s: %v", turn.turnID, err)
 	}
 	requested, err := coordinator.DecodeTurn(intent)
