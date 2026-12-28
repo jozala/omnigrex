@@ -66,7 +66,9 @@ func (client *APIClient) VerifyCITarget(ctx context.Context, token, owner, repos
 		return mapping
 	}
 	if !*pr.Mergeable {
-		return reject("head_only", "test_merge_unavailable")
+		// A known unmergeable PR has no alternate target. Preserve the
+		// existing head-only CI policy; merge readiness is independent.
+		return mapping
 	}
 	if pr.MergeCommitSHA == nil || !validCommitSHA(*pr.MergeCommitSHA) || *pr.MergeCommitSHA == head {
 		mapping.Failures = []CIEvidenceFailure{{Operation: "test_merge_mapping", Code: "test_merge_unavailable"}}

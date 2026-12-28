@@ -197,3 +197,23 @@ func TestCITargetIndependentBranchTip(t *testing.T) {
 		})
 	}
 }
+
+// A known unmergeable PR has no test merge to authorize, but its head-only
+// checks retain their existing effect; the CI verifier does not decide merge
+// policy. Unknown mergeability, in contrast, is incomplete mapping evidence.
+func TestCITargetKnownUnmergeablePreservesHeadOnlyEvidence(t *testing.T) {
+	head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	client, done := ciClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/widgets/pulls/17" {
+			t.Errorf("unexpected read %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `{"id":17,"node_id":"PR_17","number":17,"title":"fixture","state":"open","html_url":"https://github.test/acme/widgets/pull/17","head":{"ref":"feature","sha":%q},"base":{"ref":"main","sha":%q,"repo":{"id":9123,"full_name":"acme/widgets"}},"mergeable":false}`, head, base)
+	}))
+	defer done()
+	mapping := client.VerifyCITarget(context.Background(), "token", "acme", "widgets", 9123, 17, 17, head, "feature", "main")
+	if mapping.State != "head_only" || mapping.TestMergeSHA != "" || len(mapping.Failures) != 0 {
+		t.Fatalf("head-only policy changed: %+v", mapping)
+	}
+}
