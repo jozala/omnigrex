@@ -2,7 +2,13 @@
 
 ## Document status
 
-**Status: plan written on 2026-12-27; Mariusz authorized the implementation on 2026-12-28.**
+**Status: delivered on `main` through slices D1 to D6 and qualified there at 36ddf987 on 2026-12-28.**
+Mariusz authorized the implementation on 2026-12-28.
+The slices were merged as D1 (#394), D2 (#389), D3 (#402), D4 (#403), D5 (#413), and D6 (#415).
+CI passed on every pull request and on `main` at 36ddf987, with the browser suites, the scenarios on PostgreSQL, the tests on microVMs, and the deployment smoke tests for Docker and microVMs.
+On macOS, `mise run test-ui-browser`, `mise run docs-check`, the scenarios on PostgreSQL, and the builds of both orchestrator images passed at 36ddf987.
+`mise run check` and `mise run test-integration` failed there only in tests of `internal/runtime`, `internal/workspace`, and `internal/store` that do not pass on that host at 06861405 either, before the redesign.
+Mariusz reviews New Work Item and Usage in the running application (RD-13).
 Mariusz settled the design on 2026-12-27 in a conversation and in comments on a design canvas, and amended it on 2026-12-28 with RD-14 to RD-16; section 2 records what he said, and this document cites it as "(RD-3)".
 The [design record of the UI](native-work-items-and-ui-design-record.md) stays in force, cited as "(UI-Q12)", except where section 2 changes it.
 Releases and deployments are not authorized.

@@ -10,7 +10,6 @@ They are not installation or usage instructions: use the [audience guides](../RE
 ## Current work
 
 - [Documentation of current behavior only](2026-12-27-current-behavior-documentation.md).
-- [Redesign of the Omnigrex UI](2026-12-27-ui-redesign.md).
 - [Faster and better tests](2026-12-28-faster-tests.md).
 
 ## Workflows, Work Items, and the UI
@@ -22,6 +21,7 @@ They are not installation or usage instructions: use the [audience guides](../RE
 - [Native Work Items](m8-native-work-items.md).
 - [Omnigrex UI](m9-omnigrex-ui.md).
 - [Design record of native Work Items and the UI](native-work-items-and-ui-design-record.md).
+- [Redesign of the Omnigrex UI](2026-12-27-ui-redesign.md).
 - [Planning-only Planner](planning-only-planner.md).
 - [Action-first Human Handoffs](action-first-human-handoffs.md).
 - [Human-input waiting](human-input-waiting.md).
