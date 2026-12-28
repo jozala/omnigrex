@@ -179,7 +179,7 @@ test('second-click-shows-first-actor', async ({ page }) => {
 });
 
 test('a Work Item is closed and reopened', async ({ page }) => {
-  await show(page, 'idle', { actions: [resume, close, reopen] });
+  await show(page, 'completed', { actions: [resume, close, reopen] });
   const writes = await answerWrites(page, accepted, accepted);
   await page.goto('/work-items/W-1');
   await expect(button(page, /^close/i)).toBeEnabled();
@@ -203,6 +203,95 @@ test('a Work Item is closed and reopened', async ({ page }) => {
     { path: '/api/work-items/W-1/close', key: 'close-1' },
     { path: '/api/work-items/W-1/reopen', key: 'reopen-2' },
   ]);
+});
+
+for (const state of ['running', 'waiting_for_input', 'idle'] as const) {
+  test(`closing ${state} work asks first`, async ({ page }) => {
+    await show(page, state, { actions: [close] });
+    const writes = await answerWrites(page, accepted);
+    await page.goto('/work-items/W-1');
+    await button(page, 'Close').click();
+    const dialog = page.getByRole('dialog', { name: 'Close W-1?' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('cancels the active Attempt');
+    await expect(dialog).toContainText('stops any agent working on it');
+    await expect(dialog).toContainText('Reopening starts nothing');
+    await expect(dialog).toContainText('resuming begins a new Attempt');
+    expect(writes).toEqual([]);
+    await dialog.getByRole('button', { name: 'Keep open' }).click();
+    await expect(dialog).not.toBeVisible();
+    expect(writes).toEqual([]);
+    await expect(button(page, 'Close')).toBeFocused();
+
+    await button(page, 'Close').click();
+    await dialog.getByRole('button', { name: 'Close Work Item', exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect.poll(() => writes).toEqual([{ path: '/api/work-items/W-1/close', key: 'close-1', body: null }]);
+  });
+}
+
+for (const state of ['not_started', 'human_handoff', 'completed', 'cancelled', 'dormant'] as const) {
+  test(`closing ${state} work stays one click`, async ({ page }) => {
+    await show(page, state, { actions: [close] });
+    const writes = await answerWrites(page, accepted);
+    await page.goto('/work-items/W-1');
+    await button(page, 'Close').click();
+    await expect.poll(() => writes.length).toBe(1);
+    await expect(page.getByRole('dialog')).not.toBeVisible();
+  });
+}
+
+test('a refused close is reported after confirmation and leaves the work active', async ({ page }) => {
+  await show(page, 'running', { actions: [close] });
+  const reason = 'W-1 changed since this action was offered. Try again.';
+  const writes = await answerWrites(page, { accepted: false, reason });
+  await page.goto('/work-items/W-1');
+  await button(page, 'Close').click();
+  const dialog = page.getByRole('dialog', { name: 'Close W-1?' });
+  await dialog.getByRole('button', { name: 'Close Work Item', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole('alert')).toContainText(reason);
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  expect(writes).toEqual([{ path: '/api/work-items/W-1/close', key: 'close-1', body: null }]);
+  // Retrying an action that was not accepted still asks before it sends anything.
+  await button(page, 'Close').click();
+  await expect(dialog).toBeVisible();
+  expect(writes).toHaveLength(1);
+  await dialog.getByRole('button', { name: 'Keep open' }).click();
+  expect(writes).toHaveLength(1);
+});
+
+test('closing active work by keyboard on a phone, with a retry', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await show(page, 'running', { actions: [close] });
+  const writes = await answerWrites(page, 'Omnigrex did not answer.', accepted);
+  await page.goto('/work-items/W-1');
+  const trigger = button(page, 'Close');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Close W-1?' });
+  const keep = dialog.getByRole('button', { name: 'Keep open' });
+  const confirm = dialog.getByRole('button', { name: 'Close Work Item', exact: true });
+  await expect(keep).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await expect(trigger).toBeFocused();
+  expect(writes).toEqual([]);
+
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(keep).toBeFocused();
+  await expect.poll(() => seenNow(keep)).toBe(true);
+  await expect.poll(() => seenNow(confirm)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Omnigrex did not answer.');
+  await trigger.click();
+  await confirm.click();
+  await expect.poll(() => writes.map(({ key }) => key)).toEqual(['close-1', 'close-1']);
 });
 
 test('while the Code Host is away only what needs it cannot be done', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { doAgain } from '../again';
 import {
   type Action,
@@ -78,6 +78,7 @@ export function Actions({ workItem, timeline, actions, readAgain }: Props) {
       text={textFor(action)}
       onText={(text) => change(action, text)}
       onRun={() => run(action)}
+      confirmClose={action.kind === 'close' && active.includes(workItem.state) ? workItem.reference : undefined}
       told={action.merged ? mergedId : undefined}
     >
       {action.stage && <p className="meaning">Starts a new Attempt at the Stage {action.stage}.</p>}
@@ -142,12 +143,17 @@ function ActionForm(props: {
   text: string;
   onText: (text: string) => void;
   onRun: () => void;
+  /** Closing an active Attempt needs confirmation; other actions stay one click. */
+  confirmClose?: string;
   /** The ID of the element that tells already why the action is not possible now. */
   told?: string;
   children?: ReactNode;
 }) {
-  const { action, takesText, text, onText, onRun, told, children } = props;
+  const { action, takesText, text, onText, onRun, told, children, confirmClose } = props;
   const id = useId();
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const confirmed = useId();
+  const meaning = useId();
   const name = action.name ?? names[action.kind];
   const required = action.input === 'required';
   return (
@@ -155,7 +161,11 @@ function ActionForm(props: {
       className="action"
       onSubmit={(event) => {
         event.preventDefault();
-        onRun();
+        if (confirmClose) {
+          confirmation.current?.showModal();
+        } else {
+          onRun();
+        }
       }}
     >
       <div id={id}>
@@ -196,6 +206,29 @@ function ActionForm(props: {
       <button type="submit" disabled={!action.admissible} aria-describedby={told ? `${id} ${told}` : id}>
         {name}
       </button>
+      {confirmClose && (
+        <dialog ref={confirmation} aria-labelledby={confirmed} aria-describedby={meaning}>
+          <h2 id={confirmed}>Close {confirmClose}?</h2>
+          <p id={meaning}>
+            Closing cancels the active Attempt and stops any agent working on it. Reopening starts nothing; resuming
+            begins a new Attempt.
+          </p>
+          <div className="buttons">
+            <button type="button" onClick={() => confirmation.current?.close()}>
+              Keep open
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                confirmation.current?.close();
+                onRun();
+              }}
+            >
+              Close Work Item
+            </button>
+          </div>
+        </dialog>
+      )}
     </form>
   );
 }
