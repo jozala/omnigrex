@@ -101,7 +101,10 @@ export function WorkItemPage({ reference }: { reference: string }) {
     decision: review.open ? undefined : review.decision,
   };
   return (
-    <div className="redesigned @container/page grid min-w-0 gap-8 text-base md:px-6 md:py-2 md:text-sm">
+    <div
+      data-reading={acting.reading || undefined}
+      className="redesigned @container/page grid min-w-0 gap-8 text-base md:px-6 md:py-2 md:text-sm"
+    >
       <header className="grid min-w-0 gap-2">
         <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
           <a href="/" className={`${finger} text-muted-foreground underline`}>

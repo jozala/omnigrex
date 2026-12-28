@@ -1,7 +1,6 @@
 import { useId, useRef } from 'react';
 import { doAgain } from '../again';
 import type { ActionList, Review, WorkItem } from '../api/client';
-import { cn } from '../components/cn';
 import { Dialog } from '../components/Dialog';
 import { fieldLook, labelLook, TextField } from '../components/TextField';
 import { Button } from '../components/ui/button';
@@ -22,18 +21,14 @@ const verdicts: [Review['verdict'], string][] = [
 /** Opens the dialog of the Review, or says why none can be given now. */
 export function GiveReview({ review, place }: { review: Reviewing; place: Place }) {
   const id = useId();
-  const { hindered, begun, reading } = review;
+  const { hindered, begun } = review;
   return (
     <div className="grid justify-items-start gap-1.5">
       {/* One that the person began waits there, whatever happened since. */}
-      <Button
-        disabled={!!hindered && !begun}
-        aria-describedby={hindered && !reading ? id : undefined}
-        onClick={() => review.show(place)}
-      >
+      <Button disabled={!!hindered && !begun} aria-describedby={hindered && id} onClick={() => review.show(place)}>
         Give a Review
       </Button>
-      {hindered && <Reason id={id} text={hindered} className={cn(reading && 'invisible')} />}
+      {hindered && <Reason id={id} text={hindered} />}
     </div>
   );
 }
@@ -71,8 +66,7 @@ function ReviewForm({ workItem, actions, review, readAgain }: Props) {
   } = latest(actions) ?? {};
   const id = useId();
   const { draft, begun, change, old } = review;
-  // What was so before the Work Item changed keeps its place while it is read again, and goes when that fails.
-  const past = old && 'invisible';
+  // What was so before the Work Item changed goes when it cannot be read again.
   const known = !old || review.reading;
   const startOf = (verdict?: Review['verdict']) => starts?.find((start) => start.verdict === verdict);
   const chosen = startOf(draft.verdict);
@@ -86,7 +80,7 @@ function ReviewForm({ workItem, actions, review, readAgain }: Props) {
     >
       <div className="grid gap-1">
         {unavailable ? (
-          known && <Reason text={unavailable} className={cn(past)} />
+          known && <Reason text={unavailable} />
         ) : (
           <Judged
             judged={begun ? draft.commit : commit}
@@ -94,7 +88,7 @@ function ReviewForm({ workItem, actions, review, readAgain }: Props) {
             offered={draft.offered !== undefined}
           />
         )}
-        {known && unread && <Reason text={unread} className={cn(past)} />}
+        {known && unread && <Reason text={unread} />}
       </div>
       {old && <ActionsRead actions={actions} readAgain={readAgain} />}
       <fieldset aria-labelledby={`${id}verdict`} className="grid min-w-0 gap-1">
@@ -115,18 +109,16 @@ function ReviewForm({ workItem, actions, review, readAgain }: Props) {
                   className="size-4 accent-primary"
                   checked={draft.verdict === verdict}
                   onChange={() => change({ verdict })}
-                  aria-describedby={starting && !old ? `${id}${verdict}` : undefined}
+                  aria-describedby={starting && `${id}${verdict}`}
                 />
                 {label}
               </label>
               {starting && (
-                <div id={`${id}${verdict}`} className={cn('grid gap-1 pb-1.5 pl-6.5', past)}>
+                <div id={`${id}${verdict}`} className="grid gap-1 pb-1.5 pl-6.5">
                   {starting.warning || starting.note ? (
                     <Before {...starting} />
                   ) : (
-                    <p className="text-sm text-muted-foreground wrap-anywhere">
-                      {starting.stage ? `Starts the Stage ${starting.stage}.` : 'Starts nothing now.'}
-                    </p>
+                    <Reason text={starting.stage ? `Starts the Stage ${starting.stage}.` : 'Starts nothing now.'} />
                   )}
                 </div>
               )}
@@ -134,11 +126,9 @@ function ReviewForm({ workItem, actions, review, readAgain }: Props) {
           );
         })}
       </fieldset>
-      {known && starts?.some(({ note }) => note) && (
-        <p className={cn('text-sm text-muted-foreground', past)}>{doAgain(workItem.merged)}</p>
-      )}
+      {known && starts?.some(({ note }) => note) && <Reason text={doAgain(workItem.merged)} />}
       {known && chosen?.reason && !unread && (
-        <Reason text={`${chosen.reason} An agent that runs later reads the Review.`} className={cn(past)} />
+        <Reason text={`${chosen.reason} An agent that runs later reads the Review.`} />
       )}
       <TextField label="Text" rows={4} value={draft.text} onChange={(text) => change({ text })} />
       {draft.comments.map((comment) => (

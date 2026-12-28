@@ -1,7 +1,6 @@
 import { useId } from 'react';
 import { doAgain } from '../again';
 import type { ActionList, WorkItemPage } from '../api/client';
-import { cn } from '../components/cn';
 import { type Loaded, latest } from '../useLoaded';
 import { ActionForm } from './ActionForm';
 import { AnswerForm } from './AnswerForm';
@@ -36,8 +35,6 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
   const list = latest(actions);
   const inPanel = actionsFor(need, acting);
   const rest = acting.offered.filter((action) => !inPanel.includes(action));
-  // What was so before the Work Item changed says nothing about now.
-  const past = acting.old && 'invisible';
   const written = (action: (typeof rest)[number]) => acting.draftOf(action).text !== '';
   const moves = [
     ...rest.filter(
@@ -78,9 +75,10 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
       {nothing && <p className="text-sm text-muted-foreground">Nothing can be done now.</p>}
       {/* What several actions share stands once. */}
       {moves.some(({ merged }) => merged) && (
-        <p id={mergedId} className={cn('text-sm text-muted-foreground', past)}>
-          The Change Proposal was merged, so the disabled actions that give no other reason do not start any more.
-        </p>
+        <Reason
+          id={mergedId}
+          text="The Change Proposal was merged, so the disabled actions that give no other reason do not start any more."
+        />
       )}
       {shown.map((action) => (
         <ActionForm
@@ -92,10 +90,8 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
           told={action.merged ? mergedId : undefined}
         />
       ))}
-      {moves.some(({ note }) => note) && (
-        <p className={cn('text-sm text-muted-foreground', past)}>{doAgain(workItem.merged)}</p>
-      )}
-      {unavailable && <Reason text={unavailable} className={cn(past)} />}
+      {moves.some(({ note }) => note) && <Reason text={doAgain(workItem.merged)} />}
+      {unavailable && <Reason text={unavailable} />}
       {reviews && <GiveReview review={review} place="column" />}
     </section>
   );

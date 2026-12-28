@@ -58,11 +58,9 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
     >
       {description && <p>{description}</p>}
       {cancels && <p>Closing cancels the active Attempt, and an agent that works on it stops.</p>}
-      <div className={cn('contents', acting.old && 'invisible')}>
-        {stage && <p>Starts a new Attempt at the Stage {stage}.</p>}
-        <Before {...action} />
-        {reason && !told && <Reason text={reason} />}
-      </div>
+      {stage && <Reason text={`Starts a new Attempt at the Stage ${stage}.`} />}
+      <Before {...action} />
+      {reason && !told && <Reason text={reason} />}
     </div>
   );
   return (
@@ -100,7 +98,7 @@ export function ActionForm({ action, acting, workItem, place, told }: Props) {
             disabled={!admissible || acting.old}
             // It is soon back, so it keeps the focus.
             focusableWhenDisabled={acting.old}
-            aria-describedby={told && !acting.old ? `${id} ${told}` : id}
+            aria-describedby={told ? `${id} ${told}` : id}
           >
             {name}
           </Button>

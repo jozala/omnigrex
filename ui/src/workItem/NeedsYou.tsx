@@ -14,7 +14,7 @@ import { onceMergedAdvice } from './Facts';
 import { handoffOf, type Need } from './needs';
 import { progressOf } from './progress';
 import { ActionsRead, ReadAgain } from './ReadAgain';
-import { Reason } from './Reason';
+import { ofNow, Reason } from './Reason';
 import { GiveReview } from './ReviewDialog';
 import { RunReport } from './RunEntry';
 import { type Run, repeats, reportOf, roundOf } from './runs';
@@ -125,8 +125,6 @@ function Choose(props: Props) {
   const list = latest(actions);
   const declared = actionsFor('choose', acting);
   const told = actions.status === 'loaded' && !list?.unavailable;
-  // What was so before the Work Item changed says nothing about now.
-  const past = acting.old && 'invisible';
   const reviews = reviewMovesOn('choose', acting, review);
   let title = 'No action is possible now';
   if (told && declared.some(({ admissible }) => admissible)) {
@@ -140,9 +138,9 @@ function Choose(props: Props) {
     <Panel title={title} reading={acting.reading}>
       <LastRun {...props} />
       <ActionsRead {...props} />
-      {list?.unavailable && <Reason text={list.unavailable} className={cn(past)} />}
+      {list?.unavailable && <Reason text={list.unavailable} />}
       {told && declared.length === 0 && !reviews && (
-        <p className={cn(past)}>
+        <p className={ofNow}>
           The Workflow declares no action, and a Review would start nothing. When nothing is left to do, close this Work
           Item.
         </p>
@@ -150,7 +148,9 @@ function Choose(props: Props) {
       <PanelActions {...props} need="choose" />
       {reviews && (
         <>
-          {review.starts && <p className={cn(past)}>A Review of the Change Proposal can still move the work on.</p>}
+          {list && review.starts && (
+            <p className={ofNow}>A Review of the Change Proposal can still move the work on.</p>
+          )}
           <GiveReview review={review} place="main" />
         </>
       )}
@@ -179,13 +179,13 @@ function Merge(props: Props) {
         )}
         <Button
           disabled={!!review.hindered}
-          aria-describedby={review.hindered && !review.reading ? id : undefined}
+          aria-describedby={review.hindered && id}
           onClick={() => review.show('main', 'changes_requested')}
         >
           Ask for changes
         </Button>
       </div>
-      {review.hindered && <Reason id={id} text={review.hindered} className={cn(review.reading && 'invisible')} />}
+      {review.hindered && <Reason id={id} text={review.hindered} />}
     </Panel>
   );
 }
@@ -235,9 +235,7 @@ function PanelActions({ page: { work_item: workItem }, acting, need }: Props & {
       {shown.map((action) => (
         <ActionForm key={idOf(action)} action={action} acting={acting} workItem={workItem} place="main" />
       ))}
-      {shown.some(({ note }) => note) && (
-        <p className={cn('text-sm text-muted-foreground', acting.old && 'invisible')}>{doAgain(workItem.merged)}</p>
-      )}
+      {shown.some(({ note }) => note) && <Reason text={doAgain(workItem.merged)} />}
     </>
   );
 }

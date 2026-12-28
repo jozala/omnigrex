@@ -1,6 +1,5 @@
 import { useId, useState } from 'react';
 import { api, type WorkflowStartList, type WorkItem } from '../api/client';
-import { cn } from '../components/cn';
 import { labelLook } from '../components/TextField';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
@@ -81,7 +80,7 @@ export function StartWorkflow({ workItem, starts, old, starting, place, readAgai
       )}
       {list?.unreadable && <Unreadable reason={list.unreadable} />}
       {list && !list.unreadable && (place === 'main' || possible) && (
-        <Starts list={list} old={old} starting={starting} place={place} />
+        <Starts list={list} old={old} lost={old && starts.status === 'failed'} starting={starting} place={place} />
       )}
     </section>
   );
@@ -90,9 +89,14 @@ export function StartWorkflow({ workItem, starts, old, starting, place, readAgai
 function Starts({
   list: { workflows },
   old,
+  lost,
   starting,
   place,
-}: Pick<Props, 'old' | 'starting' | 'place'> & { list: WorkflowStartList }) {
+}: Pick<Props, 'old' | 'starting' | 'place'> & {
+  list: WorkflowStartList;
+  /** Whether it is old and could not be read again. */
+  lost: boolean;
+}) {
   const id = useId();
   if (workflows.length === 0) {
     return <p className="text-muted-foreground">The repository has no Workflow that a person may start.</p>;
@@ -103,6 +107,7 @@ function Starts({
   const reasons = new Set(hindered.map(({ reason }) => reason));
   return (
     <form
+      data-reading={old || undefined}
       className="grid max-w-md min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2 gap-y-2.5"
       onSubmit={(event) => {
         event.preventDefault();
@@ -128,9 +133,7 @@ function Starts({
       <Button type="submit" disabled={!start?.admissible || old} focusableWhenDisabled={old}>
         Start
       </Button>
-      {[...reasons].map(
-        (reason) => reason && <Reason key={reason} text={reason} className={cn('col-span-full', old && 'invisible')} />,
-      )}
+      {!lost && [...reasons].map((reason) => reason && <Reason key={reason} text={reason} className="col-span-full" />)}
     </form>
   );
 }

@@ -266,9 +266,11 @@ test.describe('until the page read what a person can do after the Work Item chan
       await expect.poll(events.open).toBe(1);
       await buttonOf(place(page), 'Close').click();
       const confirm = dialog(page).getByRole('button', { name: 'Close Work Item' });
+      await confirm.focus();
       const writes = await answerWrites(page, accepted);
       const letGo = await showsLate(page, shown('close-2', true), 'actions', events.changed);
       await expect(confirm).toBeDisabled();
+      await expect(confirm).toBeFocused();
       await confirm.click({ force: true });
       letGo();
       await expect(confirm).toBeEnabled();
@@ -384,39 +386,101 @@ test.describe('until the page read what a person can do after the Work Item chan
     await expect(dialog(page).getByRole('alert')).toHaveCount(0);
   });
 
-  for (const { what, shown } of [
+  const unavailable = 'the Code Host cannot be reached now, so the actions of the Workflow are missing here.';
+  const waits = 'it starts once the Stage lint has ended.';
+  const used = 'the Stage used up its runs.';
+  const again = /The timeline tells when something that waited did not start/;
+  const impossible = declared('redraft', { admissible: false, merged: true, reason: 'it was merged.' });
+  for (const { what, shown, texts, path = 'actions' } of [
+    { what: 'missing actions', shown: idle({ actions: [close], unavailable }), texts: [unavailable] },
+    { what: 'nothing to choose', shown: idle({ actions: [close] }), texts: [/The Workflow declares no action/] },
     {
-      what: 'panel',
-      shown: (list: Shown['list'], ...more: Schemas['TimelineEntry'][]) => ({
-        ...idle({ actions: [] }),
-        timeline: [...drafted, ...more],
-        list,
-      }),
+      what: 'a Review that moves the work on',
+      shown: idle({ actions: [close], review_commit: commit, review_starts: starts }),
+      texts: [/can still move the work on/],
     },
     {
-      what: 'side column',
-      shown: (list: Shown['list'], ...more: Schemas['TimelineEntry'][]) => ({
-        ...completed(list),
-        timeline: [...completed().timeline, ...more],
-      }),
+      what: 'what a choice stops and waits for',
+      shown: idle({ actions: [declared('polish', { note: waits, warning: used }), close] }),
+      texts: [waits, used, again],
     },
-  ]) {
-    test(`a reason of before does not stand beside a failure in the ${what}`, async ({ page, events }) => {
-      const unavailable = 'the Code Host cannot be reached now, so the actions of the Workflow are missing here.';
-      const publish = declared('publish', { note: 'It waits for CI.' });
-      await shows(page, shown({ actions: [publish, close], unavailable, review_unavailable: outage }));
+    {
+      what: 'why no changes can be asked for',
+      shown: completed({ actions: [close], review_unavailable: outage }),
+      texts: [outage],
+    },
+    {
+      what: 'what the side column says of all actions',
+      shown: {
+        ...running({ actions: [impossible, declared('polish', { note: waits }), close], unavailable }),
+        item: { state: 'running', merged: true, change_proposal: proposal },
+      },
+      texts: [/merged, so the disabled actions/, waits, again, unavailable],
+    },
+    {
+      what: 'why no Workflow starts',
+      shown: {
+        item: { state: 'not_started' },
+        starts: [{ name: 'delivery', admissible: false, reason: used, key: '1' }],
+      },
+      texts: [used],
+      path: 'workflows',
+    },
+  ] satisfies { what: string; shown: Shown; texts: (string | RegExp)[]; path?: 'actions' | 'workflows' }[]) {
+    test(`nobody sees what was so before, and it goes when the read fails: ${what}`, async ({ page, events }) => {
+      const at = (from: number): Shown => ({ ...shown, timeline: [...(shown.timeline ?? []), said(from)] });
+      const icon = main(page).locator('.lucide-triangle-alert');
+      const seen = async (visible: boolean) => {
+        for (const text of texts) {
+          await expect(main(page).getByText(text)).toBeVisible({ visible });
+        }
+        await expect(icon.filter({ visible: true })).toHaveCount(
+          visible && texts.includes(used) && path === 'actions' ? 1 : 0,
+        );
+      };
+      await shows(page, shown);
       await page.goto('/work-items/W-3');
       await expect.poll(events.open).toBe(1);
-      await expect(page.getByText(unavailable)).toBeVisible();
-      await shows(page, shown({ unreachable: failing }, said(20)));
+      await seen(true);
+      const letGo = await showsLate(page, at(20), path, events.changed);
+      await seen(false);
+      letGo();
+      await seen(true);
+      await shows(page, {
+        ...at(20),
+        timeline: [...(at(20).timeline ?? []), said(21)],
+        list: { unreachable: failing },
+      });
+      await page.route('**/api/work-items/W-3/workflows', (route) =>
+        route.fulfill({ status: 500, json: { error: failing } }),
+      );
       events.changed('W-3');
-      await expect(main(page).getByRole('alert')).toContainText(failing);
-      for (const before of [unavailable, outage, 'It waits for CI.']) {
-        await expect(page.getByText(before)).toHaveCount(0);
+      await expect(main(page).getByRole('alert').first()).toContainText(failing);
+      for (const text of texts) {
+        await expect(main(page).getByText(text)).toHaveCount(0);
       }
-      await expect(buttonOf(main(page), 'publish')).toBeDisabled();
     });
   }
+
+  test('a text for an action that went says nothing of before when the read fails', async ({ page, events }) => {
+    await shows(page, idle({ actions: [declared('polish', { input: 'optional', note: waits }), implement, close] }));
+    await page.goto('/work-items/W-3');
+    await expect.poll(events.open).toBe(1);
+    await (await openText(page, 'polish')).fill('Mind the commas.');
+    await shows(page, idle({ actions: [implement, close] }, { timeline: [...drafted, said(20)] }));
+    events.changed('W-3');
+    await expect(column(page).getByText('this action is not offered now.')).toBeVisible();
+    await expect(page.getByText(waits)).toHaveCount(0);
+    await shows(page, {
+      ...idle({ actions: [] }),
+      timeline: [...drafted, said(20), said(21)],
+      list: { unreachable: failing },
+    });
+    events.changed('W-3');
+    await expect(panel(page).getByRole('alert')).toContainText(failing);
+    await expect(page.getByText('this action is not offered now.')).toHaveCount(0);
+    await expect(column(page).getByRole('textbox', { name: /polish/ })).toHaveValue('Mind the commas.');
+  });
 
   test('no Workflow starts', async ({ page, events }) => {
     const offered = (key: string) => [{ name: 'delivery', admissible: true, key }];
@@ -838,4 +902,14 @@ test('the same words for two rounds are two answers, also when nobody knows of t
   await expect.poll(() => writes.map(({ body }) => body)).toMatchObject([{ target: 'R1' }, { target: 'R2' }]);
   expect(writes[0]?.key).toMatch(/\S/);
   expect(writes[1]?.key).not.toBe(writes[0]?.key);
+});
+
+test('an action without words has no gap under its button', async ({ page }) => {
+  await shows(page, running({ actions: [declared('polish', { description: undefined }), close] }));
+  await page.goto('/work-items/W-3');
+  const button = buttonOf(column(page), 'polish');
+  const form = column(page)
+    .locator('form')
+    .filter({ has: page.getByRole('button', { name: 'polish' }) });
+  expect((await form.boundingBox())?.height).toBe((await button.boundingBox())?.height);
 });
