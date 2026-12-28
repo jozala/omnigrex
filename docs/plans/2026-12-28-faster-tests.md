@@ -93,3 +93,58 @@ These are estimates from the measurements, not promises.
 | --- | ---: | ---: |
 | Pull Request | 31-34 min | 12-15 min |
 | `main` to `release-candidate` | about 90 min or more | 25-30 min |
+
+## Results
+
+The work was done on 2026-12-28.
+
+| Slice | Pull Request | Before | After |
+| --- | --- | --- | --- |
+| 1 Development smoke | #391 | `development-smoke-microsandbox` 39-67 minutes, after the deployment smokes | 9-12 minutes, beside them |
+| 2 Store tests | #395 | 387 s | 61-103 s |
+| 3 Pi cases on microVMs | #398 | 9 minutes | 4 minutes |
+| 4 Slow and flaky tests | #393, #399, #405 | Dependency tests 46 s, health check test 21 s, browser suite 172 s | 3 s, no wait, 112 s; store tests move the time of their database instead of sleeping |
+| 5 Reuse from `main` | #396 | 185 s for the microVM image, 195 s for vet and compiling | 43 s and 84 s, on Pull Requests only |
+| 6 `microsandbox` | #400, #411 | 23-28 minutes | two jobs of @@MSB_PR@@ minutes on Pull Requests and @@MSB_MAIN@@ on `main` |
+| 7 `docker-check` | #401, #406, #411 | 21-30 minutes | @@DOCKER@@ minutes; the UI checks run after the unit tests in `development-qualification` |
+| 8 Publication | none | 400 s | 393 s in a trial, so the change was dropped |
+| 9 Test quality | #404 | 24 scenario tests that others cover | removed, with about 1,750 lines |
+
+Three things differ from the plan:
+
+- Artifacts of runs on `main` replace the caches of Q6, because GitHub does not record who saved a cache ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
+- The sixth job of Q5 is in use, as `microsandbox-pi` ([decision 0126](../decisions/0126-run-the-microvm-tests-on-two-machines.md)).
+- `docker-check` runs groups side by side, and so does `microsandbox`.
+  Both changes first made tests fail that depended on a fast machine or on files of another suite; #406, #408 and #409 fixed those.
+
+### What the scenarios catch in memory and on PostgreSQL
+
+This is the measurement of Q4.
+Random faults were planted in the lines of `internal/store` that the scenarios reach, for example `=` instead of `<>` or a missing `FOR UPDATE`.
+For each fault the store tests ran first, and the scenarios on PostgreSQL only when the store tests noticed nothing.
+
+| Who noticed the fault | Faults |
+| --- | --- |
+| The store tests | 99 |
+| Only the scenarios on PostgreSQL | 2 |
+| Neither | 18 |
+
+- The two faults are in reads that no store test makes: the open questions of a Work Item in `coordinator_needs.go`, and the collaboration state of an owner in `collaboration.go`.
+- Most of the 18 loosen a check of several conditions, such as `||` changed to `&&` in the comparison of an Agent Turn's lease.
+  No test tries each condition alone.
+
+The scenarios in memory do not use the store, so a second measurement planted faults in the other code that both runs reach, such as the coordinator and the GitHub provider.
+Both runs got every fault.
+
+| Who noticed the fault | Faults |
+| --- | --- |
+| The scenarios in memory and on PostgreSQL | 24 |
+| Only one of them | 0 |
+| Neither | 12 |
+
+- In this sample the scenarios on PostgreSQL showed nothing about the coordinator that the scenarios in memory did not show in half a minute instead of ten.
+  The sample is small, so rare differences are still possible.
+- Their own value is the connection between the coordinator and the store, where they caught 2 faults of 119 alone.
+- Both runs stay, as decided in Q4.
+
+@@RUNS@@
