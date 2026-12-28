@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
-import { notBlank } from '../notBlank';
+import { useNotBlank } from '../notBlank';
 
 /** The look of a field with its label above it. */
 export const labelLook = 'grid min-w-0 content-start gap-1.5 font-medium';
@@ -22,13 +22,14 @@ type Props = {
   name?: string;
   value: string;
   onChange: (text: string) => void;
+  onFocus?: () => void;
   rows?: number;
   required?: boolean;
   ref?: RefObject<HTMLTextAreaElement | null>;
 };
 
 /** A field for a text of several lines. A required one takes no blanks alone. */
-export function TextField({ label, name, value, onChange, rows = 3, required = false, ref }: Props) {
+export function TextField({ label, name, value, onChange, onFocus, rows = 3, required = false, ref }: Props) {
   const own = useRef<HTMLTextAreaElement>(null);
   const field = ref ?? own;
   useLayoutEffect(() => {
@@ -54,12 +55,7 @@ export function TextField({ label, name, value, onChange, rows = 3, required = f
       }
     };
   }, [name, field]);
-  // It may come to its place with only blanks in it.
-  useLayoutEffect(() => {
-    if (required && field.current) {
-      notBlank({ target: field.current });
-    }
-  });
+  useNotBlank(field, required);
   return (
     <label className={labelLook}>
       {label}
@@ -69,6 +65,7 @@ export function TextField({ label, name, value, onChange, rows = 3, required = f
         required={required}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onFocus={onFocus}
         className={`${fieldLook} resize-y`}
       />
     </label>

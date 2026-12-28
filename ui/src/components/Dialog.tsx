@@ -10,18 +10,28 @@ type Props = {
   children: ReactNode;
 };
 
-/** The dialog of the browser over the page, which keeps the focus and gives it back to what opened it. */
+/**
+ * The dialog of the browser over the page, which keeps the focus and gives it back to what opened it, or to what a person
+ * can do (`#actions`) when that is gone.
+ */
 export function Dialog({ title, describedBy, open, onClose, children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
-    if (!open) {
-      dialog.current?.close();
+    const shown = dialog.current;
+    if (!open || !shown) {
       return;
     }
-    dialog.current?.showModal();
+    shown.showModal();
     // A group of radio buttons has the focus where it is checked.
-    dialog.current?.querySelector<HTMLElement>(':checked')?.focus();
+    shown.querySelector<HTMLElement>(':checked')?.focus();
+    // It also goes with the form that it belongs to.
+    return () => {
+      shown.close();
+      if (document.activeElement === document.body) {
+        document.getElementById('actions')?.focus();
+      }
+    };
   }, [open]);
   return (
     <dialog
