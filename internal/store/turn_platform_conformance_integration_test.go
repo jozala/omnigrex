@@ -137,6 +137,11 @@ func newPostgresPlatformHarness(t *testing.T) platformHarness {
 	return &postgresPlatformHarness{database: database, pool: pool}
 }
 
+func (harness *postgresPlatformHarness) PassTime(t *testing.T, elapsed time.Duration) {
+	t.Helper()
+	passLeaseTime(t, harness.pool, t.Context(), elapsed)
+}
+
 func (harness *postgresPlatformHarness) NewSession(t *testing.T) platformSession {
 	t.Helper()
 	return harness.NewSessionOf(t, uuid.NewString())

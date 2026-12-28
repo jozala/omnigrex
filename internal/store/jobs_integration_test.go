@@ -207,11 +207,11 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	if err := database[0].HeartbeatJob(ctx, *lease, time.Hour); err != nil {
 		t.Fatalf("HeartbeatJob() error = %v", err)
 	}
-	passLeaseTime(t, pool, ctx, *lease, 2*time.Minute)
+	passLeaseTime(t, pool, ctx, 2*time.Minute)
 	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Minute); err != nil || reclaimed != nil {
 		t.Errorf("ClaimJobKind() during renewed lease = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
-	passLeaseTime(t, pool, ctx, *lease, time.Hour)
+	passLeaseTime(t, pool, ctx, time.Hour)
 	if reclaimed, err := database[0].ClaimJobKind(ctx, "heartbeat", "TEST", "replacement", time.Minute); err != nil || reclaimed != nil {
 		t.Fatalf("ClaimJobKind() after final expiry = (%#v, %v), want (nil, nil)", reclaimed, err)
 	}
@@ -224,16 +224,13 @@ func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testin
 	}
 }
 
-// passLeaseTime makes elapsed pass for the lease of a Job, so that no test depends on
-// how fast it runs.
-func passLeaseTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease store.JobLease, elapsed time.Duration) {
+// passLeaseTime makes elapsed pass for every lease in the database of the test, so that no
+// test waits for a lease to expire or depends on how fast it runs.
+func passLeaseTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, elapsed time.Duration) {
 	t.Helper()
-	for _, query := range []string{
-		`UPDATE jobs SET lease_expires_at = lease_expires_at - $2 * interval '1 second' WHERE id = $1`,
-		`UPDATE job_attempts SET lease_expires_at = lease_expires_at - $2 * interval '1 second' WHERE job_id = $1 AND status = 'LEASED'`,
-	} {
-		if _, err := pool.Exec(ctx, query, lease.ID, elapsed.Seconds()); err != nil {
-			t.Fatalf("pass the time of a Job lease: %v", err)
+	for _, table := range []string{"jobs", "job_attempts", "agent_turns", "agent_turn_slots", "webhook_deliveries"} {
+		if _, err := pool.Exec(ctx, `UPDATE `+table+` SET lease_expires_at = lease_expires_at - $1 * interval '1 second'`, elapsed.Seconds()); err != nil {
+			t.Fatalf("pass the time of the leases in %s: %v", table, err)
 		}
 	}
 }

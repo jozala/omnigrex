@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,6 +56,9 @@ const (
 type platformHarness interface {
 	// NewSession provisions a new Agent Session and its owner records.
 	NewSession(t *testing.T) platformSession
+	// PassTime makes elapsed pass for every lease of the platform, so that
+	// no test waits for one to expire or depends on how fast it runs.
+	PassTime(t *testing.T, elapsed time.Duration)
 	// Claim claims the next runnable Turn execution through the binding's
 	// production execution claim and returns its platform Turn.
 	Claim(ctx context.Context, owner string, leaseDuration time.Duration, limit int) (turnexecution.Turn, bool, error)
@@ -669,7 +673,7 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		session := harness.NewSession(t)
 		other := harness.NewSession(t)
 		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "expiring"))
-		const lease = 400 * time.Millisecond
+		const lease = time.Minute
 		turn, claimed := claimWithLease(t, harness, "worker-1", lease, 1)
 		if !claimed {
 			t.Fatal("Claim() found no runnable Turn")
@@ -678,7 +682,7 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		if err := turn.OpenMutationAdmission(ctx); err != nil {
 			t.Fatalf("OpenMutationAdmission() error = %v", err)
 		}
-		time.Sleep(3 * lease)
+		harness.PassTime(t, lease)
 		requireAuthorityLostError(t, "expired Validate()", turn.Validate(ctx))
 		_, err := turn.Refresh(ctx, time.Minute)
 		requireAuthorityLostError(t, "expired Refresh()", err)
@@ -790,12 +794,12 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "expiring"))
-		const lease = 400 * time.Millisecond
+		const lease = time.Minute
 		turn, claimed := claimWithLease(t, harness, "worker-1", lease, 1)
 		if !claimed {
 			t.Fatal("Claim() found no runnable Turn")
 		}
-		time.Sleep(3 * lease)
+		harness.PassTime(t, lease)
 		requireAuthorityLostError(t, "expired pre-launch CloseMutationAdmission()", turn.CloseMutationAdmission(ctx))
 		if err := turn.PublishResult(ctx, turnexecution.TechnicalResult{PrerequisiteConflict: true}); err == nil {
 			t.Fatal("an expired pre-launch execution published its result")
@@ -833,7 +837,7 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		submitPlatform(t, session, platformRequest(session, "request-"+uuid.NewString(), "expiring"))
-		const lease = 400 * time.Millisecond
+		const lease = time.Minute
 		turn, claimed := claimWithLease(t, harness, "worker-1", lease, 1)
 		if !claimed {
 			t.Fatal("Claim() found no runnable Turn")
@@ -841,7 +845,7 @@ func runTurnExecutionConformance(t *testing.T, newHarness platformHarnessFactory
 		if err := turn.CloseMutationAdmission(ctx); err != nil {
 			t.Fatalf("pre-launch CloseMutationAdmission() error = %v", err)
 		}
-		time.Sleep(3 * lease)
+		harness.PassTime(t, lease)
 		requireAuthorityLostError(t, "expired pre-launch BeginRecovery()", turn.BeginRecovery(ctx))
 		requireNoDelivery(t, harness, conformanceRoute, "a refused recovery handoff publishes nothing")
 	})
@@ -969,13 +973,13 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 		harness := newHarness(t)
 		session := harness.NewSession(t)
 		publishOn(t, harness, session, conformanceRoute)
-		const lease = 500 * time.Millisecond
+		const lease = time.Minute
 		lost := requireDelivery(t, harness, conformanceRoute, "consumer-1", lease)
 		requireNoDelivery(t, harness, conformanceRoute, "the delivery is leased")
 		if err := lost.Heartbeat(ctx, lease); err != nil {
 			t.Fatalf("Heartbeat() error = %v", err)
 		}
-		time.Sleep(3 * lease)
+		harness.PassTime(t, lease)
 		recovered := awaitDelivery(t, harness, conformanceRoute, "consumer-2")
 		if recovered.Result().AgentTurnID != lost.Result().AgentTurnID || recovered.Result().Digest != lost.Result().Digest {
 			t.Fatalf("reclaimed delivery = %#v, want the same immutable result", recovered.Result())
@@ -1062,9 +1066,9 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 		session := harness.NewSession(t)
 		publishOn(t, harness, session, conformanceRoute)
 		next := platformRequest(session, "request-"+uuid.NewString(), "next")
-		const lease = 500 * time.Millisecond
+		const lease = time.Minute
 		stale := requireDelivery(t, harness, conformanceRoute, "consumer-1", lease)
-		time.Sleep(3 * lease)
+		harness.PassTime(t, lease)
 		current := awaitDelivery(t, harness, conformanceRoute, "consumer-2")
 		requireAuthorityLostError(t, "stale Acknowledge()", stale.Acknowledge(ctx, turnexecution.ConsumptionReceipt{ID: "stale"}))
 		requireSessionBusy(t, session, next, "the stale consumer's acknowledgment committed nothing")
@@ -1077,19 +1081,32 @@ func runResultDeliveryConformance(t *testing.T, newHarness platformHarnessFactor
 type memoryPlatformHarness struct {
 	platform     *memory.Platform
 	applications *inertApplications
+	clock        *advancedClock
+}
+
+// advancedClock is the wall clock plus the time that a test let pass.
+type advancedClock struct{ passed atomic.Int64 }
+
+func (clock *advancedClock) Now() time.Time {
+	return time.Now().Add(time.Duration(clock.passed.Load()))
+}
+
+func (harness *memoryPlatformHarness) PassTime(_ *testing.T, elapsed time.Duration) {
+	harness.clock.passed.Add(int64(elapsed))
 }
 
 func newMemoryPlatformHarness(t *testing.T) platformHarness {
 	t.Helper()
-	applications := &inertApplications{}
+	applications, clock := &inertApplications{}, &advancedClock{}
 	platform, err := memory.New(memory.Config{
 		Routes:       []turnexecution.ResultRoute{conformanceRoute, conformanceOtherRoute},
 		Applications: applications,
+		Now:          clock.Now,
 	})
 	if err != nil {
 		t.Fatalf("memory.New() error = %v", err)
 	}
-	return &memoryPlatformHarness{platform: platform, applications: applications}
+	return &memoryPlatformHarness{platform: platform, applications: applications, clock: clock}
 }
 
 func (harness *memoryPlatformHarness) NewSession(t *testing.T) platformSession {
