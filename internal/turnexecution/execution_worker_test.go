@@ -1448,6 +1448,7 @@ func TestExecutionWorkerRecognizesReleaseAfterAmbiguousPublicationCommit(t *test
 // lease. The store alone decides whether the result is published.
 func TestExecutionWorkerLetsNoHeartbeatInterruptAPublication(t *testing.T) {
 	brokenConnection := errors.New("connection broken")
+	heartbeatErr := fmt.Errorf("heartbeat after the publication: %w", errLaunchFenceLost)
 	for name, test := range map[string]struct {
 		waitForHeartbeat bool
 		results          []error
@@ -1469,11 +1470,11 @@ func TestExecutionWorkerLetsNoHeartbeatInterruptAPublication(t *testing.T) {
 				fixture.turn.publishWaitForHeartbeat = test.waitForHeartbeat
 				fixture.turn.heartbeatFailure = make(chan struct{})
 				fixture.turn.heartbeatErrAfterOperation = "publish"
-				fixture.turn.heartbeatErr = errLaunchFenceLost
+				fixture.turn.heartbeatErr = heartbeatErr
 				fixture.config.HeartbeatInterval = time.Millisecond
 				processed, err := fixture.processNext(t, context.Background())
-				if !processed || !errors.Is(err, test.wantErr) {
-					t.Errorf("ProcessNext() = (%t, %v), want error %v", processed, err, test.wantErr)
+				if !processed || !errors.Is(err, test.wantErr) || errors.Is(err, heartbeatErr) {
+					t.Errorf("ProcessNext() = (%t, %v), want error %v without the heartbeat's", processed, err, test.wantErr)
 				}
 				operations := fixture.ops.list()
 				if countOperation(operations, "publish") != test.wantPublications || fixture.turn.publishBoundedCalls != test.wantPublications ||
