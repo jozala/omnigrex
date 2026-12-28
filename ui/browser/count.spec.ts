@@ -111,6 +111,45 @@ test('a read of the whole inbox that fails after the filter was switched on leav
   expect(events.asked()).toBe(1);
 });
 
+test('an update of the whole inbox that fails after the filter was switched on is tried again', async ({
+  page,
+  events,
+}) => {
+  await page.clock.install();
+  await answer(page, everything);
+  await page.goto('/');
+  const mine = page.getByRole('checkbox', { name: /only involving me/i });
+  await expect(mine).toBeVisible();
+  await expect(page.getByRole('main')).toContainText('Add a licence');
+  await expectWaiting(page, 2);
+  await expect.poll(events.open).toBe(1);
+
+  // One more waits. The read of it is under way while the person switches the filter on.
+  const more = [waits(farewell), waits(licence), waits({ ...licence, reference: 'W-5', title: 'Add a logo' })];
+  await answer(page, { ...everything, inbox: more });
+  const fail = await holdAll(page);
+  const underWay = page.waitForRequest('**/api/inbox');
+  events.changed('W-5');
+  await underWay;
+  await mine.check();
+  await expect(page.getByRole('main')).not.toContainText('Add a licence');
+
+  await fail();
+  await expect
+    .poll(
+      async () => {
+        await page.clock.runFor(1000);
+        return navigation(page).getByText(/\b3\b/).count();
+      },
+      { intervals: [100] },
+    )
+    .toBe(1);
+  await expectWaiting(page, 3);
+  await expect(page.getByRole('main')).not.toContainText('Add a l');
+  await expect(behind(page)).toHaveCount(0);
+  expect(events.asked()).toBe(1);
+});
+
 test('a count under way that fails after the filter was switched off says nothing of the inbox', async ({
   page,
   events,
