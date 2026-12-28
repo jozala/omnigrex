@@ -21,7 +21,7 @@ Every plan is also kept under **Plan revisions**, as P1, P2, and so on.
 ## Give feedback and replan
 
 1. Read the plan in the description.
-2. Write your feedback into **Text for replan**, or change the plan yourself with **Edit**.
+2. Choose **Add a note** beside **replan** and write your feedback there, or change the plan yourself with **Edit**.
    Comments that you wrote on the Work Item count, too.
 3. Choose **replan**.
 

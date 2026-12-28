@@ -217,10 +217,10 @@ test('count-shows-all-that-waits as it changes, and no number once nothing waits
   await page.evaluate(() => document.documentElement.setAttribute('data-marked', ''));
 
   await answer(page, { inbox: [waits(farewell)], pages: [farewellPage] });
-  events.changed('W-4', 'W-6');
+  await events.changed('W-4', 'W-6');
   await expectWaiting(page, 1);
   await answer(page, { pages: [farewellPage] });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expectWaiting(page, 0);
   await expect(page.locator('html[data-marked]'), 'the page was not loaded again').toHaveCount(1);
 
@@ -255,7 +255,7 @@ test('a count that cannot be read is no number, and leaves the page as it is', a
   await expect.poll(events.open).toBe(1);
   await fails();
   const before = reads.of('/api/inbox');
-  events.changed('W-4');
+  await events.changed('W-4');
   await expect.poll(() => reads.of('/api/inbox')).toBeGreaterThan(before);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await answer(page, { inbox: [waits(farewell), waits(licence), waits(banner)] });

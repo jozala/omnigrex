@@ -4,7 +4,6 @@ import { api } from './api/client';
 import { AppShell } from './components/AppShell';
 import { Home } from './home/Home';
 import { useFilters } from './home/useFilters';
-import { Behind } from './live/Behind';
 import { useCurrent } from './live/useCurrent';
 import { NewWorkItem } from './starting/NewWorkItem';
 import { UsagePage } from './usage/UsagePage';
@@ -53,14 +52,8 @@ function pageAt(path: string): ReactNode | undefined {
   if (reference && revision) {
     return <Plan reference={reference} revision={revision} />;
   }
-  if (path === '/usage' || reference) {
-    // Its contents follow what changes, so it says when they do not.
-    return (
-      <>
-        <Behind />
-        {reference ? <WorkItemPage reference={reference} /> : <UsagePage />}
-      </>
-    );
+  if (reference) {
+    return <WorkItemPage reference={reference} />;
   }
-  return undefined;
+  return path === '/usage' ? <UsagePage /> : undefined;
 }

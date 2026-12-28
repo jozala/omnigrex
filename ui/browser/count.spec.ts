@@ -136,7 +136,7 @@ test('an update of the whole inbox that fails after the filter was switched on i
   await answer(page, { ...everything, inbox: more });
   const fail = await holdAll(page);
   const underWay = page.waitForRequest('**/api/inbox');
-  events.changed('W-5');
+  await events.changed('W-5');
   await underWay;
   await mine.check();
   await expect(page.getByRole('main')).not.toContainText('Add a licence');
@@ -189,7 +189,7 @@ test('a Home that cannot read the inbox begins the stream again, and says that i
   await expect.poll(events.open).toBe(1);
 
   await allFail(page);
-  events.changed('W-4');
+  await events.changed('W-4');
   await expect
     .poll(async () => {
       await page.clock.runFor(1000);
@@ -219,7 +219,7 @@ test('one list of Home that cannot be read anew is enough to say that it does no
   await expect.poll(events.open).toBe(1);
 
   await page.route('**/api/work-items', (route) => route.fulfill({ status: 500, json: { error: 'It failed.' } }));
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect
     .poll(async () => {
       await page.clock.runFor(1000);
@@ -267,7 +267,8 @@ test('the inbox is read again when a person wants to see all of it', async ({ pa
   const reads = readsOf(page);
   await page.goto('/?involving_me=true');
   await expectNeeding(page, 1);
-  await reads.forget();
+  await expectWaiting(page, 2);
+  const before = reads.of('/api/inbox');
 
   // Nobody tells that anything changed.
   await answer(page, {
@@ -276,5 +277,5 @@ test('the inbox is read again when a person wants to see all of it', async ({ pa
   });
   await page.getByRole('checkbox', { name: /involving me/i }).uncheck();
   await expectNeeding(page, 3);
-  expect(reads.of('/api/inbox')).toBe(1);
+  expect(reads.of('/api/inbox')).toBe(before + 1);
 });

@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef } from 'react';
 import { doAgain } from './again';
 import type { WorkItem } from './api/client';
+import { cn } from './components/cn';
 import { needsNoAnswer } from './facts';
 import { Words } from './Markdown';
 import type { Decision } from './writes';
@@ -33,7 +34,17 @@ export function Decided({ sending, decision, workItem }: Props) {
   // A screen reader tells what changes in a status that is there already.
   const role = sending || done ? 'status' : 'alert';
   return (
-    <p key={role} ref={said} role={role} tabIndex={-1} className={decision && `decision reason ${role}`}>
+    <p
+      key={role}
+      ref={said}
+      role={role}
+      tabIndex={-1}
+      className={cn(
+        // Omnigrex gives its reasons as the end of a sentence.
+        'min-w-0 border-l-3 py-1 pl-3 first-letter:uppercase',
+        sending ? 'border-border text-muted-foreground' : done ? 'border-success' : 'border-destructive',
+      )}
+    >
       {decision ? textOf(decision, workItem) : 'Sending…'}
     </p>
   );

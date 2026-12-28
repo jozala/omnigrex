@@ -162,13 +162,13 @@ test('working-agent-needs-nothing: once a question round is answered, and not be
 
   // The Work Item keeps its state until its agent goes on.
   await answer(page, { pages: [pageOf(waits, [...asks(), given])] });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByText('A warm one.')).toBeVisible();
   await expectCalm(page);
 
   // After the merge no agent goes on with the answer, so a person closes the Work Item.
   await answer(page, { pages: [pageOf({ ...waits, title: 'Merged', merged: true }, [...asks(), given])] });
-  events.changed('W-3');
+  await events.changed('W-3');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Merged');
   await expect(page.getByText(nothing)).toHaveCount(0);
 });
@@ -191,7 +191,7 @@ test('working-agent-needs-nothing: the header does not say so when a person has 
     'Start it': pageOf({ state: 'not_started', workflow: undefined, started_at: undefined }),
   })) {
     await answer(page, { pages: [{ ...shown, work_item: { ...shown.work_item, title } }] });
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('heading', { level: 1 })).toContainText(title);
     await expect(page.getByText(nothing), title).toHaveCount(0);
   }
@@ -264,12 +264,12 @@ test('strip-shows-latest-steps: as the work goes on, without a Stage that is sti
   await expect.poll(events.open).toBe(1);
 
   await shows('ci', [...drafted, ...run('ci', { from: 34 })]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expectSteps(page, /drafting.*published/s, /ci/);
 
   const passed = run('ci', { from: 34, to: 40, outcome: 'passed' });
   await shows('proofreading', [...drafted, ...passed, ...run('proofreading', { from: 40 })]);
-  events.changed('W-3');
+  await events.changed('W-3');
   await expectSteps(page, /drafting.*published/s, /ci.*passed/s, /proofreading/);
   await expect(earlier(page)).toHaveCount(0);
 
@@ -307,7 +307,7 @@ for (const [size, viewport] of sizes) {
 
     // It stays as the person left it.
     await answer(page, { pages: [pageOf({ ...works, title: 'Add a goodbye' }, runs, started)] });
-    events.changed('W-3');
+    await events.changed('W-3');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Add a goodbye');
     await expectWhole(main, 'text');
     await description(page).press('Enter');

@@ -3,7 +3,7 @@
 [Contributor guide](README.md) · [Repository environments](../repository-owners/development-environments.md)
 
 The image at `agent/environments/omnigrex/Dockerfile` supports agents developing Omnigrex itself.
-It extends Pi with checksum-locked Docker Engine 29.8.1, Compose 5.6.0, Buildx 0.38.0, and Debian Bookworm/amd64 iptables/jq dependency closures.
+It extends Pi with checksum-locked Docker Engine 29.8.1, Compose 5.6.0, Buildx 0.38.0, and Debian Bookworm/amd64 iptables, jq, and headless Chromium dependency closures.
 The golden image already provides GCC and Make.
 The derived environment preserves Pi resources, entrypoint, workspace, UID/GID 10001, and its OCI source label.
 
@@ -19,6 +19,7 @@ See [decisions 0028](../decisions/0028-keep-a-domain-parent-for-nested-container
 ```sh
 mise run development-image
 mise run test-development-image-cache
+mise run test-development-image-browser
 mise run test-development-image-unit
 ```
 
@@ -34,9 +35,22 @@ For an externally qualified base, build with `--platform linux/amd64 --target de
 The base must provide supported `pi-rpc/v2` storage under `/home/omnigrex/.local/share/mise` and `/home/omnigrex/.local/share/omnigrex-tool-data`.
 
 Only the `development` target is published.
-Cache/repository qualification targets add disposable fixtures excluded from the production image.
-Before publication, the independent CI `development-qualification` job must pass the module-source check and unit suite with the selected-bundle-derived image's actual system tools, including jq-based deployment fixtures.
+Cache, browser, and repository qualification targets add disposable fixtures excluded from the production image.
+Before publication, the independent CI `development-qualification` job must pass the module-source check, Chromium launch/rendering check, and unit suite with the selected-bundle-derived image's actual system tools, including jq-based deployment fixtures.
 The required `check` job waits for this qualification, Docker checks, and Microsandbox qualification before publication.
+
+## Chromium system libraries
+
+`deb-packages.sha256` pins the library packages and dependencies absent from the golden base; libraries already in that base are pinned by its image digest.
+The build verifies every downloaded package checksum and installs the closure with networking disabled.
+The browser qualification target installs the UI's exact npm lockfile and Playwright's matching headless shell as UID/GID 10001, without `install-deps`.
+It then launches Chromium, clicks a button, and captures a screenshot with networking disabled.
+A browser that cannot start or render fails `test-development-image-browser` and the required CI development qualification.
+The fixture does not add libraries to the tested image, and its npm packages and browser download are not part of the published image.
+
+When upgrading Playwright, run `mise run test-development-image-browser` against the newly built development image.
+If Chromium reports a missing library, update `deb-packages.sha256` with the Bookworm/amd64 package's exact URL path and SHA-256 from Debian's package metadata, including dependencies not provided by the pinned base, then rebuild and repeat qualification.
+Do not fix qualification by adding `install-deps` or a library-path override: agents must run `mise run test-ui-browser` without installing system packages.
 
 ## Module source and scratch behavior
 
@@ -67,6 +81,7 @@ The `development-smoke-microsandbox` job starts the image in two fresh microVMs 
 It checks what only this environment can show:
 
 - Go modules resolve from the image alone, and then from the Participant's cache alone.
+- Chromium launches, runs page JavaScript, and renders as the non-root agent using the published image's system libraries.
 - Nested Compose networking, volumes, and cleanup work.
 - A step of a nested image build reaches the network, and a container with a memory limit starts after that build.
 - A few race-enabled tests pass that need file modes on the native guest disk, PostgreSQL, or several containers at once within the PID budget.

@@ -135,6 +135,12 @@ export function repeats(text?: string, report?: string): boolean {
 export const outcomeOf = ({ said, ended, asked }: Run): string | undefined =>
   ended && asked ? undefined : (said.findLast(({ kind }) => kind === 'outcome') ?? said.at(-1))?.outcome;
 
+/** What a run reported last, which is the text of its outcome, or else of an output. */
+export function reportOf(said: Run['said']): string | undefined {
+  const texts = said.filter(({ text }) => text);
+  return (texts.findLast(({ kind }) => kind === 'outcome') ?? texts.at(-1))?.text;
+}
+
 export const runsOf = (attempts: AttemptItems[]): Run[] =>
   attempts.flatMap(({ items }) => items.flatMap((item) => ('run' in item ? [item.run] : [])));
 

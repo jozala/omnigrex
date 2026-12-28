@@ -283,13 +283,14 @@ jobs:
           npm run build
           npx playwright install --with-deps --only-shell chromium
 
-      - name: Build the development environment and qualify its module source
+      - name: Build and qualify the development environment
         run: |
           golden="$(jq -er .image agent/pi/selected-bundle.json)"
           sh scripts/docker-pull.sh "$golden"
           docker build --platform linux/amd64 --file agent/environments/omnigrex/Dockerfile --target development \
             --build-arg "OMNIGREX_GOLDEN_IMAGE=$golden" --tag omnigrex/development:dev .
           sh scripts/test-development-image-cache.sh
+          sh scripts/test-development-image-browser.sh
           sh scripts/test-development-image-unit.sh
 
       - name: Wait for the UI

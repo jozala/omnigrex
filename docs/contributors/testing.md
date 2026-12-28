@@ -27,7 +27,10 @@ mise run test-ui-browser
 
 This builds the UI and drives it with Playwright, in two suites, in the Chromium that the pinned Playwright version names.
 The task downloads that browser into `ui/node_modules` and needs no Docker and no deployment; the second suite needs Go.
-On Linux, Chromium also needs system libraries, which `cd ui && sudo env "PATH=$PATH" npx playwright install-deps chromium` installs on Debian and Ubuntu.
+The [development image](development-image.md) supplies Chromium's system libraries, so the non-root agent does not need `playwright install-deps`, root access, or an `LD_LIBRARY_PATH` override.
+On other Linux machines, install the system libraries once; on Debian and Ubuntu use `cd ui && sudo env "PATH=$PATH" npx playwright install-deps chromium`.
+`mise run test-ui-browser-launch` checks only that the pinned headless Chromium launches, executes page JavaScript, and renders a screenshot without root privileges.
+Image qualification runs that smoke check rather than installing system packages at test time.
 The pages have the Content Security Policy that Omnigrex sends, from `internal/ui/content-security-policy.txt`, and a page that breaks it fails its test.
 
 ### The pages alone
@@ -35,6 +38,8 @@ The pages have the Content Security Policy that Omnigrex sends, from `internal/u
 The tests in `ui/browser/` answer the API themselves, with fixtures that have the types of the generated client.
 `ui/browser/api.ts` holds the shared `test`, which fails when the page raises an error or asks the API for something that the test does not answer.
 `ui/browser/events.ts` extends it with an event stream that the test plays, for the pages that update by themselves; the other tests leave the stream without an answer on purpose, so they show that a page works without it.
+With that stream, the test controls the clock of the page, so it does not wait for the pauses that the page makes between two reads.
+`events.changed` lets such a pause go by before it tells of a change, and `readsOf(page).passes` lets time go by while the page gets its answers; use it to show that nothing more is read, and not `waitForTimeout`.
 What the orchestrator answers is not their subject: the second suite, the scenarios, and the deployment smoke cover it.
 Put here what one page does, such as a refusal, an empty list, or a text that is too long.
 
@@ -215,7 +220,7 @@ It succeeds only when all five pass, except as described next.
 A Pull Request that changes only documentation or website sources skips those five jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).
 Such a Pull Request runs `non-code-qualification` instead, and `check` requires that job to pass.
 A new integration test that reads `docs/` or `website/` must run in `non-code-qualification` or the Website workflow.
-The development job pulls the exact selected golden digest, verifies the cold/offline module source, and runs the real development-container unit suite with its resource limits.
+The development job pulls the exact selected golden digest, verifies the cold/offline module source, checks Chromium launch and rendering as the non-root agent without network access, and runs the real development-container unit suite with its resource limits.
 To check the dependency contract locally, run `mise exec -- go test -race ./.github/workflows`.
 CI runs these tests explicitly because `go test ./...` excludes hidden directories.
 They execute the aggregate shell against success, failure, cancellation, skipped, and missing results, and check isolated development-build ordering and failure propagation with disposable stubs.

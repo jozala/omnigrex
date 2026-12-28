@@ -197,8 +197,9 @@ test('work-item-created-not-started is started from its page', async ({ page }) 
   // Carl was faster, and the page now tells what the Work Item does.
   await expect(page.getByText(/Carl Berg/)).toBeVisible();
   await expect(page.getByRole('main')).toContainText('Running');
-  await expect(page.getByText('The Attempt of planning is active.')).toBeVisible();
-  await expect(start).toBeDisabled();
+  // None can start while that one goes on, so there is nothing to choose.
+  await expect(start).toHaveCount(0);
+  await expect(choice(page, 'Workflow')).toHaveCount(0);
   expect(writes).toEqual([
     { path: '/api/work-items/W-5/start', key: 'start:planning', body: { workflow: 'planning' } },
   ]);
@@ -304,6 +305,7 @@ test('ui-born-work-item-gets-issue, an existing one', async ({ page }) => {
   await number.fill('7');
   await link.click();
   await expect(page.getByRole('alert')).toContainText('Ticket #7 belongs to another Work Item.');
+  await expect(number, 'what the person wrote is still there').toHaveValue('7');
   await number.fill('12');
   await link.click();
 

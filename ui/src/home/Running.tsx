@@ -3,12 +3,13 @@ import type { RunningTurn, WorkItem } from '../api/client';
 import { ExternalLink } from '../components/ExternalLink';
 import { aloneLink } from '../components/links';
 import { lookOf, StateIcon } from '../components/StateMark';
+import { Title } from '../components/Title';
 import { elapsed } from '../elapsed';
 import { Started } from '../facts';
 import { Activity } from '../live/Activity';
 import { useRunningTurns } from '../live/useCurrent';
 import type { Loaded } from '../useLoaded';
-import { box, Listed, PartHeading, Title, whyEmpty } from './Part';
+import { box, Listed, PartHeading, whyEmpty } from './Part';
 
 type Props = {
   active: Loaded<unknown>;

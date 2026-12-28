@@ -154,3 +154,27 @@ export const placesOf = (locator: Locator) =>
         return { left, right, top: top + window.scrollY, bottom: bottom + window.scrollY };
       }),
   );
+
+/**
+ * The parts of the tables of page that have another `display` than the browser gives them, and no role of their own. Some
+ * browsers take such a part from the table for a screen reader. Chromium does not, so its accessibility tree shows nothing.
+ */
+export const withoutRoles = (page: Page) =>
+  page.getByRole('main').evaluate((main) => {
+    const usual: Record<string, [display: string, role: string]> = {
+      table: ['table', 'table'],
+      thead: ['table-header-group', 'rowgroup'],
+      tbody: ['table-row-group', 'rowgroup'],
+      tr: ['table-row', 'row'],
+      th: ['table-cell', 'columnheader'],
+      td: ['table-cell', 'cell'],
+    };
+    return [...main.querySelectorAll(Object.keys(usual).join())].flatMap((element) => {
+      const name = element.localName;
+      const [display, role] = usual[name] ?? [];
+      const needed = element.matches('[scope=row]') ? 'rowheader' : role;
+      return getComputedStyle(element).display === display || element.getAttribute('role') === needed
+        ? []
+        : [`${name} "${element.textContent?.slice(0, 20)}"`];
+    });
+  });

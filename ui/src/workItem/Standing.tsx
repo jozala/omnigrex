@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
-import type { TimelineEntry, WorkItemPage } from '../api/client';
-import { ExternalLink } from '../components/ExternalLink';
+import type { WorkItemPage } from '../api/client';
 import { textLink } from '../components/links';
 import { StageStrip, type Step } from '../components/StageStrip';
 import { lookOf, StateMark } from '../components/StateMark';
@@ -10,6 +9,7 @@ import { useRunningTurns } from '../live/useCurrent';
 import { states } from '../states';
 import { At, Since } from './At';
 import { onceMergedAdvice } from './Facts';
+import { handoffOf, needOf } from './needs';
 import { activeStep, progressOf } from './progress';
 import { currentOf, outcomeOf, type Run, roundOf } from './runs';
 
@@ -45,20 +45,17 @@ export function Standing({ page, runs }: Props) {
         <p className="min-w-0 wrap-anywhere">{sentence(page, runs)}</p>
         <Activity turns={turns} stage={workItem.active_stage} />
       </div>
-      {workItem.merged && <p className="text-muted-foreground">{onceMergedAdvice(workItem.state)}</p>}
+      {/* The panel says it where a person has to act. */}
+      {workItem.merged && !needOf(page) && <p className="text-muted-foreground">{onceMergedAdvice(workItem.state)}</p>}
       {steps.length > 0 && <StageStrip steps={steps} />}
     </>
   );
 }
 
-/** The Human Handoff that the Work Item is in. */
-const handoffOf = ({ work_item, timeline }: WorkItemPage): TimelineEntry | undefined =>
-  work_item.state === 'human_handoff' ? timeline.findLast(({ kind }) => kind === 'human_handoff') : undefined;
-
 /** What goes on, or what happened when a person has to act. Only while nobody has to, it says so (RD-14). */
 function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
-  const { work_item: workItem, timeline, after_merge: afterMerge } = page;
-  const { state, merged, change_proposal: proposal } = workItem;
+  const { work_item: workItem, timeline } = page;
+  const { state, merged } = workItem;
   const last = runs.at(-1);
   const handoff = handoffOf(page);
   const { open: round, answered } = roundOf(timeline);
@@ -77,7 +74,7 @@ function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
       return (
         <>
           {round.author ? `The ${round.author.name}` : 'An agent'} waits for your answer, <Since at={round.at} />.{' '}
-          <a href={`#${round.reference}`} className={textLink}>
+          <a href="#actions" className={textLink}>
             Answer {round.reference}
           </a>
         </>
@@ -105,23 +102,6 @@ function sentence(page: WorkItemPage, runs: Run[]): ReactNode {
         </>
       ) : (
         states.human_handoff.meaning
-      );
-    case 'completed':
-      return (
-        <>
-          {states.completed.meaning}
-          {afterMerge && proposal && (
-            <>
-              {' '}
-              A person now merges{' '}
-              <ExternalLink href={proposal.url} className={textLink}>
-                {proposal.name}
-              </ExternalLink>{' '}
-              on the Code Host.{' '}
-              {afterMerge === 'closes' ? 'Omnigrex then closes the Work Item.' : 'The Work Item then stays open.'}
-            </>
-          )}
-        </>
       );
     default:
       return states[state].meaning;
