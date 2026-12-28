@@ -119,6 +119,8 @@ jobs:
           sh scripts/deadcode.sh go run golang.org/x/tools/cmd/deadcode@v0.50.0
           go test -tags=live ./internal/github -run '^$'
           go test -race -count=1 ./.github/workflows
+          # The Git of the development image is too old for one part of this test, which skips there.
+          go test -race -count=1 -run '^TestDefaultSnapshotResolvesFilesRefAndRejectsReftable$' ./internal/workspace
 
       - name: Check the UI and run its browser suite
         id: ui

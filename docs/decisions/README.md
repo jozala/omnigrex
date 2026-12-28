@@ -130,6 +130,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0120: Check only the environment in the development smoke](0120-check-only-the-environment-in-the-development-smoke.md) | Accepted | 2026-12-28 |
 | [0121: Let store tests copy a migrated database](0121-let-store-tests-copy-a-migrated-database.md) | Accepted; amends [0037](0037-reuse-postgres-processes-with-isolated-test-databases.md) | 2026-12-28 |
 | [0122: Let only pull requests reuse what main compiled](0122-let-only-pull-requests-reuse-what-main-compiled.md) | Accepted | 2026-12-28 |
+| [0123: Run the unit tests once, in the development image](0123-run-the-unit-tests-once-in-the-development-image.md) | Accepted | 2026-12-28 |
 
 ## Architectural decision records
 

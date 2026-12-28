@@ -680,6 +680,31 @@ func TestCIWaitsForEveryBackgroundStep(t *testing.T) {
 	}
 }
 
+// The development image runs every unit test, and docker-check only those that skip there.
+func TestCIRunsTheUnitTestsOnce(t *testing.T) {
+	const skipped = "TestDefaultSnapshotResolvesFilesRefAndRejectsReftable"
+	requireTests(t, "internal/workspace", []string{skipped})
+	suites, named := 0, 0
+	for name, job := range readCIJobs(t) {
+		for _, step := range job.Steps {
+			if name == "development-qualification" {
+				suites += strings.Count(step.Run, "sh scripts/test-development-image-unit.sh")
+			}
+			if name == "docker-check" {
+				named += strings.Count(step.Run, "go test -race -count=1 -run '^"+skipped+"$' ./internal/workspace\n")
+				for line := range strings.Lines(step.Run) {
+					if strings.Contains(line, "go test ") && strings.Contains(line, " ./...") || strings.Contains(line, "scripts/go-test.sh") {
+						t.Errorf("step %q runs the unit tests again", step.Name)
+					}
+				}
+			}
+		}
+	}
+	if suites != 1 || named != 1 {
+		t.Errorf("found %d unit suites and %d runs of %s, want one each", suites, named, skipped)
+	}
+}
+
 // The store tests that start Runtime Processes run with the container tests, and all others with the database tests.
 func TestCISplitsTheStoreTestsWithOnePattern(t *testing.T) {
 	job := readCIJobs(t)["docker-check"]
