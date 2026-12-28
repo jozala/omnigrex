@@ -143,11 +143,11 @@ test('the usage stands between the plans and the Review, and has its place in th
 
   await openMenu(page);
   const links = navigation(page).getByRole('link');
-  await expect(links).toHaveText(['Home', 'Inbox', 'Usage', 'New Work Item']);
-  await links.nth(2).click();
+  await expect(links).toHaveText(['New Work Item', 'Home', 'Inbox', 'Usage']);
+  await links.last().click();
   await expect(page).toHaveURL('/usage');
   await openMenu(page);
-  await expect(links.nth(2)).toHaveAttribute('aria-current', 'page');
+  await expect(links.last()).toHaveAttribute('aria-current', 'page');
   await expect(navigation(page).locator('[aria-current]')).toHaveCount(1);
 });
 

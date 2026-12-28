@@ -11,15 +11,15 @@ Everybody who can sign in may do everything here, whatever their role on GitHub 
 
 The navigation stands at the left of every page:
 
+- **New Work Item** opens the form for [new work](first-work-item.md#1-create-the-work-item).
 - **Home** is [the overview](#the-overview).
   The number beside it says how many Work Items wait for a person, whatever the page shows.
   There is no number when none waits, or when Omnigrex could not count them.
 - **Inbox** lists [what waits](#the-inbox).
 - **Usage** shows [tokens and cost](#usage-and-cost).
-- **New Work Item** opens the form for [new work](first-work-item.md#1-create-the-work-item).
 
 Your name at its end says as whom you are signed in.
-On a phone, the button **Menu** at the top opens the navigation.
+On a phone, the button **Menu** at the top opens the navigation, and the plus beside it opens the form for new work.
 
 A link with the icon of an arrow that leaves a box leads out of Omnigrex, such as to GitHub, and opens in a new tab.
 

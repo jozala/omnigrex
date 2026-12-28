@@ -6,6 +6,8 @@ import { cn } from './cn';
 import { Button, buttonVariants } from './ui/button';
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from './ui/sheet';
 
+const newWorkItem = '/work-items/new';
+
 type Props = {
   /** The path of the page, which the navigation marks. */
   path: string;
@@ -14,17 +16,29 @@ type Props = {
   children: ReactNode;
 };
 
-/** What every page has around its contents: the navigation at the side, or on a phone a bar with a menu. */
+/** What every page has around its contents: the navigation at the side, or on a phone a bar with a menu and the way to a new Work Item. */
 export function AppShell({ children, ...props }: Props) {
   // When that fails, the page itself tells why.
   const me = useLoaded('me', (signal) => api.GET('/api/me', { signal }));
   const navigation = <Navigation {...props} person={me.status === 'loaded' ? me.data.name : undefined} />;
   return (
     <div className="md:flex md:items-start">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-sidebar pr-2 pl-4 md:sticky md:top-0 md:h-dvh md:w-56 md:flex-col md:items-stretch md:justify-start md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 md:px-3 md:py-5">
+      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border bg-sidebar pr-2 pl-4 md:sticky md:top-0 md:h-dvh md:w-56 md:flex-col md:items-stretch md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 md:px-3 md:py-5">
         <a href="/" className="flex min-h-11 items-center gap-2 font-bold md:min-h-9 md:px-2">
           <img src="/favicon.png" alt="" className="size-6" />
           Omnigrex
+        </a>
+        <a
+          href={newWorkItem}
+          aria-label="New Work Item"
+          aria-current={props.path === newWorkItem ? 'page' : undefined}
+          className={buttonVariants({
+            variant: 'ghost',
+            size: 'icon',
+            className: 'ms-auto aria-[current]:bg-accent md:hidden',
+          })}
+        >
+          <Plus />
         </a>
         <Menu>{navigation}</Menu>
         <div className="hidden grow md:flex">{navigation}</div>
@@ -64,6 +78,9 @@ function Navigation({ path, waiting, person }: Omit<Props, 'children'> & { perso
   return (
     <div className="flex min-w-0 grow flex-col gap-4">
       <nav aria-label="Omnigrex" className="flex flex-col gap-0.5">
+        <Place to={newWorkItem} icon={Plus} path={path} className={buttonVariants({ className: 'mb-3' })}>
+          New Work Item
+        </Place>
         <Place to="/" icon={House} path={path}>
           Home
           {waiting > 0 && (
@@ -78,9 +95,6 @@ function Navigation({ path, waiting, person }: Omit<Props, 'children'> & { perso
         </Place>
         <Place to="/usage" icon={ChartColumn} path={path}>
           Usage
-        </Place>
-        <Place to="/work-items/new" icon={Plus} path={path} className={buttonVariants({ className: 'mt-3' })}>
-          New Work Item
         </Place>
       </nav>
       {person && (
