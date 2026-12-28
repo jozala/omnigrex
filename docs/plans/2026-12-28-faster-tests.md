@@ -25,6 +25,14 @@ The questions are shortened here, and the answers are copied as given.
 | Q7 What waits for a decision | Production behavior, removing a check from the required gate beyond Q2, contradicting a decision record beyond Q2, repository settings, raising a time limit | "yes, but you can use KVM host for testing if useful. Just take into account I run the omnigrex installation there and do not remove/destroy it." |
 | Q8 Pull Requests and merging | Open draft PRs without asking, and squash-merge when CI is green and neither reviewer has an important finding left; risky PRs stay drafts | "yes, you can open and merge PRs without asking when CI and both reviews pass" |
 
+Round 2 was answered on 2026-12-28.
+
+| Question | Recommendation | Answer of Mariusz |
+| --- | --- | --- |
+| Q9 Run the unit suite once per PR, in `development-qualification` | Yes; raise its CPU limit from 2 to 4, and keep its memory and process limits | "yes" |
+| Q10 Copy a migrated database in `store` tests, which changes decision 0037 | Yes; the real migrations create the template, and tests of migrations and startup keep fresh databases | Open: "why the decision forbids that? Is there a good reason?" |
+| Q11 Small production refactors for testability without asking each time | Yes, if behavior stays identical and both reviewers confirm it | "yes, you should also add to AGENTS.md instruction that waiting fixed time in the tests is a bad design and should be avoided" |
+
 Reviews: "When there are findings in the reviews you should fix important ones and ask for another review. You should repeat that up to 8 rounds. If there is still no agreement - you should ask me."
 Each change is reviewed by one Claude subagent and one OpenCode agent on GPT-6.1 Sol, started through Orca.
 
@@ -48,6 +56,7 @@ The profile sampled the CPU of a 4-CPU GitHub runner in every phase of the two l
 | The same with 8 and 16 | 180 s and 232 s, and three more tests fail at 16 |
 | Pi Workflow and recovery cases on microVMs, 4 at once | All 25 cases pass; the job takes 7.2 minutes against 16.4 one by one |
 | The same on Docker | Fails: the startup reconciler of one case removes the containers of the others, because every case has its own database |
+| `internal/store` on a Mac with 4 in parallel, migrating every database or copying one migrated template | 110 s or 77 s; five tests need an empty database |
 | Importing the Pi image once per run instead of twice per case | No measurable gain; dropped |
 
 Other facts that the plan uses:
