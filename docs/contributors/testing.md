@@ -40,7 +40,7 @@ Put here what one page does, such as a refusal, an empty list, or a text that is
 
 ### The program behind the pages
 
-The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty overview to a merged Change Proposal.
+The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty Home page to a merged Change Proposal.
 Its configuration, `ui/playwright.program.config.ts`, starts the Go test `TestServesTheUIToABrowser` of `internal/scenario/configurabletarget`, which serves the UI over a fake Code Host and scripted agents at `127.0.0.1:4197`.
 That test has the build tag `browser`, so `go test ./...` leaves it out.
 Put here only what a person does across several pages, because a run takes longer and its failures say less.

@@ -40,6 +40,7 @@ The build contains its Latin characters in all weights, and other characters hav
 | Component | Use it for |
 | --- | --- |
 | `Button` | A click that does something: `outline` with a border, or `ghost` for an icon alone. `buttonVariants` gives a link the same look |
+| `NativeSelect` | A choice of one from a list, with the list of the browser |
 | `Sheet` | What slides in over the page, such as the menu on a phone |
 
 `cn` in `ui/src/components/cn.ts` joins classes, and a later one takes the place of an earlier one for the same property.
@@ -49,6 +50,8 @@ The build contains its Latin characters in all weights, and other characters hav
 | Component | Use it for |
 | --- | --- |
 | `AppShell` | What every page has around its contents: the navigation with the count of the Work Items that wait, and the person |
+| `StateMark`, `StateIcon` | The state of a Work Item: its icon and its name in the colour of what it means, or the icon alone where words beside it say the state |
+| `Notice` | What went wrong or needs a word in place of contents, with a button to try again. It lies in `ui/src/` |
 | `ExternalLink` | Every link that leaves Omnigrex, with its icon and a description for who hears the page |
 
 ## Add a component
@@ -73,4 +76,5 @@ The policy blocks inline `<style>` elements.
 They lie in the cascade layer `old`, between the reset and the utilities of Tailwind, so a class of a component always wins over them.
 Only `theme.css` imports them: a stylesheet that a component imports itself has no layer, so its rules win over everything.
 Inside of `main` they take back the reset, which means that a component there finds the defaults of the browser, such as the margin of a paragraph.
-A page that moves to the design system takes its rules out of these files.
+A page that moves to the design system takes its rules out of these files, and its outermost element gets the class `redesigned`, for which the reset stays.
+The old rules for headings and links still reach such a page, so give each heading its size and each link its colour.

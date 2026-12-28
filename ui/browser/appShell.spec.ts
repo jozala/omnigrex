@@ -4,7 +4,6 @@ import { expectWaiting, menuButton, navigation, openMenu, phone, seen } from './
 import { readsOf, test } from './events';
 
 // Slice D1 of the redesign, the navigation that every page has (RD-3, RD-11; redesign plan sections 3.1 and 3.2).
-// Until Home replaces them, Home is the overview, and the inbox has a link of its own.
 
 const at = '2026-12-20T09:00:00Z';
 const ann = 'Ann Nowak';
@@ -36,7 +35,6 @@ const expectPlaces = (page: Page) =>
   expect(navigation(page).getByRole('link').filter({ hasNotText: 'Omnigrex' })).toHaveText([
     'New Work Item',
     'Home',
-    'Inbox',
     'Usage',
   ]);
 
@@ -56,7 +54,6 @@ test('the sidebar leads to each page, marks the one that a person is on, and say
 
   const marked = navigation(page).locator('[aria-current="page"]');
   for (const { name, path } of [
-    { name: 'Inbox', path: '/inbox' },
     { name: 'Usage', path: '/usage' },
     { name: 'New Work Item', path: '/work-items/new' },
     { name: 'Home', path: '/' },
@@ -97,14 +94,14 @@ test.describe('navigation-works-on-a-phone', () => {
   test('by touch', async ({ page }) => {
     await answer(page, { inbox: [waits(farewell), waits(licence)] });
     await page.goto('/');
-    await expect(main(page)).toContainText('No active Work Items');
+    await expect(main(page)).toContainText('No Work Item is running.');
     await expect(menuButton(page)).toBeVisible();
     await expect(navigation(page)).toHaveCount(0);
     await expectFits(page);
     await expectTouchable(page);
 
     await menuButton(page).tap();
-    for (const name of ['Home', 'Inbox', 'Usage', 'New Work Item']) {
+    for (const name of ['Home', 'Usage', 'New Work Item']) {
       await expect(linkTo(page, name)).toBeInViewport({ ratio: 1 });
     }
     await expect(linkTo(page, 'Home')).toHaveAttribute('aria-current', 'page');
@@ -125,8 +122,7 @@ test.describe('navigation-works-on-a-phone', () => {
     await answer(page, {});
     await page.goto('/');
     await expect(menuButton(page)).toBeVisible();
-    // The overview has a link of the same name.
-    const start = page.getByRole('link', { name: 'New Work Item', exact: true }).and(page.locator(':not(main *)'));
+    const start = page.getByRole('link', { name: 'New Work Item', exact: true });
     await expect(start).toBeInViewport({ ratio: 1 });
     await expect(navigation(page)).toHaveCount(0);
     expect(Math.round((await start.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
@@ -173,9 +169,9 @@ test.describe('navigation-works-on-a-phone', () => {
     await expect(menu).toBeFocused();
 
     await page.keyboard.press('Enter');
-    await tabTo(linkTo(page, 'Inbox'));
+    await tabTo(linkTo(page, 'Usage'));
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL('/inbox');
+    await expect(page).toHaveURL('/usage');
   });
 
   test('with a long name of the person', async ({ page }) => {
@@ -197,10 +193,9 @@ test('count-shows-all-that-waits on every page, whatever that page shows', async
     plans: { P1: 'The plan.' },
   });
   for (const { path, shown } of [
-    { path: '/', shown: 'No active Work Items' },
-    { path: '/?state=closed&repository=acme%2Fgadgets', shown: 'No Work Item matches these filters' },
-    { path: '/inbox', shown: '3 Work Items wait' },
-    { path: '/inbox?involving_me=true', shown: '1 Work Item waits' },
+    { path: '/', shown: /Needs you 3.*No Work Item is running\./ },
+    { path: '/?state=closed&repository=acme%2Fgadgets', shown: 'Nothing here matches the filters.' },
+    { path: '/?involving_me=true', shown: 'Needs you 1' },
     { path: '/usage', shown: /no usage/i },
     { path: '/work-items/new', shown: 'There is no repository to work in' },
     { path: '/work-items/W-3', shown: 'Add a farewell' },
@@ -232,7 +227,7 @@ test('count-shows-all-that-waits as it changes, and no number once nothing waits
   const reads = readsOf(page);
   await page.goto('/');
   await expect.poll(() => reads.of('/api/inbox')).toBeGreaterThan(0);
-  await expect(main(page)).toContainText('No active Work Items');
+  await expect(main(page)).toContainText('Nothing needs you now.');
   await expectWaiting(page, 0);
 });
 
@@ -242,10 +237,11 @@ test('a count that cannot be read is no number, and leaves the page as it is', a
   const reads = readsOf(page);
   await answer(page, { workItems: [farewell], pages: [farewellPage] });
   await fails();
-  await page.goto('/');
+  // Home itself shows what needs a person, so it says that it could not be read (home.spec.ts).
+  await page.goto('/work-items/W-3');
   await expect(linkTo(page, 'Home')).toBeVisible();
   await expect.poll(() => reads.of('/api/inbox')).toBeGreaterThan(0);
-  await expect(page.getByRole('row', { name: 'W-3' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'W-3 Add a farewell' })).toBeVisible();
   await expectWaiting(page, 0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 

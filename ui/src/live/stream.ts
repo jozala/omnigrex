@@ -35,8 +35,8 @@ class Stream {
   #behind: ReturnType<typeof setTimeout> | undefined;
   #failures = 0;
   #open = false;
-  /** Whether the last read of what changed failed. */
-  #unread = false;
+  /** The readers whose last read of what changed failed. */
+  #unread = new Set<object>();
 
   /** Tells listener what changes until the returned function is called. */
   readonly listen = (listener: Listener): (() => void) => {
@@ -65,14 +65,19 @@ class Stream {
   readonly now = (): Live => this.#live;
 
   /**
-   * Tells whether a read of what changed succeeded. After one that failed, the stream begins again, and with it the read,
-   * so that there is one pause for both.
+   * Tells whether a read of what changed succeeded. After one that failed, the stream begins again, and with it every read,
+   * so that there is one pause for all. The page is current once no reader is left whose last read failed.
    */
-  read(succeeded: boolean): void {
-    this.#unread = !succeeded;
-    if (!succeeded && this.#open) {
-      this.#broken();
-    } else if (succeeded && this.#open) {
+  read(reader: object, succeeded: boolean): void {
+    if (!succeeded) {
+      this.#unread.add(reader);
+      if (this.#open) {
+        this.#broken();
+      }
+      return;
+    }
+    this.#unread.delete(reader);
+    if (this.#open && this.#unread.size === 0) {
       this.#current();
     }
   }
@@ -146,7 +151,7 @@ class Stream {
 
   #opened(): void {
     this.#open = true;
-    if (!this.#unread) {
+    if (this.#unread.size === 0) {
       this.#current();
     }
     this.#tellMissed();

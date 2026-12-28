@@ -1,4 +1,4 @@
-import { ChartColumn, House, Inbox, type LucideIcon, Menu as MenuIcon, Plus } from 'lucide-react';
+import { ChartColumn, House, type LucideIcon, Menu as MenuIcon, Plus } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useLoaded } from '../useLoaded';
@@ -96,9 +96,6 @@ function Navigation({ path, waiting, person }: Omit<Props, 'children'> & { perso
               <span className="ms-auto text-xs font-medium text-muted-foreground">{waiting} waiting</span>
             </>
           )}
-        </Place>
-        <Place to="/inbox" icon={Inbox} path={path}>
-          Inbox
         </Place>
         <Place to="/usage" icon={ChartColumn} path={path}>
           Usage

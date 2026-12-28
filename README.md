@@ -17,7 +17,7 @@ A GitHub Issue is an option: a Work Item can have one, and people who prefer Iss
 
 ## What works today
 
-- **The [Omnigrex UI](docs/users/omnigrex-ui.md)** has an overview of all Work Items, an inbox of those that need a person, a page for each Work Item with everything that people and agents said, and the usage and estimated cost.
+- **The [Omnigrex UI](docs/users/omnigrex-ui.md)** has a Home page with the Work Items that need a person and those that run, a page for each Work Item with everything that people and agents said, and the usage and estimated cost.
   It updates by itself, and works on a phone.
 - **[Work through GitHub](docs/users/first-work-item.md#the-same-way-through-a-github-issue)** with labels and `/omnigrex` commands on an Issue, beside the UI or instead of it.
 - **Workflows of your own**: each repository commits its [Workflow Definitions](docs/reference/workflow-definitions.md#workflow-definition-files), and can start from these:

@@ -5,7 +5,7 @@
 A Human Handoff means that the work stopped and a person has to remove a cause.
 It is not a [question](clarification.md): an agent that only waits for your answer goes on by itself when it has it.
 
-The state of the Work Item is **Human Handoff**, and the inbox lists it.
+The state of the Work Item is **Human Handoff**, and Home lists it under **Needs you**.
 With a Linked Issue, the shipped Workflows also show `omnigrex:needs-human` there, and Omnigrex explains the cause in a comment.
 
 ## Read the cause

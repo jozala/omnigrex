@@ -22,8 +22,8 @@ The v2 procedure restores the upstream yes-accepts-recommendation requirement, u
 
 - Source: https://github.com/shadcn-ui/ui
 - Revision: `7d685c2bd1f478c9227ccf762c5724d98d15bbcd`
-- Upstream files: `button.tsx` and `sheet.tsx` in `apps/v4/registry/bases/base/ui/`
-- Affected local files: `ui/src/components/ui/button.tsx` and `ui/src/components/ui/sheet.tsx`, built into the UI that the Omnigrex binary embeds.
+- Upstream files: `button.tsx`, `native-select.tsx`, and `sheet.tsx` in `apps/v4/registry/bases/base/ui/`
+- Affected local files: `ui/src/components/ui/button.tsx`, `ui/src/components/ui/native-select.tsx`, and `ui/src/components/ui/sheet.tsx`, built into the UI that the Omnigrex binary embeds.
 - License: MIT; see [the original copyright and license notice](third-party/shadcn-ui/LICENSE).
 
 The components keep the structure of the upstream ones and take their look from the theme of Omnigrex.

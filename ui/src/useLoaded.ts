@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 
-/** What was loaded. `last` is what was loaded before a later loading failed. */
+/**
+ * What was loaded. `last` is what was loaded before a later loading failed, and `outdated` says that the last update
+ * failed, so that the data may be old.
+ */
 export type Loaded<Data> =
-  { status: 'loading' } | { status: 'failed'; reason: string; last?: Data } | { status: 'loaded'; data: Data };
+  | { status: 'loading' }
+  | { status: 'failed'; reason: string; last?: Data }
+  | { status: 'loaded'; data: Data; outdated?: true };
 
 export type Answer<Data> = { data?: Data; error?: { error: string }; response?: Response };
 
@@ -22,7 +27,7 @@ export async function dataOf<Data>(answer: Promise<Answer<Data>>): Promise<{ dat
 /**
  * Loads what `load` reads from the API, again whenever `key`, which names it, changes. It also loads it again when
  * `version` changes, and leaves what there is until then. When `update` changes, it loads it, too, but nobody asked for
- * that, so when it fails, what there is stays. Without `load` it has nothing.
+ * that, so when it fails, what there is stays as `outdated`. Without `load` it has nothing.
  */
 export function useLoaded<Data>(
   key: string,
@@ -45,7 +50,9 @@ export function useLoaded<Data>(
       }
       setResult((before) => {
         if ('reason' in answer && before?.key === key && before.version === version) {
-          return before;
+          return before.loaded.status === 'loaded'
+            ? { ...before, loaded: { ...before.loaded, outdated: true } }
+            : before;
         }
         const last = before?.key === key ? latest(before.loaded) : undefined;
         return {

@@ -1,7 +1,7 @@
 import type { Usage } from '../api/client';
 import { amount, count } from './amounts';
 
-// What a usage tells, as the overview, the page of a Work Item, and the page "Usage" show it.
+// What a usage tells, as the page of a Work Item and the page "Usage" show it.
 
 /** The estimated cost. A model without a price is named, because its tokens are not in the amount. */
 export function Cost({ usage }: { usage: Usage }) {

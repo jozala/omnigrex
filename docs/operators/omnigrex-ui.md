@@ -238,7 +238,7 @@ It signs everybody out, so the others sign in again.
 A page that the removed person has open may go on naming the Work Items that change, until its connection breaks off; restart Caddy, too, to end it at once.
 
 What the person did stays in Omnigrex under their name.
-Omnigrex knows a person by the user name, here `ann`: you can change `displayname` and `email`, but with another user name they are somebody new for the inbox filter "Only Work Items involving me".
+Omnigrex knows a person by the user name, here `ann`: you can change `displayname` and `email`, but with another user name they are somebody new for the filter "Only involving me" on Home.
 
 ### What was tested
 

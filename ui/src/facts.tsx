@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { CIOutcome, WorkItem } from './api/client';
 import { ExternalLink } from './components/ExternalLink';
-import { elapsed } from './overview/elapsed';
-import { states } from './overview/filters';
+import { elapsed } from './elapsed';
+import { states } from './states';
 
-// The facts of a Work Item, as the overview and its own page show them.
+// The facts of a Work Item, as its own page and Home show them.
 
 const outcomes: Record<CIOutcome, string> = { passed: 'Passed', failed: 'Failed', timed_out: 'Timed out' };
 
