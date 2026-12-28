@@ -1015,7 +1015,7 @@ func TestCIDevelopmentQualificationUsesSelectedGoldenAndPropagatesFailures(t *te
 	if len(commands) == 0 {
 		t.Fatal("missing development qualification commands")
 	}
-	for _, fail := range []string{"", "golden", "development", "module-source", "unit-suite"} {
+	for _, fail := range []string{"", "golden", "development", "module-source", "browser", "unit-suite"} {
 		t.Run("fail="+fail, func(t *testing.T) {
 			dir := t.TempDir()
 			golden := "ghcr.io/jozala/omnigrex/pi@sha256:" + strings.Repeat("b", 64)
@@ -1050,7 +1050,7 @@ touch "$stage"
 			if err := os.WriteFile(filepath.Join(dir, "scripts/docker-pull.sh"), []byte("exec docker pull \"$@\"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			for script, stage := range map[string]string{"test-development-image-cache.sh": "module-source", "test-development-image-unit.sh": "unit-suite"} {
+			for script, stage := range map[string]string{"test-development-image-cache.sh": "module-source", "test-development-image-browser.sh": "browser", "test-development-image-unit.sh": "unit-suite"} {
 				body := "set -eu\ntest -f development\necho " + stage + " >> events\ntest \"$FAIL\" != " + stage + "\n"
 				if err := os.WriteFile(filepath.Join(dir, "scripts", script), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
@@ -1074,7 +1074,7 @@ touch "$stage"
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
-			want := []string{"golden", "development", "module-source", "unit-suite"}
+			want := []string{"golden", "development", "module-source", "browser", "unit-suite"}
 			for index, stage := range want {
 				if stage == fail {
 					want = want[:index+1]

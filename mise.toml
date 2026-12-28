@@ -80,6 +80,16 @@ run = [
   "npm run test:browser",
 ]
 
+[tasks.test-ui-browser-launch]
+description = "Qualify Chromium launch and rendering without root or system-package installation"
+depends = ["ui-install"]
+dir = "ui"
+env = { PLAYWRIGHT_BROWSERS_PATH = "0" }
+run = [
+  "npx playwright install --only-shell chromium",
+  "node scripts/check-chromium.mjs",
+]
+
 [tasks.test-integration]
 description = "Run Docker-backed integration tests"
 depends = ["pi-image"]
@@ -133,6 +143,10 @@ run = "docker build --platform linux/amd64 --file agent/environments/omnigrex/Do
 [tasks.test-development-image-cache]
 description = "Qualify image-local module downloads, fallback, and writable cache reuse without external network"
 run = "sh scripts/test-development-image-cache.sh"
+
+[tasks.test-development-image-browser]
+description = "Qualify the pinned Chromium with the development image's system libraries as the agent user"
+run = "sh scripts/test-development-image-browser.sh"
 
 [tasks.test-development-image-unit]
 description = "Run repository unit tests with the development image's actual system tools"
