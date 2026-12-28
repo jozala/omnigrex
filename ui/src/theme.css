@@ -60,6 +60,9 @@
   --color-primary-foreground: light-dark(#ffffff, #0b1018);
   --color-ring: light-dark(#0062bb, #66b4ff);
   --color-attention: light-dark(#8f5200, #f2b75c);
+  /* The surface of the place that asks a person to act, and its border. */
+  --color-attention-surface: light-dark(#fffaf1, #1c1812);
+  --color-attention-border: light-dark(#e0b877, #6b5228);
   --color-success: light-dark(#17703b, #63d391);
   --color-destructive: light-dark(#b3261e, #ff9a91);
   /* What covers the page behind a dialog. */
