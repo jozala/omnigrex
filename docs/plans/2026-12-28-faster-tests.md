@@ -166,7 +166,7 @@ Every fault was tried in both runs, and both noticed the same ones.
 | Only one of them | 0 |
 | Neither | 12 |
 
-- In this sample the scenarios on PostgreSQL showed nothing about the coordinator that the scenarios in memory did not show in much less time: half a minute instead of ten on the computer of the measurement.
+- In this sample the scenarios on PostgreSQL showed nothing about the coordinator that the scenarios in memory did not show, and they need much more time: two CI jobs of 6-12 minutes instead of 2-4 minutes in one.
   The sample is small, so rare differences are still possible.
 - Their own value is the connection between the coordinator and the store, where they caught 2 faults of 119 alone.
 - Both runs stay, as decided in Q4.
