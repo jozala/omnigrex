@@ -37,6 +37,8 @@ type ciStep struct {
 	ContinueOnError string            `yaml:"continue-on-error"`
 	Background      bool              `yaml:"background"`
 	Wait            []string          `yaml:"wait"`
+
+	WorkingDirectory string `yaml:"working-directory"`
 }
 
 func readCIJobs(t *testing.T) map[string]ciJob {
@@ -188,7 +190,7 @@ func TestCIReusesOnlyWhatMainCompiled(t *testing.T) {
 	// The name of agentd covers all of its sources, because a wrong agentd would skip its compilation and its tests.
 	const agentd = "agentd-${{ hashFiles('Dockerfile.microsandbox', 'agent/microsandbox/**') }}"
 	uploads := map[string]string{"docker-check": "go-packages", "microsandbox": agentd}
-	reuses := map[string]string{"docker-check": "go-packages", "postgres-scenarios": "go-packages", "microsandbox": agentd}
+	reuses := map[string]string{"docker-check": "go-packages", "postgres-scenarios": "go-packages", "microsandbox": agentd, "microsandbox-pi": agentd}
 	uploaded, reused := map[string]string{}, map[string]string{}
 	for name, job := range readCIJobs(t) {
 		for index, step := range job.Steps {
@@ -315,7 +317,7 @@ func TestCIQualificationDependencies(t *testing.T) {
 	if job := jobs["changes"]; len(ciNeeds(t, job)) != 0 || job.If != "" {
 		t.Errorf("change detection must run on every CI event, got needs %v, if %q", ciNeeds(t, job), job.If)
 	}
-	qualifications := []string{"docker-check", "ui", "postgres-scenarios", "development-qualification", "microsandbox"}
+	qualifications := []string{"docker-check", "postgres-scenarios", "development-qualification", "microsandbox", "microsandbox-pi"}
 	for _, name := range qualifications {
 		job, ok := jobs[name]
 		if !ok {
@@ -432,10 +434,10 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 		"${{ needs.changes.result }}",
 		"${{ needs.changes.outputs.code_qualification }}",
 		"${{ needs.docker-check.result }}",
-		"${{ needs.ui.result }}",
 		"${{ needs.postgres-scenarios.result }}",
 		"${{ needs.development-qualification.result }}",
 		"${{ needs.microsandbox.result }}",
+		"${{ needs.microsandbox-pi.result }}",
 		"${{ needs.non-code-qualification.result }}",
 	}
 	position := map[string]int{}
@@ -497,12 +499,12 @@ func TestCIAggregateFailsClosed(t *testing.T) {
 				t.Fatalf("got %d aggregate results, want %d", len(exits), len(jobResults))
 			}
 			for index, jobs := range jobResults {
-				docker, ui, scenarios, development, microsandbox, nonCode := jobs[0], jobs[1], jobs[2], jobs[3], jobs[4], jobs[5]
-				full := code == "required" && docker == "success" && ui == "success" && scenarios == "success" && development == "success" && microsandbox == "success" && nonCode == "skipped"
-				light := code == "not-required" && event == "pull_request" && nonCode == "success" && docker == "skipped" && ui == "skipped" && scenarios == "skipped" && development == "skipped" && microsandbox == "skipped"
+				docker, scenarios, development, microsandbox, pi, nonCode := jobs[0], jobs[1], jobs[2], jobs[3], jobs[4], jobs[5]
+				full := code == "required" && docker == "success" && scenarios == "success" && development == "success" && microsandbox == "success" && pi == "success" && nonCode == "skipped"
+				light := code == "not-required" && event == "pull_request" && nonCode == "success" && docker == "skipped" && scenarios == "skipped" && development == "skipped" && microsandbox == "skipped" && pi == "skipped"
 				wantSuccess := changes == "success" && (full || light)
 				if (exits[index] == "0") != wantSuccess {
-					t.Errorf("docker=%q ui=%q scenarios=%q development=%q microsandbox=%q non-code=%q: exit %s, want success %t", docker, ui, scenarios, development, microsandbox, nonCode, exits[index], wantSuccess)
+					t.Errorf("docker=%q scenarios=%q development=%q microsandbox=%q microsandbox-pi=%q non-code=%q: exit %s, want success %t", docker, scenarios, development, microsandbox, pi, nonCode, exits[index], wantSuccess)
 				}
 			}
 		})
@@ -923,6 +925,33 @@ func TestCIWaitsForEveryBackgroundStep(t *testing.T) {
 	}
 }
 
+// The gate for a host with KVM is too slow for one machine, so CI runs its two parts in two jobs.
+func TestCIRunsTheWholeMicrosandboxGate(t *testing.T) {
+	mise, err := os.ReadFile(filepath.Join(repositoryRoot(t), "mise.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gate, found := strings.Cut(string(mise), "\n[tasks.test-microsandbox]\n")
+	if !found {
+		t.Fatal("mise.toml has no task test-microsandbox")
+	}
+	gate, _, _ = strings.Cut(gate, "\n[")
+	parts := regexp.MustCompile(`(?m)^mise run .*$`).FindAllString(gate, -1)
+	var jobs []string
+	for _, name := range []string{"microsandbox", "microsandbox-pi"} {
+		for _, step := range readCIJobs(t)[name].Steps {
+			for line := range strings.Lines(step.Run) {
+				if strings.HasPrefix(line, "mise run ") {
+					jobs = append(jobs, strings.TrimSpace(line))
+				}
+			}
+		}
+	}
+	if len(parts) != 2 || !slices.Equal(parts, jobs) {
+		t.Errorf("CI runs %q, want both parts of the gate: %q", jobs, parts)
+	}
+}
+
 // The development image runs every unit test, and docker-check only those that skip there.
 func TestCIRunsTheUnitTestsOnce(t *testing.T) {
 	const skipped = "TestDefaultSnapshotResolvesFilesRefAndRejectsReftable"
@@ -1008,7 +1037,8 @@ func TestCIDevelopmentQualificationUsesSelectedGoldenAndPropagatesFailures(t *te
 	job := readCIJobs(t)["development-qualification"]
 	var commands []string
 	for _, step := range job.Steps {
-		if step.Run != "" {
+		// TestCIChecksTheUI covers the steps in ui.
+		if step.Run != "" && step.WorkingDirectory != "ui" {
 			commands = append(commands, step.Run)
 		}
 	}
@@ -1320,21 +1350,34 @@ func TestCIChecksTheUI(t *testing.T) {
 	version, major := pinned[1], pinned[2]
 	var commands strings.Builder
 	node := ""
-	for _, step := range readCIJobs(t)["ui"].Steps {
-		commands.WriteString(step.Run + "\n")
-		if step.Background || step.ContinueOnError != "" || step.If != "" {
-			t.Errorf("ui: step %q must always run and must not hide a failure", step.Name)
+	running := map[string]bool{}
+	for _, step := range readCIJobs(t)["development-qualification"].Steps {
+		if step.ContinueOnError != "" || step.If != "" {
+			t.Errorf("step %q must always run and must not hide a failure", step.Name)
 		}
 		if strings.HasPrefix(step.Uses, "actions/setup-node@") {
 			node = step.With["node-version"]
 		}
+		if step.WorkingDirectory == "ui" {
+			commands.WriteString(step.Run + "\n")
+		}
+		if step.Background {
+			running[step.ID] = true
+		}
+		for _, id := range step.Wait {
+			delete(running, id)
+		}
+		// Browser tests that open many pages can run out of time next to other work.
+		if strings.Contains(step.Run, "npm run test:browser") && len(running) > 0 {
+			t.Errorf("the browser suite runs beside %v", running)
+		}
 	}
 	if node != version {
-		t.Errorf("ui sets up Node %q, want %s of mise.toml", node, version)
+		t.Errorf("development-qualification sets up Node %q, want %s of mise.toml", node, version)
 	}
 	for _, command := range []string{"npm ci ", "npm run check\n", "npm run build\n", "npx playwright install --with-deps --only-shell chromium\n", "npm run test:browser\n"} {
 		if !strings.Contains("\n"+commands.String(), "\n"+command) {
-			t.Errorf("ui does not run %q", strings.TrimSpace(command))
+			t.Errorf("no step in ui runs %q", strings.TrimSpace(command))
 		}
 	}
 	if !regexp.MustCompile(`(?m)^\[tasks\.check\]\n(?:.*\n)?depends = \[.*"ui-check".*\]$`).MatchString(mise) {
