@@ -54,7 +54,9 @@ export function SideActions({ page, need, actions, acting, review, readAgain }: 
   // The panel tells it where it needs the actions.
   const told = need === 'resume' || need === 'choose' || need === 'close';
   const unavailable = need === 'choose' ? undefined : list?.unavailable;
-  const reviews = review.offered && !reviewMovesOn(need, acting, review);
+  // Beside "Ask for changes" the panel says already why no Review can be given.
+  const hindered = need === 'merge' && review.hindered && !review.begun;
+  const reviews = review.offered && !reviewMovesOn(need, acting, review) && !hindered;
   const unread = !told && actions.status !== 'loaded';
   const nothing = shown.length === 0 && !unavailable && !reviews && !unread;
   if (need && nothing) {

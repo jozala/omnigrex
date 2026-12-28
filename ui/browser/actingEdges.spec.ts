@@ -658,6 +658,33 @@ test('who asks for changes that start at once sees what became of it, though the
   expect(await body(page), 'the focus is on nothing').toBe(false);
 });
 
+test('why no Review can be given stands once beside "Ask for changes", and a draft can still be reached', async ({
+  page,
+  events,
+}) => {
+  await shows(page, completed());
+  await page.goto('/work-items/W-3');
+  await expect.poll(events.open).toBe(1);
+  await expect(buttonOf(column(page), 'Give a Review')).toBeEnabled();
+  await shows(page, completed({ actions: [resume, close], review_unavailable: outage }));
+  await page.reload();
+  await expectHindered(buttonOf(panel(page), 'Ask for changes'), outage);
+  await expect(page.getByText(outage)).toHaveCount(1);
+  await expect(buttonOf(column(page), 'Give a Review')).toHaveCount(0);
+
+  await shows(page, completed());
+  await page.reload();
+  await expect.poll(events.open).toBe(1);
+  const review = await openReview(page);
+  await review.getByRole('textbox', { name: 'Text' }).fill('Greet them.');
+  await review.getByRole('button', { name: 'Back' }).click();
+  const list = { actions: [resume, close], review_unavailable: outage };
+  await shows(page, { ...completed(list), timeline: [...completed().timeline, ...run('checks', { from: 20 })] });
+  events.changed('W-3');
+  await expectHindered(buttonOf(panel(page), 'Ask for changes'), outage);
+  await expect(buttonOf(column(page), 'Give a Review')).toBeEnabled();
+});
+
 test('"Ask for changes" waits for the actions', async ({ page }) => {
   const letGo = await showsLate(page, completed(), 'actions');
   await page.goto('/work-items/W-3');
