@@ -234,7 +234,8 @@ test('a button keeps the focus when what it sent failed, and sends nothing twice
       ]),
     ),
   });
-  const fails = async (region: string, name: string, path: string) => {
+  // What became of a start stays when the form goes, so it stands outside of the region of the form.
+  const fails = async (region: string, name: string, path: string, told = region) => {
     const letGo = await hold(page, path);
     const section = page.getByRole('region', { name: region, exact: true });
     const button = (region ? section : page).getByRole('button', { name, exact: true });
@@ -242,12 +243,13 @@ test('a button keeps the focus when what it sent failed, and sends nothing twice
     await expect(page.getByText('Sending')).toBeVisible();
     await expect(button).toBeFocused();
     letGo();
-    await expect((region ? section : page).getByRole('alert')).toContainText('Omnigrex could not do this.');
+    const alert = (told ? section : page).getByRole('alert');
+    await expect(alert).toContainText('Omnigrex could not do this.');
     await expect(button).toBeFocused();
   };
   await page.goto('/work-items/W-5');
   await page.getByRole('combobox', { name: 'Workflow' }).selectOption('delivery');
-  await fails('Start a Workflow', 'Start', `${below}/start`);
+  await fails('Start a Workflow', 'Start', `${below}/start`, '');
   await fails('Ticket', 'Create a new Ticket', `${below}/mirror`);
   await page.getByLabel('Ticket number').fill('12');
   await fails('Ticket', 'Link this Ticket', `${below}/mirror/link`);

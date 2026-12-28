@@ -98,7 +98,9 @@ for (const [size, viewport] of Object.entries({ desktop, phone })) {
   });
 }
 
-test('the usage stands last, after the plans and the Review, and has its place in the navigation', async ({ page }) => {
+test('the usage stands after the plans and before the actions, and has its place in the navigation', async ({
+  page,
+}) => {
   await page.setViewportSize(phone);
   const at = '2026-12-25T10:00:00Z';
   await answer(page, {
@@ -122,17 +124,10 @@ test('the usage stands last, after the plans and the Review, and has its place i
     actions: { 'W-1': { actions: [], review_commit: 'a'.repeat(40) } },
   });
   await page.goto('/work-items/W-1');
-  await expect(page.getByRole('heading', { name: 'Give a Review' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Give a Review' })).toBeVisible();
   const headings = await page.getByRole('heading', { level: 2 }).allTextContents();
   const timeline = headings.indexOf('Timeline');
-  expect(headings.slice(timeline)).toEqual([
-    'Timeline',
-    'Write',
-    'Give a Review',
-    'Details',
-    'Plan revisions',
-    'Usage',
-  ]);
+  expect(headings.slice(timeline)).toEqual(['Timeline', 'Write', 'Details', 'Plan revisions', 'Usage', 'Actions']);
   await expect(page.getByRole('button', { name: 'Send answers' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(
     0,

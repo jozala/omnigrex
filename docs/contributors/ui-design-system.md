@@ -26,6 +26,7 @@ The palette of Tailwind is switched off, so a class such as `text-blue-600` does
 | `primary`, `primary-foreground` | What does something, and the text on it |
 | `ring` | The outline of what has the focus |
 | `attention`, `success`, `destructive` | What needs a person, went well, or failed |
+| `attention-surface`, `attention-border` | The surface of the panel that asks a person to act, and the lines around and in it |
 | `overlay` | What covers the page behind a dialog |
 
 Text needs a contrast of at least 4.5 to 1 in both modes.
@@ -39,7 +40,7 @@ The build contains its Latin characters in all weights, and other characters hav
 
 | Component | Use it for |
 | --- | --- |
-| `Button` | A click that does something: `outline` with a border, or `ghost` for an icon alone. `buttonVariants` gives a link the same look |
+| `Button` | A click that does something: `outline` with a border, `ghost` for an icon alone or for what matters less, or `primary` for the one usual action of a panel or a dialog, never for one of several that a person chooses from. `buttonVariants` gives a link the same look |
 | `NativeSelect` | A choice of one from a list, with the list of the browser |
 | `Sheet` | What slides in over the page, such as the menu on a phone |
 
@@ -54,6 +55,8 @@ The build contains its Latin characters in all weights, and other characters hav
 | `OutcomeMark` | How a run of a Stage went or goes: `Mark` shows words with their icon, and `outcomeLook` tells the icon and the colour of an outcome |
 | `StageStrip` | The latest steps of the work, with the current one marked: four, or two where it is narrow |
 | `Disclosure` | Contents of which only the name, and maybe the beginning, are there until a person opens them, such as the report of a Stage |
+| `Dialog` | A question or a form over the page, in the dialog of the browser, which keeps the focus and gives it back to what opened it, or to the element `#actions` when that is gone |
+| `TextField` | A field for a text of several lines with its label. With a `name`, the focus and the selection follow it when it moves to another place on the page |
 | `Notice` | What went wrong or needs a word in place of contents, with a button to try again. It lies in `ui/src/` |
 | `ExternalLink` | Every link that leaves Omnigrex, with its icon and a description for who hears the page |
 
@@ -82,9 +85,9 @@ The policy blocks inline `<style>` elements.
 
 ## The old stylesheet
 
-`ui/src/style.css` and `ui/src/starting/starting.css` style the contents of the pages that do not use the design system yet, and the forms and the texts in Markdown on those that do.
+`ui/src/style.css` and `ui/src/starting/starting.css` style the contents of the pages that do not use the design system yet, and on those that do the texts in Markdown and the forms to edit the description and to link an Issue.
 They lie in the cascade layer `old`, between the reset and the utilities of Tailwind, so a class of a component always wins over them.
 Only `theme.css` imports them: a stylesheet that a component imports itself has no layer, so its rules win over everything.
 Inside of `main` they take back the reset, which means that a component there finds the defaults of the browser, such as the margin of a paragraph.
-A page that moves to the design system takes its rules out of these files, and its outermost element gets the class `redesigned`, for which the reset stays, except in a text in Markdown and in a dialog.
+A page that moves to the design system takes its rules out of these files, and its outermost element gets the class `redesigned`, for which the reset stays, except in a text in Markdown.
 The old rules for headings and links still reach such a page, so give each heading its size and each link its colour.

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { answer, decides, expect, type Schemas } from './api';
 import { readsOf, test } from './events';
+import { openText } from './forms';
 
 // M9 slice U6 "Live activity" (UI-Q23, Q36, Q42, Q45; decisions 0039 and 0111; M9 plan section 2.3).
 // internal/scenario/configurabletarget/m9_u6_test.go covers what the stream tells, and this what the page makes of it.
@@ -241,7 +242,7 @@ test('an update leaves what a person writes, chose, and looks at', async ({ page
   const tone = page.getByRole('group', { name: 'Which tone?' });
   await tone.getByRole('button', { name: 'Warm' }).click();
   await tone.getByRole('textbox').fill('But short.');
-  await page.getByRole('textbox', { name: /polish/ }).fill('Mind the commas.');
+  await (await openText(page, 'polish')).fill('Mind the commas.');
   await comment(page).fill('I began this.');
   await comment(page).evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 7));
   const place = () => comment(page).evaluate((field) => Math.round(field.getBoundingClientRect().top));
@@ -274,7 +275,7 @@ test('an update does not go to the place of the address again', async ({ page, e
   const long = Array.from({ length: 20 }, (_, index) => said(`Remark ${index + 1}.\n\nWith a second paragraph.`));
   await showsPage(page, waits, [...long, round]);
   await page.goto('/work-items/W-3#R1');
-  await expect(page.getByRole('group', { name: 'Which tone?' })).toBeInViewport();
+  await expect(page.getByRole('article').filter({ hasText: 'Which tone?' })).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Close', exact: true })).toBeAttached();
   await page.evaluate(() => window.scrollTo(0, 0));
   await showsPage(page, { ...waits, title: 'Add a goodbye' }, [...long, round], [close]);

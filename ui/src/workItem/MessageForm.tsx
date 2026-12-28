@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { ActionResult } from '../api/client';
+import { TextField } from '../components/TextField';
+import { Button } from '../components/ui/button';
 import { Decided } from '../Decided';
 import { Words } from '../Markdown';
-import { notBlank } from '../notBlank';
 import type { Answer } from '../useLoaded';
 import { type Decision, useWrites } from '../writes';
 
@@ -18,7 +19,7 @@ export type Sending = {
 
 type Props = {
   label: string;
-  hint: string;
+  hint: ReactNode;
   sendings: Sending[];
   /** Called with what Omnigrex decided, also to refuse. `finished` is whether nothing is left to send. */
   onSent: (finished: boolean, decision: Decision) => void;
@@ -57,37 +58,24 @@ export function MessageForm({ label, hint, sendings, onSent, asked = false, chil
   }
 
   return (
-    <form className="writing" onSubmit={(event) => event.preventDefault()}>
-      <label>
-        {label}
-        <textarea
-          ref={field}
-          rows={3}
-          required
-          value={text}
-          onChange={(event) => {
-            notBlank(event);
-            setText(event.target.value);
-          }}
-        />
-      </label>
-      <p className="meaning">{hint}</p>
-      <div className="buttons">
+    <form className="grid min-w-0 gap-2.5" onSubmit={(event) => event.preventDefault()}>
+      <TextField ref={field} label={label} required value={text} onChange={setText} />
+      <div className="flex flex-wrap items-center gap-2">
         {sendings.map((candidate) => (
-          <button
+          <Button
             key={candidate.name}
-            type="button"
             disabled={!!candidate.refusal}
             aria-describedby={candidate.refusal && `${id}-${candidate.name}`}
             onClick={() => sendAs(candidate)}
           >
             Send {candidate.name}
-          </button>
+          </Button>
         ))}
         {children}
       </div>
+      <p className="text-sm text-muted-foreground wrap-anywhere">{hint}</p>
       {refused.map(({ name, refusal = '' }) => (
-        <p key={name} id={`${id}-${name}`} className="meaning">
+        <p key={name} id={`${id}-${name}`} className="text-sm text-muted-foreground wrap-anywhere">
           No {name} now: <Words text={refusal} />
         </p>
       ))}
