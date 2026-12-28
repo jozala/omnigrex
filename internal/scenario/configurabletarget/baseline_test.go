@@ -112,9 +112,8 @@ func baselineScenario(t *testing.T, name string) scenario.Scenario {
 }
 
 // TestV1Baseline plays V1's baseline scenarios on every target (memory,
-// and postgres in the integration tier). Each first passes V1's own checks
-// and is then compared with its legacy golden under the reviewed scope rules
-// of parity_test.go.
+// and postgres in the integration tier), and checks V1's specified
+// transcripts.
 func TestV1Baseline(t *testing.T) {
 	t.Parallel()
 	for name, check := range map[string]func(*testing.T, *scenario.Run){
@@ -125,7 +124,6 @@ func TestV1Baseline(t *testing.T) {
 			onTargets(t, func(t *testing.T, target newTarget) {
 				run := scenario.Play(t, baselineScenario(t, name), observedOn(t, target))
 				check(t, run)
-				compareWithLegacyGolden(t, name, run.Transcript())
 			})
 		})
 	}

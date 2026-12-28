@@ -355,27 +355,19 @@ func waitingOnAnOpenProposal(t *testing.T, run *scenario.Run, maintainer fakegit
 // Developer App opened from omnigrex/w-1 with the Work Item's marker
 // before it is scoped, so its prompt and open_pr agree. The continuation of
 // development, which opened Pull Request #2 and waited, does not say that
-// the Work Item has no open Change Proposal.
+// the Work Item has no open Change Proposal, and never names the open Pull
+// Request as closed (J5).
 func TestAContinuationWithoutAnAssociationWorksOnTheOpenChangeProposal(t *testing.T) {
 	t.Parallel()
 	onReadableTargets(t, func(t *testing.T, target readableTarget) {
 		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
-		if continuation := waitingOnAnOpenProposal(t, run, maintainer, issue, read); strings.Contains(continuation, "no open Change Proposal") {
-			t.Errorf("continuation prompt = %q, want it not to deny the open Pull Request #2", continuation)
+		continuation := waitingOnAnOpenProposal(t, run, maintainer, issue, read)
+		for _, wrong := range []string{"no open Change Proposal", "Pull Request #2 from it was closed"} {
+			if strings.Contains(continuation, wrong) {
+				t.Errorf("continuation prompt = %q, want it not to say %q of the open Pull Request #2", continuation, wrong)
+			}
 		}
-	})
-}
-
-// J5 (pin, E5j): a Turn's prompt never names an open Pull Request of the
-// branch as closed. Pins against dropping the open state from the filter of
-// the closed Pull Requests.
-func TestAnOpenPullRequestIsNeverNamedClosed(t *testing.T) {
-	t.Parallel()
-	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
-		if continuation := waitingOnAnOpenProposal(t, run, maintainer, issue, read); strings.Contains(continuation, "Pull Request #2 from it was closed") {
-			t.Errorf("continuation prompt = %q, want the open Pull Request #2 never named as closed", continuation)
-		}
+		wantGolden(t, "adopted-continuation", continuation)
 	})
 }
 

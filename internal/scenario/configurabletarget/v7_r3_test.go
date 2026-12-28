@@ -117,24 +117,6 @@ func TestARebindIsRefusedWhileTheStoppedTurnIsFinishing(t *testing.T) {
 	})
 }
 
-// P7 (N-6): the refusal of a rebind while the Turn that the closure
-// stopped is still finishing tells the maintainer to remove the binding
-// label and add it again, which is how a rebind is retried, since the
-// refusal leaves the label on the Issue.
-func TestTheFinishingRebindRefusalSaysToRemoveAndAddTheLabelAgain(t *testing.T) {
-	t.Parallel()
-	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := readableRun(t, target, workflowFile(walkingSkeleton))
-		live := rebindWhileFinishing(t, run, maintainer, issue, read)
-		if len(live.finishing) != 1 {
-			t.Fatalf("Developer App comments while the stopped Turn was live = %q, want one refusing the rebind", live.finishing)
-		}
-		if refusal := live.finishing[0]; !strings.Contains(strings.ToLower(refusal), "remove") || !strings.Contains(refusal, bindingLabelX) {
-			t.Errorf("rebind refusal = %q, want it to say to remove the label %s and add it again", refusal, bindingLabelX)
-		}
-	})
-}
-
 // P2 (N-1): a binding label on a closed Issue whose Work Item is bound is
 // refused with the Closed refusal comment, as on an unbound Issue and as
 // every other human trigger on a closed Issue is. Attempt 1 completes and

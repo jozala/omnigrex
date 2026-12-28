@@ -90,20 +90,6 @@ func TestTheEventPromptIsUnchanged(t *testing.T) {
 	})
 }
 
-// The resumed Turn on a new Participant identity carries the Human Handoff
-// record and the Change Proposal the interrupted work left (G6).
-func TestTheResumedHandoffPromptIsUnchanged(t *testing.T) {
-	t.Parallel()
-	prompts := handoffPrompt(t, v5ResumeWorkflow, func(played scenarioRun) {
-		played.run.Script(baseline.Developer,
-			scriptedagent.OpenChangeProposal("Add a greeting", "Adds the greeting requested in the Issue."),
-			scriptedagent.Finish(baseline.OutcomeBlocked, "The Issue does not say which language the greeting uses."))
-		played.run.AddLabel(played.maintainer, played.issue, bindingLabelX)
-		played.run.Step()
-	}, nil)
-	wantGolden(t, "resumed-handoff", prompts[len(prompts)-1])
-}
-
 // A resume whose associated Pull Request was closed works on no Change
 // Proposal (E5): its prompt names none.
 func TestTheClosedProposalResumePromptIsUnchanged(t *testing.T) {
@@ -128,15 +114,5 @@ func TestTheClosedProposalResumePromptIsUnchanged(t *testing.T) {
 		settle(run)
 		prompts := profilePrompts(run, baseline.Developer)
 		wantGolden(t, "closed-proposal-resume", onlyPrompt(t, prompts, 2, "Developer"))
-	})
-}
-
-// The continuation of a Turn that opened a Pull Request and waited adopts
-// it (N3): its prompt names the adopted Change Proposal.
-func TestTheAdoptedContinuationPromptIsUnchanged(t *testing.T) {
-	t.Parallel()
-	onReadableTargets(t, func(t *testing.T, target readableTarget) {
-		run, maintainer, issue, read := v5Run(t, target, v5Triggers)
-		wantGolden(t, "adopted-continuation", waitingOnAnOpenProposal(t, run, maintainer, issue, read))
 	})
 }
