@@ -192,7 +192,7 @@ func (f *piWorkflowFixture) pollCI(t *testing.T) {
 // coordinator's result route, oldest first.
 func (f *piWorkflowFixture) coordinatorTurnsInOrder(t *testing.T) []piGateTurn {
 	t.Helper()
-	rows, err := f.pool(t).Query(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 ORDER BY accepted_at, agent_turn_id`, string(coordinator.ResultRoute))
+	rows, err := f.queries.Query(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 ORDER BY accepted_at, agent_turn_id`, string(coordinator.ResultRoute))
 	if err != nil {
 		t.Fatalf("read the coordinator's Turn requests: %v", err)
 	}
@@ -356,7 +356,7 @@ func (f *piWorkflowFixture) bindFirstStage(t *testing.T, want role.ID) piGateTur
 	f.postBinding(t, f.issue.ID, f.issue.Number)
 	var turnID string
 	var intent json.RawMessage
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1`, string(coordinator.ResultRoute)).Scan(&turnID, &intent); err != nil {
+	if err := f.queries.QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1`, string(coordinator.ResultRoute)).Scan(&turnID, &intent); err != nil {
 		t.Fatalf("read the coordinator's %s Turn request: %v", want, err)
 	}
 	requested, err := coordinator.DecodeTurn(intent)
@@ -398,7 +398,7 @@ func (f *piWorkflowFixture) postBinding(t *testing.T, issueID, issueNumber int64
 		t.Fatalf("webhook Processor: %t %v", processed, err)
 	}
 	var status string
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT status FROM webhook_deliveries WHERE delivery_id=$1`, delivery).Scan(&status); err != nil || status != "PROCESSED" {
+	if err := f.queries.QueryRow(f.ctx, `SELECT status FROM webhook_deliveries WHERE delivery_id=$1`, delivery).Scan(&status); err != nil || status != "PROCESSED" {
 		t.Fatalf("binding delivery = %s, %v; want PROCESSED by the configurable coordinator", status, err)
 	}
 }
@@ -426,7 +426,7 @@ func (f *piWorkflowFixture) chained(t *testing.T) piGateTurn {
 	}
 	var turnID string
 	var intent json.RawMessage
-	if err := f.pool(t).QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 AND agent_turn_id<>$2`,
+	if err := f.queries.QueryRow(f.ctx, `SELECT agent_turn_id, intent FROM agent_turn_requests WHERE route=$1 AND agent_turn_id<>$2`,
 		string(coordinator.ResultRoute), f.developer.turnID).Scan(&turnID, &intent); err != nil {
 		t.Fatalf("read the coordinator's Reviewer Turn request: %v", err)
 	}

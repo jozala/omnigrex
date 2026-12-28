@@ -211,8 +211,7 @@ description = "Run the same release gates plus nested-container qualification on
 run = '''
 mise run test-microsandbox-integration
 mise run test-pi-microsandbox-integration
-OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap)$' mise run test-pi-microsandbox-workflow
-mise run test-pi-microsandbox-recovery
+OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' mise run test-pi-microsandbox-workflow
 OMNIGREX_PI_UPGRADE_MODE=bundle mise run test-pi-microsandbox-upgrade
 OMNIGREX_PI_BACKEND=microsandbox sh scripts/test-pi-bundle-requalification.sh
 mise run test-pi-microsandbox-deployment
