@@ -767,6 +767,11 @@ func (stage Stage) OutcomesVerifyHead() bool {
 // github_merge Stage (M7-Q26).
 func (stage Stage) UsesApprovedHead() bool { return stageKinds[stage.kind].usesApprovedHead }
 
+// WaitsForChecks reports an evaluated Stage that waits for the checks of the
+// Code Host, such as a github_checks Stage, and unlike one that merges or
+// publishes.
+func (stage Stage) WaitsForChecks() bool { return stageKinds[stage.kind].waitsForChecks }
+
 // The Omnigrex-held plans that a Stage may publish (M7-Q43, Q54).
 const (
 	// DocumentPlan is the Work Item's own latest plan revision.

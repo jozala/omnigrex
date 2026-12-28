@@ -217,6 +217,7 @@ func init() {
 		},
 		AgentEventsOnly: OnDefaultBranch,
 		Evaluated:       true,
+		WaitsForChecks:  true,
 		Deadline:        Deadline,
 		Configure: func(members map[string]any) (any, error) {
 			settings := ChecksSettings{OnDefaultBranch: members["on"] == ChecksOnDefaultBranch}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/coordinator/definition"
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 )
 
@@ -60,6 +61,9 @@ type OverviewItem struct {
 	State                                  WorkItemState
 	// ActiveStage is the Stage that is active, or else the first queued one.
 	ActiveStage string
+	// StageWaits is what the active Stage waits for, or nil when it waits for nothing
+	// of that kind, such as while an agent works.
+	StageWaits *StageWaits
 	// ChangeProposal is the name of the Change Proposal, and
 	// ChangeProposalURL the link to it, as the provider gives both.
 	ChangeProposal, ChangeProposalURL string
@@ -75,6 +79,26 @@ type OverviewItem struct {
 	// Usage is what all its Turns used, or nil when none reported any.
 	Usage *Usage
 }
+
+// StageWaits is what the active Stage of a running Work Item waits for, which nobody
+// has to do anything about, and when that Stage started, or zero when that was not
+// recorded.
+type StageWaits struct {
+	For   StageWaitsFor
+	Since time.Time
+}
+
+// StageWaitsFor is what a Stage waits for.
+type StageWaitsFor string
+
+const (
+	// WaitsForChecks waits for the checks of the Code Host.
+	WaitsForChecks StageWaitsFor = "checks"
+	// WaitsForFreeAgent has its Turn queued until an agent takes it. A Turn that
+	// Omnigrex did not request yet, such as one held back until its next try, is not
+	// queued.
+	WaitsForFreeAgent StageWaitsFor = "free_agent"
+)
 
 // Overview returns the Work Items of all repositories that filter leaves, the
 // newest first, from what Omnigrex recorded alone.
@@ -94,13 +118,59 @@ func (coordinator *Coordinator) Overview(ctx context.Context, filter OverviewFil
 	if err != nil {
 		return nil, err
 	}
+	waits, err := coordinator.stageWaits(ctx, listed)
+	if err != nil {
+		return nil, err
+	}
 	overview := make([]OverviewItem, 0, len(listed))
 	for _, item := range listed {
-		if row := coordinator.overviewItem(standing, item, used[item.Number]); filter.State == "" || row.State == filter.State {
+		row := coordinator.overviewItem(standing, item, used[item.Number])
+		row.StageWaits = waits[item.Number]
+		if filter.State == "" || row.State == filter.State {
 			overview = append(overview, row)
 		}
 	}
 	return overview, nil
+}
+
+// stageWaits is what the active Stages of items wait for, by the numbers of their Work
+// Items. However many items there are, it reads the queue of the Turns once, and each
+// Definition with a Stage that its provider evaluates once.
+func (coordinator *Coordinator) stageWaits(ctx context.Context, items []repository.ListedWorkItem) (map[int64]*StageWaits, error) {
+	var requests []string
+	definitions := map[string]definition.Definition{}
+	for _, item := range items {
+		// The Turn of a Stage that waits for a person ended.
+		if item.TurnRequest != "" && !item.WaitsForInput {
+			requests = append(requests, item.TurnRequest)
+		}
+		if _, read := definitions[item.EvaluatedIn]; item.EvaluatedIn == "" || read {
+			continue
+		}
+		restored, err := coordinator.restore(ctx, item.EvaluatedIn)
+		if err != nil {
+			// The rest is worth reading without it.
+			coordinator.config.Logger.WarnContext(ctx, "Omnigrex does not tell what a Stage waits for", "definition", item.EvaluatedIn, "error", err)
+		}
+		definitions[item.EvaluatedIn] = restored
+	}
+	var queued map[string]bool
+	if len(requests) != 0 {
+		var err error
+		if queued, err = coordinator.config.Turns.Queued(ctx, requests); err != nil {
+			return nil, fmt.Errorf("read which Turns wait for a free agent: %w", err)
+		}
+	}
+	waits := map[int64]*StageWaits{}
+	for _, item := range items {
+		// A Definition that could not be read has no Stages.
+		if stage, found := definitions[item.EvaluatedIn].Stage(item.ActiveStage); found && stage.WaitsForChecks() {
+			waits[item.Number] = &StageWaits{For: WaitsForChecks, Since: item.StageStarted}
+		} else if queued[item.TurnRequest] {
+			waits[item.Number] = &StageWaits{For: WaitsForFreeAgent, Since: item.StageStarted}
+		}
+	}
+	return waits, nil
 }
 
 // overviewItem is item, which stands as standing and used what used says, as the

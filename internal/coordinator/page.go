@@ -147,6 +147,10 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, err
 	}
+	waits, err := coordinator.stageWaits(ctx, []repository.ListedWorkItem{listed})
+	if err != nil {
+		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
+	}
 	mirror, failures, err := coordinator.mirroringOf(ctx, item)
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the mirroring of %s: %w", reference, err)
@@ -159,6 +163,7 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 		coordinator.config.Logger.WarnContext(ctx, "the page of a Work Item does not tell what human input is refused", "work_item", item.ID, "error", err)
 	}
 	overview := coordinator.overviewItem(repository.StandingOf(item), listed, used[item.Number])
+	overview.StageWaits = waits[item.Number]
 	afterMerge := AfterMerge("")
 	if overview.State == StateCompleted && coordinator.changeProposalOpen(listed) {
 		switch restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition); {
