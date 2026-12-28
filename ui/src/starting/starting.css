@@ -7,14 +7,6 @@ section > button {
   min-height: 2.75rem;
 }
 
-.page-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem var(--space);
-}
-
 main > .writing {
   width: 100%;
   max-width: 60rem;

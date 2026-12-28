@@ -27,7 +27,7 @@ Omnigrex runs the Workflows that a repository defines.
 
 - **Work Items.** Omnigrex owns each [Work Item](../CONTEXT.md#work), with its title, description, and [conversation](reference/work-item-conversation.md), and agents read these and not the Issue on GitHub.
   It needs no Issue; it may have one Linked Issue, which [mirrors it](reference/work-item-conversation.md#mirroring-to-the-linked-issue).
-- **Where people act.** People create, start, and steer Work Items in the [Omnigrex UI](users/omnigrex-ui.md), whose inbox lists those that need a person.
+- **Where people act.** People create, start, and steer Work Items in the [Omnigrex UI](users/omnigrex-ui.md), whose Home page shows those that need a person first.
   Where [GitHub collaboration](operators/github-collaboration.md) is on, they can do most of it on a GitHub Issue as well.
   GitHub stays the Code Host: the code, the Pull Requests, the checks, and the merges are there.
   An operator [chooses](operators/omnigrex-ui.md#choose-how-people-work) which of the two ways an installation offers; the UI is off until it is turned on.

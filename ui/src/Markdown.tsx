@@ -113,7 +113,10 @@ export const Markdown = memo(function Markdown({ text, file = false }: Props) {
 
 const words: Components = { img: ({ alt }) => alt };
 
-/** The words of a Markdown text, with those of its images, and without its signs and its form. */
+/**
+ * The words of a Markdown text, with those of its images, and without its signs and its form. It parses the text again
+ * only when that changes, and not whenever the time beside it goes on.
+ */
 export const Words = memo(function Words({ text }: { text: string }) {
   return (
     <ReactMarkdown remarkPlugins={[remarkGfm]} components={words} allowedElements={['img']} unwrapDisallowed>

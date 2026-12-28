@@ -150,11 +150,13 @@ export function latestOf(entries: TimelineEntry[], attempts: AttemptItems[]): st
     : keysOf(entries).at(-1);
 }
 
-/** The question round that a Work Item waits with, if it is open, and whether somebody answered the latest one. */
+/** The question round that a Work Item waits with, if one is open, or else whether somebody answered the latest one. */
 export function roundOf(timeline: TimelineEntry[]): { open?: TimelineEntry; answered: boolean } {
   const latest = timeline.findLast(({ kind }) => kind === 'question_round');
+  const open = timeline.find(({ open }) => open);
   return {
-    open: timeline.find(({ open }) => open),
-    answered: !!latest && timeline.some(({ kind, target }) => kind === 'answer' && target === latest.reference),
+    open,
+    answered:
+      !open && !!latest && timeline.some(({ kind, target }) => kind === 'answer' && target === latest.reference),
   };
 }

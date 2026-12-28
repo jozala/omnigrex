@@ -142,7 +142,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         if (viewport === phone) {
           await openMenu(page);
         }
-        for (const name of ['Home', 'Inbox', 'Usage', 'New Work Item']) {
+        for (const name of ['Home', 'Usage', 'New Work Item']) {
           await expect(navigation(page).getByRole('link', { name }), `${name} on ${path}`).toBeVisible();
         }
         const { loaded, used } = await fontsOf(page);
@@ -152,8 +152,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       for (const { path, shown } of [
         { path: '/', shown: names.title },
-        { path: '/?state=dormant', shown: 'No Work Item matches these filters' },
-        { path: '/inbox', shown: farewell.title },
+        { path: '/', shown: farewell.title },
+        { path: '/?state=dormant', shown: 'No Work Item is dormant.' },
         ...pages.map(({ page, shown }) => ({ path: `/work-items/${page.work_item.reference}`, shown })),
         { path: '/work-items/W-2?plan=P1', shown: 'the guide' },
         { path: '/work-items/new', shown: 'Create Work Item' },
@@ -209,7 +209,6 @@ test('a link that leaves Omnigrex says so with one icon and in words, and no oth
   const icons = new Set<string | undefined>();
   for (const { path, leaving } of [
     { path: '/', leaving: ['/pull/7'] },
-    { path: '/inbox', leaving: ['/pull/7', '/guide', '/sketch.png'] },
     { path: '/work-items/W-1', leaving: ['/guide', '/sketch.png', '/tickets/12'] },
     { path: '/work-items/W-3', leaving: ['/issues/5#comment-1'] },
     { path: '/work-items/W-4', leaving: ['/pull/7', '/guide', '/sketch.png'] },

@@ -8,7 +8,7 @@ You do both on the page of the Work Item, or through its Linked Issue with the t
 ## Answer a question
 
 An agent publishes its questions together, as a round with a name such as `R7`, and then waits.
-The Work Item is **Waiting for input**, and the inbox lists it.
+The Work Item is **Waiting for input**, and Home lists it under **Needs you**.
 
 Follow **Answer R7** at the top of the page.
 Each question takes an option, words of your own, or both.

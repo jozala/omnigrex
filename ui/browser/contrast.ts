@@ -1,6 +1,9 @@
 import type { Page } from '@playwright/test';
 
-/** The contrast of each text that page shows in the elements that selector finds, as WCAG defines it, and whether the page is light. */
+/**
+ * The contrast of each text that page shows in the elements of selector with what is behind it, as WCAG defines it, the
+ * luminance of what is behind it, and whether the page is light.
+ */
 export const contrasts = (page: Page, selector: string) =>
   page.evaluate((selector) => {
     const canvas = document.createElement('canvas');
@@ -38,7 +41,11 @@ export const contrasts = (page: Page, selector: string) =>
       const behind = luminance();
       paint(getComputedStyle(element).color, opacity);
       const text = luminance();
-      return { contrast: (Math.max(text, behind) + 0.05) / (Math.min(text, behind) + 0.05), light: behind > text };
+      return {
+        contrast: (Math.max(text, behind) + 0.05) / (Math.min(text, behind) + 0.05),
+        behind,
+        light: behind > text,
+      };
     };
     const texts = [...document.querySelectorAll(selector)]
       .filter((element) => element.checkVisibility())
@@ -50,6 +57,9 @@ export const contrasts = (page: Page, selector: string) =>
           .join(''),
       }))
       .filter(({ text }) => text !== '')
-      .map(({ element, text }) => ({ text, contrast: measure(element).contrast }));
+      .map(({ element, text }) => {
+        const { contrast, behind } = measure(element);
+        return { text, contrast, behind };
+      });
     return { texts, light: measure(document.body).light };
   }, selector);

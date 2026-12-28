@@ -40,7 +40,7 @@ async function click(control: Locator): Promise<void> {
 /** Opens the form as a person does. */
 async function openForm(page: Page): Promise<void> {
   await page.goto('/');
-  await click(page.getByRole('main').getByRole('link', { name: 'New Work Item' }));
+  await click(page.getByRole('link', { name: 'New Work Item', exact: true }));
   await expect(page).toHaveURL('/work-items/new');
 }
 

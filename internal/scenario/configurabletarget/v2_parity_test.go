@@ -10,11 +10,8 @@ package configurabletarget_test
 // legacy omnigrex:developing and omnigrex:reviewing labels on the Issue.
 //
 // The legacy flow waits for CI between development and review, and V2's
-// Workflow does not, so V2's transcript keeps its own specification here,
-// while review-approve's comparison with its legacy golden moved to V4,
-// whose CI gate reproduces the legacy ordering exactly
-// (v4_parity_test.go, V4 carry-over 4): V2's scope rules for the CI gate's
-// label and ordering are gone.
+// Workflow does not. V4's transcript of review-approve, with the CI gate, is
+// in v4_parity_test.go.
 
 import (
 	"slices"
@@ -49,11 +46,11 @@ check runs:
   commit-1 "ci" completed success
 `
 
-// v2Scoped is scoped with the order of Omnigrex label changes canonical
+// v2Scoped is transcript normalized, with the order of Omnigrex label changes canonical
 // within each run of consecutive label changes (DIVERGENCES entry 6).
-func v2Scoped(t *testing.T, side string, transcript []byte, rules []scopeRule) []byte {
+func v2Scoped(t *testing.T, transcript []byte) []byte {
 	t.Helper()
-	parts := parseTranscript(t, scoped(t, side, transcript, rules))
+	parts := normalizedParts(t, transcript)
 	for start := 0; start < len(parts.mutations); {
 		end := start
 		for end < len(parts.mutations) && isOmnigrexLabelChange(parts.mutations[end]) {

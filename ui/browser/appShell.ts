@@ -23,7 +23,7 @@ export async function openMenu(page: Page): Promise<void> {
 
 /**
  * Checks that Home says that count Work Items wait, or no number when none does. That is what a screen reader finds in the
- * navigation from Home up to the next page there, which is the inbox.
+ * navigation from Home up to the next page there.
  */
 export async function expectWaiting(page: Page, count: number, options?: { timeout: number }): Promise<void> {
   await expect(navigation(page).getByRole('link', { name: 'Home' })).toBeVisible();
@@ -31,7 +31,7 @@ export async function expectWaiting(page: Page, count: number, options?: { timeo
   const words = new RegExp(`\\b${count}\\b.*(wait|need)|(wait|need).*\\b${count}\\b`, 'i');
   await expect
     .poll(
-      async () => (await navigation(page).ariaSnapshot()).match(/link "Home.*?(?=link "Inbox)/s)?.[0] ?? '',
+      async () => (await navigation(page).ariaSnapshot()).match(/link "Home.*?(?=link "Usage)/s)?.[0] ?? '',
       options,
     )
     .toMatch(count === 0 ? /^link "Home\D*$/ : words);

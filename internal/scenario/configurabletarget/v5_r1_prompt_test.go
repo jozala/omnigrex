@@ -153,6 +153,7 @@ func TestTheResumedTurnsPromptCarriesTheHandoffRecord(t *testing.T) {
 			t.Errorf("resumed Turn's prompt:\n%s\nwant it to carry %q of the Human Handoff record", resumed, want)
 		}
 	}
+	wantGolden(t, "resumed-handoff", resumed)
 }
 
 // injectedInstruction is a line of diagnostic text that reads as an

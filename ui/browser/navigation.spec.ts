@@ -24,7 +24,7 @@ const planned: Schemas['WorkItemPage'] = {
 test('each page has its title, and a plan leads back to its Work Item', async ({ page }) => {
   await answer(page, { pages: [planned], plans: { P1: '# Colours' } });
   await page.goto('/');
-  await expect(page).toHaveTitle('Work Items - Omnigrex');
+  await expect(page).toHaveTitle('Home - Omnigrex');
   await page.goto('/work-items/W-1');
   await expect(page).toHaveTitle('W-1 Add a logo - Omnigrex');
 
@@ -103,7 +103,7 @@ test.describe('on a phone held sideways', () => {
     await page.goto('/');
     await expect(navigation(page)).toBeVisible();
     const links = page.getByRole('banner').getByRole('link');
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(4);
     const heights = await links.evaluateAll((all) => all.map((link) => link.getBoundingClientRect().height));
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
   });

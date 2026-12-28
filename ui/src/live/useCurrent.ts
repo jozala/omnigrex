@@ -41,14 +41,20 @@ export function useCurrent<Data>(
     return () => {
       leave();
       pacer.stop();
+      stream.read(pacer, true);
     };
   }, [pacer, of]);
 
   // It can change while a read is on its way, and what counts is what the page is about when that ends.
-  const asideNow = useRef(aside);
+  const missable = aside || load === undefined;
+  const asideNow = useRef(missable);
   useEffect(() => {
-    asideNow.current = aside;
-  }, [aside]);
+    asideNow.current = missable;
+    if (missable) {
+      // The page does not miss what it does not show, also when the last read of it failed.
+      stream.read(pacer, true);
+    }
+  }, [missable, pacer]);
 
   const loadPaced =
     load &&
@@ -68,7 +74,7 @@ export function useCurrent<Data>(
             pacer.settled();
           }
           if (!asideNow.current) {
-            stream.read(answered);
+            stream.read(pacer, answered);
           }
         }
       }

@@ -206,7 +206,7 @@ const pageOf = (workItem: Schemas['WorkItem'], rest: Partial<Schemas['WorkItemPa
   ...rest,
 });
 
-test('the overview leads to the page of a Work Item', async ({ page }) => {
+test('Home leads to the page of a Work Item', async ({ page }) => {
   await answer(page, { workItems: [farewell], pages: [pageOf(farewell, { description: 'Say goodbye.' })] });
   await page.goto('/');
 
@@ -217,6 +217,18 @@ test('the overview leads to the page of a Work Item', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Add a farewell' })).toBeVisible();
   await expect(page.getByText('Say goodbye.')).toBeVisible();
 });
+
+for (const { outcome, name } of [
+  { outcome: 'passed', name: 'Passed' },
+  { outcome: 'failed', name: 'Failed' },
+  { outcome: 'timed_out', name: 'Timed out' },
+] as const) {
+  test(`a last CI that ${name.toLowerCase()} has its name`, async ({ page }) => {
+    await answer(page, { pages: [pageOf({ ...farewell, ci_outcome: outcome }, {})] });
+    await page.goto('/work-items/W-3');
+    await expect(page.getByRole('definition').filter({ hasText: new RegExp(`^${name}$`) })).toBeVisible();
+  });
+}
 
 test('timeline-merges-conversation-and-state', async ({ page }) => {
   const timeline = told.map(({ entry }) => entry);

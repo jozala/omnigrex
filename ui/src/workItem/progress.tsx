@@ -2,8 +2,8 @@ import type { ReactNode } from 'react';
 import type { TimelineEntry, WorkItem } from '../api/client';
 import { type Look, outcomeLook } from '../components/OutcomeMark';
 import type { Step } from '../components/StageStrip';
-import { looks } from '../components/StateMark';
-import { elapsed } from '../overview/elapsed';
+import { lookOf } from '../components/StateMark';
+import { elapsed } from '../elapsed';
 import { Since } from './At';
 import { currentOf, isActive, outcomeOf, type Run, roundOf } from './runs';
 
@@ -40,20 +40,21 @@ export function activeStep(workItem: WorkItem, timeline: TimelineEntry[], runs: 
   };
 }
 
-function goingOn({ state, stage_waits }: WorkItem, timeline: TimelineEntry[]): Partial<Progress> & { look: Look } {
-  if (state === 'waiting_for_input') {
-    const { open, answered } = roundOf(timeline);
-    return answered && !open
-      ? { look: looks.running, words: 'goes on with the answer' }
+function goingOn(workItem: WorkItem, timeline: TimelineEntry[]): Partial<Progress> & { look: Look } {
+  const { open, answered } = roundOf(timeline);
+  const look = lookOf(workItem);
+  if (workItem.state === 'waiting_for_input') {
+    return answered
+      ? { look, words: 'goes on with the answer' }
       : // How long the Stage runs is not how long it waits for the person.
-        { look: looks.waiting_for_input, words: open ? 'waits for you' : 'waits for an answer', duration: undefined };
+        { look, words: open ? 'waits for you' : 'waits for an answer', duration: undefined };
   }
-  switch (stage_waits?.for) {
+  switch (workItem.stage_waits?.for) {
     case 'checks':
-      return { look: looks.running, words: 'waits for CI' };
+      return { look, words: 'waits for CI' };
     case 'free_agent':
-      return { look: { ...looks.running, colour: 'text-muted-foreground' }, words: 'waits for a free agent' };
+      return { look, words: 'waits for a free agent' };
     default:
-      return { look: looks.running, words: 'running' };
+      return { look, words: 'running' };
   }
 }

@@ -1,5 +1,5 @@
+import { elapsed } from '../elapsed';
 import { useNow } from '../facts';
-import { elapsed } from '../overview/elapsed';
 
 /** When something happened, in the time zone and the language of the person. */
 export function At({ time }: { time: string }) {

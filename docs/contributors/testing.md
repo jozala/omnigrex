@@ -40,7 +40,7 @@ Put here what one page does, such as a refusal, an empty list, or a text that is
 
 ### The program behind the pages
 
-The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty overview to a merged Change Proposal.
+The suite in `ui/program/` uses the built UI over Omnigrex itself, from an empty Home page to a merged Change Proposal.
 Its configuration, `ui/playwright.program.config.ts`, starts the Go test `TestServesTheUIToABrowser` of `internal/scenario/configurabletarget`, which serves the UI over a fake Code Host and scripted agents at `127.0.0.1:4197`.
 That test has the build tag `browser`, so `go test ./...` leaves it out.
 Put here only what a person does across several pages, because a run takes longer and its failures say less.
@@ -98,7 +98,7 @@ Golden transcripts live in each scenario package's `testdata/baseline/`; after r
 
 ## Investigate test duration
 
-The PR `check` job captures the host-side unit, general Docker integration, and Pi protocol test commands with `go test -json -count=1`.
+The PR `docker-check` job captures the database, container, and Pi protocol test commands with `go test -json -count=1`.
 It preserves readable test progress and test failures, publishes a job summary, and uploads the `check-test-timings` artifact for seven days, including available evidence after failure.
 The two `postgres-scenarios` jobs do the same for the scenarios, in the `scenario-test-timings-first` and `scenario-test-timings-rest` artifacts.
 An interrupted or unstarted command is reported as incomplete, not as zero time.
@@ -157,6 +157,9 @@ On that host, obtain the group with `stat -c '%g' /dev/kvm`.
 From macOS, use an existing authorized remote `DOCKER_HOST=ssh://USER@HOST` and that host's numeric KVM group.
 Most source gates transfer fixtures over stdin rather than mounting client-side files.
 Image-only deployment smoke must run on the daemon host because Compose secrets are host files.
+The Microsandbox gate runs its test groups side by side.
+The memory limits of their containers add up to more than 16 GB, but in CI they left 11 GB of a 16 GB machine free.
+On a smaller host, `MISE_JOBS=1 mise run test-microsandbox` runs them one after another.
 
 | Focus | Docker task | Microsandbox task |
 | --- | --- | --- |
@@ -199,7 +202,11 @@ Never substitute real credentials into ordinary fixture gates.
 
 CI runs `docker-check`, `postgres-scenarios`, `development-qualification`, and the required Linux/amd64 KVM `microsandbox` job independently.
 Pull Requests reuse the Go packages and the `agentd` that `main` compiled, while runs on `main` build everything from scratch ([decision 0123](../decisions/0123-let-only-pull-requests-reuse-what-main-compiled.md)).
-`docker-check` also runs the checks and the browser suite of the UI.
+The unit tests run once, in the development image of `development-qualification` ([decision 0124](../decisions/0124-run-the-unit-tests-once-in-the-development-image.md)).
+A test that skips there, for example because a tool is missing or too old, must also run by name in `docker-check`.
+`docker-check` runs four groups side by side: Go checks, the checks and the browser suite of the UI, the database tests, and the tests that start containers.
+The last group runs one command after another, because Omnigrex recovers every Runtime Process on its Docker host.
+A new store test that starts a Runtime Process belongs in `STORE_CONTAINER_TESTS` in `ci.yaml`.
 The stable `check` job preserves the required branch-protection context and gates publication on every qualification.
 It succeeds only when all four pass, except as described next.
 A Pull Request that changes only documentation or website sources skips those four jobs; see [decision 0105](../decisions/0105-skip-code-qualification-for-documentation-and-website-pull-requests.md).

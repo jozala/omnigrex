@@ -83,7 +83,7 @@ With `close_on_merge: false` the Work Item and its Issue stay open, but no Workf
 While its Attempt is active, an action, a Review, a label, or a push still starts a Stage that runs no agent and needs no open Change Proposal: a `repository_publish` Stage publishes the plan, and a `github_merge` Stage takes the merge in and runs the actions of `merged`.
 It starts no agent, whose Turn would only move the work to Human Handoff, and no `github_checks` Stage on the Change Proposal; the reason says that the Change Proposal was merged, on the Issue once per Attempt for the pushes and once for the reviews.
 For an agent Stage that used up its budget, the Stage that [starts in its place](workflow-triggers.md#routing-an-exhausted-budget) decides.
-A question that is still open then needs no answer, although the Attempt still counts as waiting for one, and the Work Item stays in the inbox until a person closes it.
+A question that is still open then needs no answer, although the Attempt still counts as waiting for one, and the Work Item stays in the [inbox](omnigrex-ui.md#needs-you-the-inbox) until a person closes it.
 An outcome of the active Attempt still starts the Stages that its events trigger.
 
 The Change Proposal's body names its Work Item as `W-<n>`.

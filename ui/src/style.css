@@ -1,8 +1,9 @@
 /*
  * The old stylesheet, for the contents of the pages alone (docs/contributors/ui-design-system.md). It was written for
- * elements as the browser shows them, so it takes back the reset of Tailwind there, except for icons.
+ * elements as the browser shows them, so it takes back the reset of Tailwind there, except for icons and for a page that
+ * has the design system, whose box has the class "redesigned".
  */
-:where(main, main *):where(:not(svg, svg *)) {
+:where(main, main *):where(:not(svg, svg *, .redesigned, .redesigned *)) {
   all: revert;
 }
 
@@ -64,20 +65,6 @@ main {
   padding: calc(1.5 * var(--space)) var(--space);
 }
 
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space);
-}
-
-.filters label {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 12rem;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
 :where(main) :is(select, button) {
   min-height: 2.5rem;
   padding: 0 0.75rem;
@@ -114,16 +101,6 @@ main {
 .check input {
   width: 1.25rem;
   height: 1.25rem;
-}
-
-.notice {
-  display: grid;
-  gap: 0.75rem;
-  justify-items: start;
-  padding: calc(1.5 * var(--space));
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  background: var(--surface);
 }
 
 /* The words of a long name or of a wide font can need more than the page has. Then the table scrolls, and not the page. */
@@ -168,14 +145,8 @@ main {
   white-space: nowrap;
 }
 
-.state,
 time {
   white-space: nowrap;
-}
-
-/* The table has nine columns, which need every break between words in a wide font. */
-.work-items :is(.state, time) {
-  white-space: normal;
 }
 
 .figure {
@@ -199,14 +170,11 @@ time {
   font-weight: 600;
 }
 
-/* The words tell the state and the outcome. The colour only helps to find what needs a person. */
-.state.waiting_for_input,
-.state.human_handoff,
+/* The words tell the outcome. The colour only helps to find what needs a person. */
 .ci.timed_out {
   color: var(--attention);
 }
 
-.state.running,
 .ci.passed {
   color: var(--good);
 }
@@ -244,19 +212,6 @@ main > section {
   gap: 0.75rem;
   min-width: 0;
   margin-top: calc(0.5 * var(--space));
-}
-
-.inbox {
-  display: grid;
-  gap: var(--space);
-  max-width: 60rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.inbox :is(h2, .origin) {
-  overflow-wrap: anywhere;
 }
 
 .entry {
@@ -570,10 +525,6 @@ main > section.wide {
 }
 
 @container (width < 70rem) {
-  .filters label {
-    flex: 1 1 12rem;
-  }
-
   .work-items,
   .work-items tbody,
   .work-items tr,
@@ -612,14 +563,6 @@ main > section.wide {
     display: grid;
     grid-template-columns: 9rem 1fr;
     justify-items: start;
-  }
-
-  .work-items tbody td:empty {
-    display: none;
-  }
-
-  .work-items .activity {
-    grid-column: 2;
   }
 
   .work-items td::before {

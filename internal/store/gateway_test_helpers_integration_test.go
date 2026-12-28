@@ -358,7 +358,7 @@ func newGatewayRecoveryWorker(t *testing.T, database *store.Store, reconciler *m
 	t.Helper()
 	recoveries := &gatewayRecoveries{reconciler: reconciler, role: role.Developer}
 	worker, err := turnexecution.NewMutationRecoveryWorker(database.MutationReconciliationJobs(recoveries), recoveries, turnexecution.MutationRecoveryWorkerConfig{
-		ClaimOwner: owner, LeaseDuration: time.Minute, HeartbeatInterval: time.Second, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
+		ClaimOwner: owner, LeaseDuration: unattendedLease, HeartbeatInterval: unattendedLease / 2, IdlePollInterval: time.Millisecond, RetryDelay: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)

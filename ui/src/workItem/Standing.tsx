@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import type { TimelineEntry, WorkItemPage } from '../api/client';
 import { StageStrip, type Step } from '../components/StageStrip';
-import { looks, StateMark } from '../components/StateMark';
+import { lookOf, StateMark } from '../components/StateMark';
 import { ChangeProposal, needsNoAnswer } from '../facts';
 import { Activity } from '../live/Activity';
 import { useRunningTurns } from '../live/useCurrent';
-import { states } from '../overview/filters';
+import { states } from '../states';
 import { At, Since } from './At';
 import { onceMergedAdvice } from './Facts';
 import { activeStep, progressOf } from './progress';
@@ -30,7 +30,7 @@ export function Standing({ page, runs }: Props) {
     steps.push({
       id: 'human-handoff',
       name: states.human_handoff.label,
-      look: looks.human_handoff,
+      look: lookOf(workItem),
       duration: waits && <Since at={handoff.at} />,
       words: waits ? 'waits for you' : 'stopped',
       current: waits,
