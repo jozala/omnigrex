@@ -127,7 +127,7 @@ All times are from the push, including the wait for a free runner.
 | Run | Before | Final layout | Target |
 | --- | --- | --- | --- |
 | Pull Request, to a green `check` | about 34 minutes | 10.8-15.8 minutes, half of them in 13.4 or less (10 runs) | under 15 minutes |
-| `main`, to `release-candidate` | 88-108 minutes (the last 3 green runs) | 30.3-33.7 minutes (5 runs) | under 30 minutes |
+| `main`, to `release-candidate` | 88-109 minutes (the last 3 green runs) | 30.3-33.7 minutes (5 runs) | under 30 minutes |
 
 GitHub assigns machines with different processors, and the same tests take up to 1.7 times as long on the slowest.
 The browser suite of the UI is part of `development-qualification` and grows with the UI: it had 298 tests in the morning of that day and 591 in the evening.
@@ -154,7 +154,7 @@ For each fault the store tests ran first, and the scenarios on PostgreSQL only w
   No test tries each condition alone.
 
 The scenarios in memory do not use the store, so a second measurement planted faults in the other code that both runs reach, such as the coordinator and the GitHub provider.
-Both runs got every fault.
+Every fault was tried in both runs, and both noticed the same ones.
 
 | Who noticed the fault | Faults |
 | --- | --- |
