@@ -17,6 +17,7 @@ import (
 )
 
 func TestGatewayReadsDurablePublishedHeadWithoutRebindingAuthority(t *testing.T) {
+	t.Parallel()
 	for _, existingPR := range []bool{false, true} {
 		t.Run(fmt.Sprintf("existing_PR_%t", existingPR), func(t *testing.T) {
 			databases, pool := openPhaseFiveStores(t, 1)

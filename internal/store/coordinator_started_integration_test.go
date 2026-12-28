@@ -15,6 +15,7 @@ import (
 )
 
 func TestPostgresStartedWorkItemLinksNeverChange(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	source := coordinatorWorkItem(t, repositories)

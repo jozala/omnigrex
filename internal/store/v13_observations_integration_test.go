@@ -144,6 +144,7 @@ func v13Effect(id string, state repository.EffectState) repository.Effect {
 // its state; an earlier Attempt and a Work Item without an Attempt count
 // nothing.
 func TestDurableObservationsCountTheLatestAttemptOfEachWorkItemByState(t *testing.T) {
+	t.Parallel()
 	database, _ := openCleanStore(t, coordinator.ResultRoute)
 	ctx := t.Context()
 	state, err := database.ObserveDurableState(ctx)
@@ -178,6 +179,7 @@ func TestDurableObservationsCountTheLatestAttemptOfEachWorkItemByState(t *testin
 // coordinator-pending-work-reported, effects: only the effects the effect
 // worker would run now are pending, aged from when they became due.
 func TestDurableObservationsReportDueCoordinatorEffects(t *testing.T) {
+	t.Parallel()
 	database, _ := openCleanStore(t, coordinator.ResultRoute)
 	ctx := t.Context()
 	f := newV13Fixture(t, database)
@@ -220,6 +222,7 @@ func TestDurableObservationsReportDueCoordinatorEffects(t *testing.T) {
 // the coordinator's route is pending until the coordinator claims it,
 // aged from its availability.
 func TestDurableObservationsReportDueCoordinatorResults(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, coordinator.ResultRoute)
 	ctx := t.Context()
 	fixture := seedAgentSession(t, pool, 1301)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestPostgresStoppingConstraint(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	item := repositorytest.StoreChecksActivation(t, database.CoordinatorRepositories())
 	for _, tc := range []struct{ name, activation, set string }{

@@ -40,5 +40,6 @@ func runConsumedDeliveryFencingConformance(t *testing.T, newHarness platformHarn
 }
 
 func TestMemoryConsumedDeliveryFencingConformance(t *testing.T) {
+	t.Parallel()
 	runConsumedDeliveryFencingConformance(t, newMemoryPlatformHarness)
 }

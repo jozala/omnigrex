@@ -52,9 +52,14 @@ import (
 // conformance suite on PostgreSQL, each test on its own clean database, with
 // the fences of real claimed Turns of the PostgreSQL platform.
 func TestPostgresCoordinatorRepositoriesConform(t *testing.T) {
+	t.Parallel()
 	var databases sync.Map // *testing.T -> coordinatorDatabase
 	binding := repositorytest.Binding{
 		Open: func(t *testing.T) repository.Repositories {
+			// Every subtest starts by opening its own database, and some open more.
+			if _, opened := databases.Load(t); !opened {
+				t.Parallel()
+			}
 			database, pool := openCleanStore(t, conformanceRoute)
 			databases.Store(t, coordinatorDatabase{database: database, pool: pool})
 			return database.CoordinatorRepositories()
@@ -78,6 +83,7 @@ func TestPostgresCoordinatorRepositoriesConform(t *testing.T) {
 // Code Host, whose evidence it is, and what it judged: only its text changes,
 // with the edit there (UI-Q6, Q25).
 func TestPostgresKeepsWhatAReviewJudged(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	item := coordinatorWorkItem(t, repositories)
@@ -105,6 +111,7 @@ func TestPostgresKeepsWhatAReviewJudged(t *testing.T) {
 // fence presented to SaveFenced reports itself valid; so does a fence whose
 // authority no claim of the platform holds.
 func TestPostgresCoordinatorSaveFencedRechecksTheLeaseInItsTransaction(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	repositories := database.CoordinatorRepositories()
 	item := coordinatorWorkItem(t, repositories)
@@ -155,6 +162,7 @@ func TestPostgresCoordinatorSaveFencedRechecksTheLeaseInItsTransaction(t *testin
 // Issue, never change and are never deleted, whatever writes to the tables
 // (UI-Q5, Q15).
 func TestPostgresWorkItemRevisionsAndLinkedIssuesNeverChange(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	item := coordinatorWorkItem(t, database.CoordinatorRepositories())
 	for _, statement := range []string{

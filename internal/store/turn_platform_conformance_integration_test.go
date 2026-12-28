@@ -64,22 +64,27 @@ import (
 // only ResultRoutes opens the clean schema.
 
 func TestPostgresTurnRequestConformance(t *testing.T) {
+	t.Parallel()
 	runTurnRequestConformance(t, newPostgresPlatformHarness)
 }
 
 func TestPostgresCancellationConformance(t *testing.T) {
+	t.Parallel()
 	runCancellationConformance(t, newPostgresPlatformHarness)
 }
 
 func TestPostgresTurnExecutionConformance(t *testing.T) {
+	t.Parallel()
 	runTurnExecutionConformance(t, newPostgresPlatformHarness)
 }
 
 func TestPostgresPublishedHeadConformance(t *testing.T) {
+	t.Parallel()
 	runPublishedHeadConformance(t, func(t *testing.T) publishingHarness { return newPostgresPlatformHarness(t).(*postgresPlatformHarness) })
 }
 
 func TestPostgresResultDeliveryConformance(t *testing.T) {
+	t.Parallel()
 	runResultDeliveryConformance(t, newPostgresPlatformHarness)
 }
 
@@ -87,6 +92,7 @@ func TestPostgresResultDeliveryConformance(t *testing.T) {
 // for an owner before it admits a Turn, an owner needs both its kind and its
 // identity, and one Session belongs to exactly one owner.
 func TestPostgresPlatformOwnerProvisioning(t *testing.T) {
+	t.Parallel()
 	database, pool := openCleanStore(t, conformanceRoute)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -220,12 +226,12 @@ func platformRuntimeBinding() runtimeprofile.Binding {
 	return runtimeprofile.Binding{Name: "pi-rpc", Version: "v2", ContentSHA256: strings.Repeat("a", 64), Image: "sha256:conformance"}
 }
 
-// openCleanStore opens a Store on a fresh database migrated to the clean
-// baseline, with routes registered by composition, and a direct pool on the
+// openCleanStore opens a Store on its own copy of a database with the current
+// schema, with routes registered by composition, and a direct pool on the
 // same database.
 func openCleanStore(t *testing.T, routes ...turnexecution.ResultRoute) (*store.Store, *pgxpool.Pool) {
 	t.Helper()
-	postgres := startPostgres(t)
+	postgres := startMigratedPostgres(t)
 	passwordFile := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(passwordFile, []byte(postgresPassword), 0o600); err != nil {
 		t.Fatalf("write database password: %v", err)
@@ -250,9 +256,11 @@ func openCleanStore(t *testing.T, routes ...turnexecution.ResultRoute) (*store.S
 }
 
 func TestPostgresPreLaunchFinalizationConformance(t *testing.T) {
+	t.Parallel()
 	runPreLaunchFinalizationConformance(t, newPostgresPlatformHarness)
 }
 
 func TestPostgresPreLaunchSubscriptionRecoveryConformance(t *testing.T) {
+	t.Parallel()
 	runPreLaunchSubscriptionRecoveryConformance(t, newPostgresPlatformHarness)
 }

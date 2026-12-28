@@ -47,12 +47,14 @@ import (
 // recovered Session is its infrastructure retry of the recovered Turn, a new
 // Turn request of the same activation (Q11).
 func TestPiFailureRecovery(t *testing.T) {
+	parallelOnMicrosandbox(t)
 	for _, mode := range []string{
 		"clarification-restart", "restart-during-creation", "restart-during-prompt", "lost-transport",
 		"runtime-exit-137", "resource-exhaustion", "lease-expiry", "mcp-expiry",
 		"cleanup-failure", "post-publication-cleanup", "interrupted-publication-capture", "lost-terminal-mutation-response", "concurrent-turns", "startup-timeout",
 	} {
 		t.Run(mode, func(t *testing.T) {
+			parallelOnMicrosandbox(t)
 			f := newPiWorkflowFixture(t, mode)
 			switch mode {
 			case "clarification-restart":

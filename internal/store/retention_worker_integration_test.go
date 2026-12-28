@@ -16,6 +16,7 @@ import (
 )
 
 func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmentUntouched(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 61)
 	neighbor := seedAgentSession(t, pool, 62)
@@ -65,6 +66,7 @@ func TestParticipantRetentionWorkerWaitsForDeadlineAndLeavesNeighboringAssignmen
 }
 
 func TestParticipantRetentionWorkerTerminallyFailsNonCanonicalTargets(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSessionWithRuntimeStatePaths(t, pool, 66, "legacy/assignment-state", "legacy/session-state")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -110,6 +112,7 @@ JOIN job_attempts AS attempt ON attempt.job_id = job.id
 }
 
 func TestParticipantRetentionWorkerTerminallyFailsDurablyInvalidTargets(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		mutate func(*testing.T, context.Context, *pgxpool.Pool, agentFixture, string, string)
@@ -185,6 +188,7 @@ WHERE generation.owner_id = $1`, fixture.owner.ID).Scan(
 }
 
 func TestParticipantRetentionWorkerRetriesPartialCleanupIdempotentlyAcrossLeaseAttempts(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	fixture := seedAgentSession(t, pool, 63)
 	secondAssignmentID, secondSessionID := addOwnerParticipant(t, pool, fixture, 63)
@@ -257,6 +261,7 @@ SELECT (SELECT count(*) FROM job_attempts AS attempt JOIN jobs AS job ON job.id 
 }
 
 func TestParticipantRetentionWorkerContinuesAuthorizedCollectionAfterExhaustion(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 64)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -305,6 +310,7 @@ func TestParticipantRetentionWorkerContinuesAuthorizedCollectionAfterExhaustion(
 }
 
 func TestParticipantRetentionFinalAttemptCrashAfterDeletionContinuesToFinalize(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	fixture := seedAgentSession(t, pool, 65)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

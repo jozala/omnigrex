@@ -17,6 +17,7 @@ import (
 )
 
 func TestJobClaimsAreDistinctAndPriorityOrderedUnderConcurrency(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -78,6 +79,7 @@ func TestJobClaimsAreDistinctAndPriorityOrderedUnderConcurrency(t *testing.T) {
 }
 
 func TestClaimJobKindLeavesOtherQueueKindsAvailable(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -99,6 +101,7 @@ func TestClaimJobKindLeavesOtherQueueKindsAvailable(t *testing.T) {
 }
 
 func TestClaimJobKindOnlyReclaimsMatchingExpiredKinds(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -128,6 +131,7 @@ func TestClaimJobKindOnlyReclaimsMatchingExpiredKinds(t *testing.T) {
 }
 
 func TestJobFailureRetriesThenExhaustsAttempts(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -161,6 +165,7 @@ func TestJobFailureRetriesThenExhaustsAttempts(t *testing.T) {
 }
 
 func TestJobExpiredWorkerIsRecoveredAndFenced(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -188,6 +193,7 @@ func TestJobExpiredWorkerIsRecoveredAndFenced(t *testing.T) {
 }
 
 func TestJobHeartbeatPreventsReclaimAndExpiredFinalAttemptCannotStrand(t *testing.T) {
+	t.Parallel()
 	database, pool := openPhaseFiveStores(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -234,7 +240,7 @@ func passLeaseTime(t *testing.T, pool *pgxpool.Pool, ctx context.Context, lease 
 
 func openPhaseFiveStores(t *testing.T, count int) ([]*store.Store, *pgxpool.Pool) {
 	t.Helper()
-	postgres := startPostgres(t)
+	postgres := startMigratedPostgres(t)
 	passwordFile := filepath.Join(t.TempDir(), "database-password")
 	if err := os.WriteFile(passwordFile, []byte(postgresPassword), 0o600); err != nil {
 		t.Fatalf("write database password: %v", err)

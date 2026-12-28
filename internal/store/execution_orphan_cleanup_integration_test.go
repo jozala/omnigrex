@@ -20,6 +20,7 @@ import (
 )
 
 func TestExecutionOrphanCleanupPreservesLegitimateProfileReservation(t *testing.T) {
+	t.Parallel()
 	const image = "alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b"
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -175,6 +176,7 @@ func (inventory orphanFixtureInventory) List(ctx context.Context) (execution.Sna
 }
 
 func TestExecutionOrphanInventoryScopesEveryCategory(t *testing.T) {
+	t.Parallel()
 	identity := execution.Key{RuntimeProfileName: "pi-rpc", RuntimeProfileVersion: "v2"}
 	source := execution.Snapshot{
 		Processes: []execution.ManagedProcess{{Identity: identity, Resource: "owned-unique"}, {Identity: identity, Resource: "unrelated-unique"}},

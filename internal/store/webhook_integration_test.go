@@ -17,6 +17,7 @@ import (
 )
 
 func TestInsertWebhookDeliveryDeduplicatesDeliveryID(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -47,6 +48,7 @@ func TestInsertWebhookDeliveryDeduplicatesDeliveryID(t *testing.T) {
 }
 
 func TestClaimWebhookDeliveryReclaimsExpiredLeaseAndFencesOldOwner(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -76,6 +78,7 @@ func TestClaimWebhookDeliveryReclaimsExpiredLeaseAndFencesOldOwner(t *testing.T)
 }
 
 func TestClaimWebhookDeliveryAllowsConcurrentProcessorsToSkipLockedRows(t *testing.T) {
+	t.Parallel()
 	databases, _ := openPhaseFiveStores(t, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -114,6 +117,7 @@ func TestClaimWebhookDeliveryAllowsConcurrentProcessorsToSkipLockedRows(t *testi
 }
 
 func TestWebhookFailureAcknowledgementBoundsRetryablePoisonAndFencesAttempt(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -141,6 +145,7 @@ func TestWebhookFailureAcknowledgementBoundsRetryablePoisonAndFencesAttempt(t *t
 }
 
 func TestWebhookFailureAcknowledgementKeepsTransientFailureRetryableAfterDelay(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -164,6 +169,7 @@ func TestWebhookFailureAcknowledgementKeepsTransientFailureRetryableAfterDelay(t
 }
 
 func TestWebhookFailureAcknowledgementTerminallyFailsDeterministicError(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -180,6 +186,7 @@ func TestWebhookFailureAcknowledgementTerminallyFailsDeterministicError(t *testi
 }
 
 func TestClaimWebhookDeliveryOrdersDueRetriesAndKeepsImmediateRetriesBehindFreshWork(t *testing.T) {
+	t.Parallel()
 	databases, _ := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -215,6 +222,7 @@ func TestClaimWebhookDeliveryOrdersDueRetriesAndKeepsImmediateRetriesBehindFresh
 }
 
 func TestClaimWebhookDeliveryFailsExpiredExhaustedPoisonBeforeClaimingValidWork(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -239,6 +247,7 @@ func TestClaimWebhookDeliveryFailsExpiredExhaustedPoisonBeforeClaimingValidWork(
 }
 
 func TestExpiredWebhookClaimCannotCompleteOrFail(t *testing.T) {
+	t.Parallel()
 	databases, pool := openPhaseFiveStores(t, 1)
 	inbox := databases[0].WebhookInbox()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -84,7 +84,7 @@ run = [
 description = "Run Docker-backed integration tests"
 depends = ["pi-image"]
 run = [
-  "sh scripts/go-test.sh -p 1 -parallel 8 -race -tags=integration -timeout 30m ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./cmd/omnigrex",
+  "sh scripts/go-test.sh -p 1 -race -tags=integration -timeout 30m ./internal/doctor ./internal/runtime/docker ./internal/store ./internal/store/migrations ./internal/deployment ./internal/scenario ./cmd/omnigrex",
   "sh scripts/test-postgres-scenarios.sh",
 ]
 
@@ -208,14 +208,22 @@ mise run test-pi-deployment
 
 [tasks.test-microsandbox]
 description = "Run the same release gates plus nested-container qualification on Linux/KVM"
+# The microVMs mostly wait, so three groups run side by side. Within a group the order matters only for the two upgrade gates, which use the same image names.
+depends = ["test-microsandbox-integration", "test-microsandbox-adapter-and-deployment", "test-microsandbox-workflow-and-upgrade"]
+
+[tasks.test-microsandbox-adapter-and-deployment]
+hide = true
 run = '''
-mise run test-microsandbox-integration
 mise run test-pi-microsandbox-integration
-OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap)$' mise run test-pi-microsandbox-workflow
-mise run test-pi-microsandbox-recovery
+mise run test-pi-microsandbox-deployment
+'''
+
+[tasks.test-microsandbox-workflow-and-upgrade]
+hide = true
+run = '''
+OMNIGREX_PI_WORKFLOW_TEST_PATTERN='^(TestPiControlledWorkflow|TestPiProtectedStateRecovery|TestPiSlowRepositoryBootstrap|TestPiFailureRecovery)$' mise run test-pi-microsandbox-workflow
 OMNIGREX_PI_UPGRADE_MODE=bundle mise run test-pi-microsandbox-upgrade
 OMNIGREX_PI_BACKEND=microsandbox sh scripts/test-pi-bundle-requalification.sh
-mise run test-pi-microsandbox-deployment
 '''
 
 [tasks.test-pi-deployment]
