@@ -22,7 +22,8 @@ Share one version pin through the gate script, and continue caching its module g
 
 Keeping eager installation would charge every Turn for a tool it may never use.
 Removing the whole gate locally would also lose inexpensive package checks.
-Keeping the modules in the image allows on-demand compilation without external downloads.
+Keeping the modules in the image avoids downloading those modules during on-demand compilation.
+The [image-local proxy policy](0026-use-an-image-local-go-module-source.md) still applies: checksum lookups are separate and may require network access.
 
 ## Consequences
 
