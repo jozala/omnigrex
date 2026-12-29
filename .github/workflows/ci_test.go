@@ -1,6 +1,10 @@
 package workflows
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -246,6 +250,37 @@ func TestCIReusesOnlyWhatMainCompiled(t *testing.T) {
 	}
 }
 
+// GitHub downloads a ZIP containing the tar archive uploaded by CI.
+func writeReuseArtifact(t *testing.T, path, id string) {
+	t.Helper()
+	var packed, downloaded bytes.Buffer
+	tarWriter := tar.NewWriter(&packed)
+	content := id + "\n"
+	if err := tarWriter.WriteHeader(&tar.Header{Name: "reused", Mode: 0o600, Size: int64(len(content))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tarWriter.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tarWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipWriter := zip.NewWriter(&downloaded)
+	member, err := zipWriter.Create("packed.tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write(packed.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, downloaded.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReuseFromMainAcceptsOnlyArtifactsOfMain(t *testing.T) {
 	artifact := func(id int, branch string, headRepository int, expired bool) string {
 		return fmt.Sprintf(`{"id": %d, "expired": %t, "created_at": "2026-01-0%dT00:00:00Z", "workflow_run": {"head_sha": "commit", "head_branch": %q, "repository_id": 1, "head_repository_id": %d}}`, id, expired, id, branch, headRepository)
@@ -271,7 +306,11 @@ func TestReuseFromMainAcceptsOnlyArtifactsOfMain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, target := t.TempDir(), t.TempDir()
+			for _, id := range []string{"1", "2", "3"} {
+				writeReuseArtifact(t, filepath.Join(dir, id+".zip"), id)
+			}
 			for file, content := range map[string]string{
+				"zip":       "#!/bin/sh\necho external zip invoked >&2\ntouch \"$FIXTURE/zip-invoked\"\nexit 99\n",
 				"list.json": `{"artifacts": [` + strings.Join(tc.artifacts, ",") + `]}`,
 				"gh": `#!/bin/sh
 set -eu
@@ -283,9 +322,7 @@ case "$*" in
   "api repos/owner/name/actions/artifacts/"*"/zip")
     test "$FAILURE" != zip
     if [ "$FAILURE" = torn ]; then echo torn; exit; fi
-    id="${2#*/artifacts/}"; mkdir "$FIXTURE/content"; echo "${id%/zip}" > "$FIXTURE/content/reused"
-    tar -C "$FIXTURE/content" -cf "$FIXTURE/packed.tar" reused
-    cd "$FIXTURE"; zip -q packed.zip packed.tar; cat packed.zip ;;
+    id="${2#*/artifacts/}"; cat "$FIXTURE/${id%/zip}.zip" ;;
   *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
 `,
@@ -298,6 +335,9 @@ esac
 			command.Dir = repositoryRoot(t)
 			command.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "FIXTURE=" + dir, "FAILURE=" + tc.failure, "GITHUB_REPOSITORY=owner/name", "TMPDIR=" + dir}
 			output, err := command.CombinedOutput()
+			if _, statErr := os.Stat(filepath.Join(dir, "zip-invoked")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("fixture invoked external zip: %v: %s", statErr, output)
+			}
 			if (err != nil) != tc.fails {
 				t.Fatalf("result %v, want failure %t: %s", err, tc.fails, output)
 			}
@@ -954,6 +994,7 @@ func TestCIRunsBothPartsOfTheMicrosandboxGate(t *testing.T) {
 
 // The development image runs every unit test, and docker-check only those that skip there.
 func TestCIRunsTheUnitTestsOnce(t *testing.T) {
+	t.Run("qualification command", testDevelopmentUnitQualification)
 	const skipped = "TestDefaultSnapshotResolvesFilesRefAndRejectsReftable"
 	requireTests(t, "internal/workspace", []string{skipped})
 	suites, named := 0, 0
@@ -965,7 +1006,7 @@ func TestCIRunsTheUnitTestsOnce(t *testing.T) {
 			if name == "docker-check" {
 				named += strings.Count(step.Run, "go test -race -count=1 -run '^"+skipped+"$' ./internal/workspace\n")
 				for line := range strings.Lines(step.Run) {
-					if strings.Contains(line, "go test ") && strings.Contains(line, " ./...") || strings.Contains(line, "scripts/go-test.sh") {
+					if strings.Contains(line, "go test ") && (strings.Contains(line, " ./...") || strings.Contains(line, "./.github/workflows")) || strings.Contains(line, "scripts/go-test.sh") {
 						t.Errorf("step %q runs the unit tests again", step.Name)
 					}
 				}
@@ -974,6 +1015,94 @@ func TestCIRunsTheUnitTestsOnce(t *testing.T) {
 	}
 	if suites != 1 || named != 1 {
 		t.Errorf("found %d unit suites and %d runs of %s, want one each", suites, named, skipped)
+	}
+}
+
+// Exercise the real qualification entrypoint and wrapper without starting containers.
+func testDevelopmentUnitQualification(t *testing.T) {
+	root := repositoryRoot(t)
+	dockerfile, err := os.ReadFile(filepath.Join(root, "agent/environments/omnigrex/Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, disposable, ok := strings.Cut(string(dockerfile), "FROM cache-qualification AS repository-qualification\n")
+	if !ok {
+		t.Fatal("missing disposable repository target")
+	}
+	for _, copy := range []string{
+		"COPY --from=development-docs / /workspace/docs/",
+		"COPY --from=development-workflows / /workspace/.github/",
+		"COPY --from=development-website /Dockerfile /workspace/website/Dockerfile",
+		"COPY --from=development-website /scripts/build.sh /scripts/changes.mjs /workspace/website/scripts/",
+	} {
+		if !strings.Contains(disposable, copy) || strings.Contains(published, copy) {
+			t.Errorf("qualification-only source copy misplaced: %s", copy)
+		}
+	}
+	var entrypoint []string
+	for line := range strings.Lines(disposable) {
+		if value, ok := strings.CutPrefix(line, "ENTRYPOINT "); ok {
+			if err := json.Unmarshal([]byte(value), &entrypoint); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(entrypoint) == 0 {
+		t.Fatal("missing qualification entrypoint")
+	}
+	for _, fail := range []string{"", "build", "run"} {
+		t.Run("docker failure="+fail, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CAPTURE\"\n[ \"$1\" != \"$FAIL\" ] || exit 23\n"
+			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(stub), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "scripts/test-development-image-unit.sh", "-count=1", "-run", "Test with spaces")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CAPTURE="+filepath.Join(dir, "arguments"), "FAIL="+fail,
+				"OMNIGREX_DEVELOPMENT_IMAGE=fixture/development", "OMNIGREX_DEVELOPMENT_UNIT_IMAGE=fixture/unit")
+			output, err := cmd.CombinedOutput()
+			if fail == "" && err != nil || fail != "" && (err == nil || cmd.ProcessState.ExitCode() != 23) {
+				t.Fatalf("failure propagation: %v: %s", err, output)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "arguments"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "build --platform linux/amd64 --file agent/environments/omnigrex/Dockerfile --target repository-qualification --build-context development-docs=./docs --build-context development-workflows=./.github --build-context development-website=./website --build-arg OMNIGREX_DEVELOPMENT_IMAGE=fixture/development --tag fixture/unit .\n"
+			if fail != "build" {
+				want += "run --rm --platform linux/amd64 --cpus 4 --memory 4g --pids-limit 128 fixture/unit -count=1 -run Test-with-spaces\n"
+			}
+			want = strings.Join(strings.Fields(want), "\n") + "\n"
+			want = strings.ReplaceAll(want, "Test-with-spaces", "Test with spaces")
+			if string(got) != want {
+				t.Fatalf("Docker arguments = %q, want %q", got, want)
+			}
+		})
+	}
+	for _, fail := range []string{"0", "23"} {
+		t.Run("go exit="+fail, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE\"\nexit \"$FAIL\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "go"), []byte(stub), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(entrypoint[0], append(entrypoint[1:], "-count=1", "-run", "Test with spaces")...)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CAPTURE="+filepath.Join(dir, "arguments"), "FAIL="+fail)
+			output, err := cmd.CombinedOutput()
+			if fail == "0" && err != nil || fail == "23" && (err == nil || cmd.ProcessState.ExitCode() != 23) {
+				t.Fatalf("Go test failure propagation: %v: %s", err, output)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "arguments"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const want = "test\n-race\n./...\n./.github/workflows\n-count=1\n-run\nTest with spaces\n"
+			if string(got) != want {
+				t.Fatalf("Go arguments = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
