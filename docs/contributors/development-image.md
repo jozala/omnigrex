@@ -37,7 +37,7 @@ The base must provide supported `pi-rpc/v2` storage under `/home/omnigrex/.local
 Only the `development` target is published.
 Cache, browser, and repository qualification targets add disposable fixtures excluded from the production image.
 Repository qualification runs `scripts/go-test.sh -race ./... ./.github/workflows`, including the hidden workflow-test package.
-Named build contexts supply documentation, workflow sources, and the website scripts those tests read only to this disposable target; these qualification-only sources are not published image content.
+Named build contexts supply documentation, workflow sources, and the website Dockerfile and scripts those tests read only to this disposable target; these qualification-only sources are not published image content.
 Before a release candidate, the independent CI `development-qualification` job must pass the module-source check, Chromium launch/rendering check, and unit suite with the selected-bundle-derived image's actual system tools, including jq-based deployment fixtures.
 The required `check` job waits for this qualification, Docker checks, and Microsandbox qualification, and the release candidate waits for `check`.
 

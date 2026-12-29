@@ -90,7 +90,8 @@ FROM cache-qualification AS repository-qualification
 COPY . /workspace
 COPY --from=development-docs / /workspace/docs/
 COPY --from=development-workflows / /workspace/.github/
-COPY --from=development-website-scripts /build.sh /changes.mjs /workspace/website/scripts/
+COPY --from=development-website /Dockerfile /workspace/website/Dockerfile
+COPY --from=development-website /scripts/build.sh /scripts/changes.mjs /workspace/website/scripts/
 ENV PATH=/opt/qualification/go/bin:/usr/local/bin:/usr/bin:/bin \
     HOME=/tmp GOPATH=/var/tmp/go-modules GOCACHE=/var/tmp/go-build \
     GOPROXY=file:///opt/omnigrex/go-proxy,https://proxy.golang.org,direct \

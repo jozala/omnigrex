@@ -1032,7 +1032,8 @@ func testDevelopmentUnitQualification(t *testing.T) {
 	for _, copy := range []string{
 		"COPY --from=development-docs / /workspace/docs/",
 		"COPY --from=development-workflows / /workspace/.github/",
-		"COPY --from=development-website-scripts /build.sh /changes.mjs /workspace/website/scripts/",
+		"COPY --from=development-website /Dockerfile /workspace/website/Dockerfile",
+		"COPY --from=development-website /scripts/build.sh /scripts/changes.mjs /workspace/website/scripts/",
 	} {
 		if !strings.Contains(disposable, copy) || strings.Contains(published, copy) {
 			t.Errorf("qualification-only source copy misplaced: %s", copy)
@@ -1068,7 +1069,7 @@ func testDevelopmentUnitQualification(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := "build --platform linux/amd64 --file agent/environments/omnigrex/Dockerfile --target repository-qualification --build-context development-docs=./docs --build-context development-workflows=./.github --build-context development-website-scripts=./website/scripts --build-arg OMNIGREX_DEVELOPMENT_IMAGE=fixture/development --tag fixture/unit .\n"
+			want := "build --platform linux/amd64 --file agent/environments/omnigrex/Dockerfile --target repository-qualification --build-context development-docs=./docs --build-context development-workflows=./.github --build-context development-website=./website --build-arg OMNIGREX_DEVELOPMENT_IMAGE=fixture/development --tag fixture/unit .\n"
 			if fail != "build" {
 				want += "run --rm --platform linux/amd64 --cpus 4 --memory 4g --pids-limit 128 fixture/unit -count=1 -run Test-with-spaces\n"
 			}
