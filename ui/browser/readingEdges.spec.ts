@@ -51,12 +51,13 @@ const answered = (at: number): Schemas['TimelineEntry'] => ({
   target: 'R1',
   answers: [{ question: 'q', text: 'A warm one.' }],
 });
-const declared = (at: number, outcome: string, text: string): Schemas['TimelineEntry'] => ({
+const declared = (at: number, outcome: string, text: string, outcome_kind?: string): Schemas['TimelineEntry'] => ({
   kind: 'outcome',
   at: minute(at),
   author: writer,
   stage: 'planning',
   outcome,
+  outcome_kind,
   text,
 });
 const [planning] = run('planning', { from: 0 }) as [Schemas['TimelineEntry']];
@@ -66,9 +67,9 @@ const planned = [
   attempt(1, 0),
   planning,
   asks(4),
-  declared(5, 'needs_input', long('first')),
+  declared(5, 'needs_input', long('first'), 'needs_human_input'),
   answered(9),
-  declared(20, 'planned', long('second')),
+  declared(20, 'planned', long('second'), 'plan_published'),
   ended,
 ];
 
@@ -113,7 +114,13 @@ test('a run shows the beginning of its last report, and the texts of all with wh
 
 test('a run that ended without an outcome says so, also when it asked before', async ({ page }) => {
   await page.setViewportSize(desktop);
-  const asked = [planning, asks(4), declared(5, 'needs_input', 'I need the tone.'), answered(9), ended];
+  const asked = [
+    planning,
+    asks(4),
+    declared(5, 'needs_input', 'I need the tone.', 'needs_human_input'),
+    answered(9),
+    ended,
+  ];
   await show(page, { state: 'human_handoff' }, [
     attempt(1, 0),
     ...run('drafting', { from: 0, to: 34 }),
@@ -129,7 +136,7 @@ test('a run that ended without an outcome says so, also when it asked before', a
 
 test('a run whose question a Human Handoff ended before an answer has no outcome', async ({ page }) => {
   await page.setViewportSize(desktop);
-  const asked = [planning, asks(4), declared(5, 'needs_input', 'I need the tone.'), ended];
+  const asked = [planning, asks(4), declared(5, 'needs_input', 'I need the tone.', 'needs_human_input'), ended];
   const failed = { ...stopped('The comment could not be written.'), at: minute(20) };
   await show(page, { state: 'human_handoff' }, [attempt(1, 0), ...asked, failed]);
   await page.goto('/work-items/W-3');
@@ -148,15 +155,20 @@ test('a text in the timeline keeps the bullets of its lists, and its headings go
   await expect(timelineOf(page).getByRole('list').filter({ hasText: 'warm' })).toHaveCSS('list-style-type', 'disc');
 });
 
-test('only an outcome whose name says a success is green, whoever declared it, and blocked needs a person', async ({
-  page,
-}) => {
+test('outcome colours follow kinds, not names, whoever declared them', async ({ page }) => {
   await page.setViewportSize(desktop);
-  const outcomes = ['published', 'approved', 'passed', 'merged', 'blocked', 'failed', 'planned'];
+  // Unit tests cover the mapping variants; here the browser checks the theme's
+  // actual success, attention, and neutral colours with explicit API metadata.
+  const outcomes = [
+    { outcome: 'custom_publication', outcome_kind: 'change_proposal_published' },
+    { outcome: 'custom_stop', outcome_kind: 'blocked' },
+    { outcome: 'passed', outcome_kind: 'done' },
+    { outcome: 'published' },
+  ];
   // Without a text, Omnigrex declared it (reading.ts).
   const declaredBy = (who: string, from: number, text?: string) =>
-    outcomes.flatMap((outcome, index) =>
-      run(`${outcome}_${who}`, { from: from + index, to: from + index + 1, outcome, text }),
+    outcomes.flatMap(({ outcome, outcome_kind }, index) =>
+      run(`${outcome}_${who}`, { from: from + index, to: from + index + 1, outcome, outcome_kind, text }),
     );
   await show(page, { state: 'idle' }, [
     attempt(1, 0),
@@ -166,13 +178,12 @@ test('only an outcome whose name says a success is green, whoever declared it, a
   await page.goto('/work-items/W-3');
   await expect(page.getByRole('article')).toHaveCount(2 * outcomes.length);
   const colourOf = (text: Locator) => text.evaluate((element) => getComputedStyle(element).color);
-  const quiet = await colourOf(rowsOf(page, 'planned_agent').getByText('1 min', { exact: true }));
+  const quiet = await colourOf(rowsOf(page, 'passed_agent').getByText('1 min', { exact: true }));
   for (const who of ['agent', 'omnigrex']) {
-    const [published, approved, passed, merged, blocked, failed, planned] = await Promise.all(
-      outcomes.map((outcome) => colourOf(rowsOf(page, `${outcome}_${who}`).getByText(outcome, { exact: true }))),
+    const [published, blocked, done, historical] = await Promise.all(
+      outcomes.map(({ outcome }) => colourOf(rowsOf(page, `${outcome}_${who}`).getByText(outcome, { exact: true }))),
     );
-    expect([approved, passed, merged], `successes of ${who}`).toEqual([published, published, published]);
-    expect([failed, planned], `other outcomes of ${who}`).toEqual([quiet, quiet]);
+    expect([done, historical], `neutral outcomes of ${who}`).toEqual([quiet, quiet]);
     expect(new Set([published, blocked, quiet]).size, `the colours of ${who}`).toBe(3);
   }
 });
