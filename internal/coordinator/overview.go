@@ -137,6 +137,10 @@ func (coordinator *Coordinator) Overview(ctx context.Context, filter OverviewFil
 // Items. However many items there are, it reads the queue of the Turns once, and each
 // Definition with a Stage that its provider evaluates once.
 func (coordinator *Coordinator) stageWaits(ctx context.Context, items []repository.ListedWorkItem) (map[int64]*StageWaits, error) {
+	return coordinator.stageWaitsWith(ctx, items, coordinator.restore)
+}
+
+func (coordinator *Coordinator) stageWaitsWith(ctx context.Context, items []repository.ListedWorkItem, restore definitionReader) (map[int64]*StageWaits, error) {
 	var requests []string
 	definitions := map[string]definition.Definition{}
 	for _, item := range items {
@@ -147,7 +151,7 @@ func (coordinator *Coordinator) stageWaits(ctx context.Context, items []reposito
 		if _, read := definitions[item.EvaluatedIn]; item.EvaluatedIn == "" || read {
 			continue
 		}
-		restored, err := coordinator.restore(ctx, item.EvaluatedIn)
+		restored, err := restore(ctx, item.EvaluatedIn)
 		if err != nil {
 			// The rest is worth reading without it.
 			coordinator.config.Logger.WarnContext(ctx, "the overview or the page of a Work Item does not tell what its Stage waits for", "work_item", item.ID, "definition", item.EvaluatedIn, "error", err)

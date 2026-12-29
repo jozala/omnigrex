@@ -9,6 +9,8 @@ They are not installation or usage instructions: use the [audience guides](../RE
 
 ## Current work
 
+- [Correct Stage results using Workflow outcome kinds](2026-12-28-stage-outcome-kinds.md).
+
 - [Documentation of current behavior only](2026-12-27-current-behavior-documentation.md).
 - [Faster and better tests](2026-12-28-faster-tests.md).
 

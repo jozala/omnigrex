@@ -758,6 +758,8 @@ export interface components {
             stage?: string;
             /** @description The name of the outcome that was declared. */
             outcome?: string;
+            /** @description The Workflow outcome kind resolved from the declaring activation's Stage in its Attempt's immutable Definition snapshot. Only present on outcome entries; absent when historical metadata cannot resolve it. Names do not imply kinds. New kinds may be added. */
+            outcome_kind?: string;
             /** @description The reference of the plan revision that the Stage output is, such as P1, absent for any other output. */
             plan_revision?: string;
             /** @description Why Omnigrex stopped the work with a Human Handoff, for a person to read. */

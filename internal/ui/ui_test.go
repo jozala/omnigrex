@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -225,5 +226,25 @@ func TestAnEntryNamesItsAuthorsKindAndTheSidesOfItsComments(t *testing.T) {
 	}
 	if want := (inlineComment{Path: "a.md", StartLine: 3, StartSide: "before", Line: 4, Side: "after", Text: "Why?"}); entry.Review.Comments[0] != want {
 		t.Errorf("inline comment = %+v, want %+v", entry.Review.Comments[0], want)
+	}
+}
+
+// The contract exposes a kind separately from a custom name, and does not invent
+// one for historical declarations whose metadata could not be restored.
+func TestTimelineRESTSerializesOnlyAvailableOutcomeKinds(t *testing.T) {
+	for _, kind := range []string{"blocked", ""} {
+		shown := timelineEntryOf(coordinator.TimelineEntry{Kind: coordinator.TimelineOutcome, Outcome: "custom", OutcomeKind: kind})
+		encoded, err := json.Marshal(shown)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entry map[string]any
+		if err := json.Unmarshal(encoded, &entry); err != nil {
+			t.Fatal(err)
+		}
+		value, present := entry["outcome_kind"]
+		if entry["outcome"] != "custom" || present != (kind != "") || present && value != kind {
+			t.Errorf("REST entry = %s, want custom with kind %q only when available", encoded, kind)
+		}
 	}
 }

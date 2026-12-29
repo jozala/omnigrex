@@ -5,7 +5,7 @@ import type { Step } from '../components/StageStrip';
 import { lookOf } from '../components/StateMark';
 import { elapsed } from '../elapsed';
 import { Since } from './At';
-import { currentOf, isActive, outcomeOf, type Run, roundOf } from './runs';
+import { currentOf, isActive, type Run, resultOf, roundOf } from './runs';
 
 /** How a run of a Stage went, or how the current one goes, and how long. */
 export type Progress = { look: Look; words?: string; duration?: ReactNode; current: boolean };
@@ -18,9 +18,14 @@ export function progressOf(workItem: WorkItem, timeline: TimelineEntry[], runs: 
     if (run === current) {
       return { duration: started && <Since at={started} />, ...goingOn(workItem, timeline), current: true };
     }
-    const outcome = outcomeOf(run);
+    const result = resultOf(run);
     const duration = started && ended && elapsed(Date.parse(started), Date.parse(ended));
-    return { look: outcomeLook(outcome), words: outcome ?? (ended && 'no outcome'), duration, current: false };
+    return {
+      look: outcomeLook(result?.outcome_kind),
+      words: result?.outcome ?? (ended && 'no outcome'),
+      duration,
+      current: false,
+    };
   };
 }
 

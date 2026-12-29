@@ -115,7 +115,10 @@ type TimelineEntry struct {
 	// did, or that declared Outcome.
 	Attempt        int
 	Stage, Outcome string
-	PlanRevision   string
+	// OutcomeKind is resolved only for an outcome, from its owning Attempt's
+	// immutable Definition snapshot. Unresolvable historical metadata leaves it empty.
+	OutcomeKind  string
+	PlanRevision string
 	// Cause is why the Attempt ended in Human Handoff, for a person to read.
 	Cause string
 	// Reference is that of a question round or a human input, and Target that of
@@ -132,6 +135,29 @@ type TimelineEntry struct {
 	AmendmentRefusal string
 }
 
+// definitionReader allows all parts of one page to share successful and failed
+// restores without extending the lifetime of a repository observation.
+type definitionReader func(context.Context, string) (definition.Definition, error)
+
+func (coordinator *Coordinator) pageDefinitions() definitionReader {
+	type result struct {
+		definition definition.Definition
+		err        error
+	}
+	cache := map[string]result{}
+	return func(ctx context.Context, hash string) (definition.Definition, error) {
+		if err := ctx.Err(); err != nil {
+			return definition.Definition{}, err
+		}
+		if cached, found := cache[hash]; found {
+			return cached.definition, cached.err
+		}
+		restored, err := coordinator.restore(ctx, hash)
+		cache[hash] = result{restored, err}
+		return restored, err
+	}
+}
+
 // Page returns the page of the Work Item that reference names, or ErrNoWorkItem.
 func (coordinator *Coordinator) Page(ctx context.Context, reference string) (WorkItemPage, error) {
 	id, err := coordinator.WorkItemID(ctx, reference)
@@ -142,12 +168,13 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
 	}
+	restore := coordinator.pageDefinitions()
 	listed := repository.Listed(item)
 	used, err := coordinator.usedBy(ctx, []repository.ListedWorkItem{listed})
 	if err != nil {
 		return WorkItemPage{}, err
 	}
-	waits, err := coordinator.stageWaits(ctx, []repository.ListedWorkItem{listed})
+	waits, err := coordinator.stageWaitsWith(ctx, []repository.ListedWorkItem{listed}, restore)
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the page of %s: %w", reference, err)
 	}
@@ -155,8 +182,12 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	if err != nil {
 		return WorkItemPage{}, fmt.Errorf("read the mirroring of %s: %w", reference, err)
 	}
-	timeline := coordinator.timeline(item, conversation)
-	steering, err := coordinator.tellRefusals(ctx, item, timeline)
+	outcomeStages, err := coordinator.outcomeStages(ctx, item, conversation, restore)
+	if err != nil {
+		return WorkItemPage{}, fmt.Errorf("read outcome kinds for %s: %w", reference, err)
+	}
+	timeline := coordinator.timeline(item, conversation, outcomeStages)
+	steering, err := coordinator.tellRefusals(ctx, item, timeline, restore)
 	if err != nil {
 		// What was said and done is worth reading without them, and a write is
 		// still judged by itself.
@@ -166,7 +197,7 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 	overview.StageWaits = waits[item.Number]
 	afterMerge := AfterMerge("")
 	if overview.State == StateCompleted && coordinator.changeProposalOpen(listed) {
-		switch restored, err := coordinator.restore(ctx, item.Attempts[len(item.Attempts)-1].Definition); {
+		switch restored, err := restore(ctx, item.Attempts[len(item.Attempts)-1].Definition); {
 		case err != nil:
 			coordinator.config.Logger.WarnContext(ctx, "the page of a Work Item does not tell what the merge does", "work_item", item.ID, "error", err)
 		case restored.ClosesOnMerge():
@@ -189,12 +220,12 @@ func (coordinator *Coordinator) Page(ctx context.Context, reference string) (Wor
 // tellRefusals sets the AmendmentRefusal of each human input in timeline, that of
 // item, and returns why item takes no steering, by the rules of GiveInput and
 // without the Code Host.
-func (coordinator *Coordinator) tellRefusals(ctx context.Context, item repository.WorkItem, timeline []TimelineEntry) (string, error) {
+func (coordinator *Coordinator) tellRefusals(ctx context.Context, item repository.WorkItem, timeline []TimelineEntry, restore definitionReader) (string, error) {
 	var restored definition.Definition
 	var state collaboration.State
 	if attempt, active := item.ActiveAttempt(); active {
 		var err error
-		if restored, err = coordinator.restore(ctx, attempt.Definition); err != nil {
+		if restored, err = restore(ctx, attempt.Definition); err != nil {
 			return "", err
 		}
 		if state, err = coordinator.config.Repositories.Collaboration.Get(ctx, item.ID); err != nil {
@@ -276,6 +307,50 @@ func neverStarted(attempt repository.Attempt, activation repository.Activation) 
 		attempt.State != repository.AttemptCancelled && !attempt.Started.IsZero()
 }
 
+// outcomeStages resolves only the activations with declarations in the readable
+// conversation, including declarations retained in waits. A failed historical
+// snapshot affects only its own enrichment, and is read at most once here.
+func (coordinator *Coordinator) outcomeStages(ctx context.Context, item repository.WorkItem, conversation []said, restore definitionReader) (map[string]definition.Stage, error) {
+	declared := map[string]bool{}
+	for _, spoken := range conversation {
+		if spoken.Kind == repository.EntryOutcome {
+			declared[spoken.Activation] = true
+		}
+	}
+	stages := map[string]definition.Stage{}
+	snapshots := map[string]definition.Definition{}
+	for _, attempt := range item.Attempts {
+		for _, activation := range attempt.Activations {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !declared[activation.ID] || attempt.Definition == "" {
+				continue
+			}
+			restored, read := snapshots[attempt.Definition]
+			if !read {
+				var err error
+				restored, err = restore(ctx, attempt.Definition)
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return nil, err
+				}
+				if err != nil {
+					// Stored snapshot content and restore error prose are not safe to log.
+					coordinator.config.Logger.WarnContext(ctx, "the page of a Work Item cannot resolve historical outcome kinds", "work_item", item.ID, "attempt", attempt.Number)
+				}
+				snapshots[attempt.Definition] = restored
+			}
+			if stage, found := restored.Stage(activation.Stage); found {
+				stages[activation.ID] = stage
+			}
+		}
+	}
+	return stages, ctx.Err()
+}
+
 // timeline merges the conversation of item with the starts and ends of its
 // Attempts and Stages, by time.
 //
@@ -286,7 +361,7 @@ func neverStarted(attempt repository.Attempt, activation repository.Activation) 
 // what each of them said in between. A start or an end whose time was not
 // recorded has no entry. A Stage that never started has one only when somebody may
 // still wait for it.
-func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation []said) []TimelineEntry {
+func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation []said, outcomeStages map[string]definition.Stage) []TimelineEntry {
 	stages := map[string]string{}
 	for _, attempt := range item.Attempts {
 		for _, activation := range attempt.Activations {
@@ -301,6 +376,11 @@ func (coordinator *Coordinator) timeline(item repository.WorkItem, conversation 
 			handedOff = item.Attempts[spoken.Attempt-1]
 		}
 		entry := coordinator.timelineEntry(spoken, stages[spoken.Activation], handedOff)
+		if spoken.Kind == repository.EntryOutcome {
+			if outcome, found := stageOutcome(outcomeStages[spoken.Activation], entry.Outcome); found {
+				entry.OutcomeKind = outcome.Kind
+			}
+		}
 		switch {
 		case spoken.Kind == repository.EntryHandoff:
 			handoffs[spoken.Attempt] = entry
