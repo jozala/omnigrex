@@ -68,6 +68,11 @@ Checksum verification remains enabled and can require network access for missing
 The image-local source does not persist the Go distribution, startup installation data, compiled artifacts, or modules downloaded in separate Docker builds.
 See [decision 0026](../decisions/0026-use-an-image-local-go-module-source.md).
 
+In this development image, working-revision `scripts/development-environment.sh` also defaults `NPM_CONFIG_CACHE` to `/home/omnigrex/.local/share/omnigrex-tool-data/assignment/npm-cache` when it is unset or empty.
+This disk-backed cache is Participant-local, reusable across Agent Turns, and created lazily by npm; Participant storage collection removes it.
+Nonempty explicit overrides are preserved, and activation does not change `HOME`, `TMPDIR`, or npm settings outside the development image.
+The default keeps npm's cache out of the Runtime Profile's 64 MiB `/tmp`, even when `HOME=/tmp`; it needs neither an image rebuild nor an orchestrator release.
+
 `scripts/go-test.sh` selects native guest `/var/tmp` for Go test/compiler scratch in this image.
 Shared tool-data mounts virtualize permission changes and cannot faithfully test restrictive modes, while Runtime Profile `/tmp` is only 64 MiB.
 The override is command-local and preserves persistent caches and parent allocated paths.
@@ -81,6 +86,7 @@ The `development-smoke-microsandbox` job starts the image in two fresh microVMs 
 It checks what only this environment can show:
 
 - Go modules resolve from the image alone, and then from the Participant's cache alone.
+- The UI install has a valid dependency tree and the lockfile's Linux/x64 Biome package executes, with npm's default cache on Participant tool storage rather than `/tmp`.
 - Chromium launches, runs page JavaScript, and renders as the non-root agent using the published image's system libraries.
 - Nested Compose networking, volumes, and cleanup work.
 - A step of a nested image build reaches the network, and a container with a memory limit starts after that build.

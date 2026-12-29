@@ -18,6 +18,8 @@ if [ "$turn" = 1 ]; then
   mise run compose-check
   # The pinned browser must launch with only the published image's system libraries.
   mise run test-ui-browser-launch
+  # Reuse that install to catch npm silently omitting platform dependencies.
+  mise exec -- sh scripts/check-development-ui-install.sh
   # The race detector, and tests that need the native guest disk to keep file modes.
   sh scripts/go-test.sh -race -count=1 ./internal/runtime/dirstate ./internal/workspace
 else
