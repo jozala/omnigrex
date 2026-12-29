@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
-# Shared local/CI gate; keep the explicit formatting-method exceptions exact.
-if [ "$#" -eq 0 ]; then set -- deadcode; fi
+# Shared pin for the opt-in mise task, CI, and the development image's Go proxy.
+deadcode_version='v0.50.0'
+# Keep the explicit formatting-method exceptions exact.
+if [ "$#" -eq 0 ]; then
+  set -- go run "golang.org/x/tools/cmd/deadcode@$deadcode_version"
+fi
 
 # The analysis roots at the production entry points only, so no test or
 # test fixture keeps production code reachable: cmd/omnigrex is the
@@ -48,6 +52,9 @@ if [ -n "$orphans" ]; then
   printf 'packages that no production root reaches and that are not test support:\n%s\n' "$orphans"
   exit 1
 fi
+
+# The normal local gate needs only the package graph, not function analysis.
+if [ "$#" -eq 1 ] && [ "$1" = --packages-only ]; then exit 0; fi
 
 if ! output="$("$@" $roots)"; then
   exit 1
