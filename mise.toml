@@ -1,6 +1,5 @@
 [tools]
 go = "1.27.0"
-"go:golang.org/x/tools/cmd/deadcode" = "v0.50.0"
 node = "24.22.2"
 
 [env]
@@ -24,6 +23,10 @@ fi
 [tasks.lint]
 description = "Run static analysis"
 run = "go vet ./..."
+
+[tasks.package-check]
+description = "Reject production imports of test support and unused packages"
+run = "sh scripts/deadcode.sh --packages-only"
 
 [tasks.deadcode]
 description = "Reject production functions unreachable from the application"
@@ -310,4 +313,4 @@ run = "docker compose --file website/compose.yaml stop"
 
 [tasks.check]
 description = "Run all local verification checks"
-depends = ["format-check", "lint", "deadcode", "test", "ui-check", "compose-check"]
+depends = ["format-check", "lint", "package-check", "test", "ui-check", "compose-check"]

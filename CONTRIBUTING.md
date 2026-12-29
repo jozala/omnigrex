@@ -13,7 +13,8 @@ mise install
 mise run check
 ```
 
-The gate checks Go formatting, static analysis, dead code, race-enabled unit tests, the UI, Compose configuration, and local documentation links.
+The gate checks Go formatting, static analysis, package reachability and test-support isolation, race-enabled unit tests, the UI, Compose configuration, and local documentation links.
+Function-level dead-code analysis runs in CI; use `mise run deadcode` to run it locally, compiling the pinned tool on demand.
 See [development](docs/contributors/development.md) for source-built images and local stacks, and [testing](docs/contributors/testing.md) for focused and backend-specific gates.
 
 ## Understand the project
