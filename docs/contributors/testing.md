@@ -8,7 +8,7 @@
 mise run check
 ```
 
-This runs formatting checks, `go vet`, dead-code analysis, race-enabled unit tests, the [checks of the UI](development.md#work-on-the-ui), Compose validation, and repository-local documentation links.
+This runs formatting checks, `go vet`, package reachability and test-support isolation, race-enabled unit tests, the [checks of the UI](development.md#work-on-the-ui), Compose validation, and repository-local documentation links.
 Run the narrowest relevant tests during implementation, then this gate for code changes.
 Use `mise run docs-check` for a documentation-only link/anchor pass.
 Use `mise run docs-site-check` for the Astro/Starlight build and generated-site checks.
@@ -17,7 +17,11 @@ See [mise.toml](../../mise.toml) for the exact executable commands.
 
 Tests live in the package whose code they specify.
 Fixtures shared by the MCP gateway, GitHub capability provider, and clarification tests live in `internal/mcp/mcptest`, which only tests import.
-The dead-code gate exempts that package and fails if any production package imports it.
+The package check exempts that package from production reachability and fails if any production package imports it.
+Function-level dead-code analysis runs in Pull Request CI, not in `mise run check`.
+Run `mise run deadcode` to compile the pinned analyzer on demand and check locally; both use the version in `scripts/deadcode.sh`.
+The development image caches the analyzer's modules in its local Go proxy; checksum lookups may still need network access, as described in the [image-local proxy decision](../decisions/0026-use-an-image-local-go-module-source.md).
+An unused function left by a local check is therefore reported by CI.
 
 ## Browser suites of the UI
 
