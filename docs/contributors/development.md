@@ -5,15 +5,16 @@
 ## Install and check
 
 Clone the repository and install mise, Git, and Docker with Compose 2.33.1 or newer.
-The pinned Go and Node toolchains and the dead-code tool are declared in [mise.toml](../../mise.toml).
+The pinned Go and Node toolchains are declared in [mise.toml](../../mise.toml).
 
 ```sh
 mise install
 mise run check
 ```
 
-The normal gate formats nothing automatically: it checks formatting, static analysis, dead code, race-enabled unit tests, the UI, Compose rendering, and documentation links.
+The normal gate formats nothing automatically: it checks formatting, static analysis, package reachability and test-support isolation, race-enabled unit tests, the UI, Compose rendering, and documentation links.
 Use `mise run format` to apply Go formatting and `mise run ui-format` to apply that of the UI when needed.
+Use `mise run deadcode` for the function-level analysis that CI also runs; it compiles the pinned tool only when requested.
 Compose rendering uses fixture values and does not require deployment secrets or start containers.
 
 ## Work on the UI

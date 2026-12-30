@@ -8,9 +8,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 # Download all versions in the project graph, including lazy-loaded dependencies.
 RUN go mod download all
-COPY mise.toml ./
+COPY scripts/deadcode.sh ./
 # Include the Go-based development tools' module graphs, without retaining binaries.
-RUN deadcode_version="$(sed -n 's/^"go:golang.org\/x\/tools\/cmd\/deadcode" = "\(.*\)"/\1/p' mise.toml)" && \
+RUN deadcode_version="$(sed -n "s/^deadcode_version='\(.*\)'/\1/p" deadcode.sh)" && \
     test -n "$deadcode_version" && go install "golang.org/x/tools/cmd/deadcode@$deadcode_version"
 COPY agent/environments/omnigrex/deb-packages.sha256 /tmp/deb-packages.sha256
 RUN test "$TARGETARCH" = amd64 && mkdir /debs && \
@@ -89,8 +89,11 @@ ENTRYPOINT ["/opt/qualification/cache.test", "-test.v"]
 FROM cache-qualification AS repository-qualification
 COPY . /workspace
 COPY --from=development-docs / /workspace/docs/
+COPY --from=development-workflows / /workspace/.github/
+COPY --from=development-website /Dockerfile /workspace/website/Dockerfile
+COPY --from=development-website /scripts/build.sh /scripts/changes.mjs /workspace/website/scripts/
 ENV PATH=/opt/qualification/go/bin:/usr/local/bin:/usr/bin:/bin \
     HOME=/tmp GOPATH=/var/tmp/go-modules GOCACHE=/var/tmp/go-build \
     GOPROXY=file:///opt/omnigrex/go-proxy,https://proxy.golang.org,direct \
     GOFLAGS="-p=2 -modcacherw" GOMAXPROCS=4
-ENTRYPOINT ["/bin/sh", "scripts/go-test.sh", "-race", "./..."]
+ENTRYPOINT ["/bin/sh", "scripts/go-test.sh", "-race", "./...", "./.github/workflows"]
