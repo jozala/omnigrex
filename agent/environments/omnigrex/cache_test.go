@@ -170,3 +170,32 @@ func TestMisePreservesUpstreamAndDoesNotDuplicateLocalSource(t *testing.T) {
 		}
 	}
 }
+
+func TestMiseExportsNpmCacheToChildEnvironment(t *testing.T) {
+	environment := cacheEnvironment(t)
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "mise.toml"), []byte("[env]\n_.source = '/opt/qualification/development-environment.sh'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	environment = append(environment, "MISE_TRUSTED_CONFIG_PATHS="+directory)
+	const cache = "/home/omnigrex/.local/share/omnigrex-tool-data/assignment/npm-cache"
+	for _, initial := range []string{"unset", "", "/custom cache/npm", cache} {
+		t.Run(initial, func(t *testing.T) {
+			inherited := append([]string(nil), environment...)
+			if initial != "unset" {
+				inherited = append(inherited, "NPM_CONFIG_CACHE="+initial)
+			}
+			want := initial
+			if initial == "unset" || initial == "" {
+				want = cache
+			}
+			// Inspect the effective child environment, not mise env's diff,
+			// which can omit an unchanged inherited override. Do not write to
+			// tool-data: the offline qualification root is read-only.
+			got := run(t, directory, inherited, "/usr/local/bin/mise", "exec", "--", "sh", "-ec", `printf '%s' "$NPM_CONFIG_CACHE"`)
+			if string(got) != want {
+				t.Fatalf("cache %q activated as %q; want %q", initial, got, want)
+			}
+		})
+	}
+}
