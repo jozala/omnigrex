@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted
 date: 2026-10-18
 decision-makers: [Mariusz]
 ---

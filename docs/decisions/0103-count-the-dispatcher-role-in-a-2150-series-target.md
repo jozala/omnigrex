@@ -1,12 +1,12 @@
 ---
-status: accepted
+status: Accepted; amends the series target of 0062-sample-mounted-storage-without-fleet-accounting; later changes noted in the record
 date: 2026-12-21
 decision-makers: [Mariusz]
 ---
 # Count the Dispatcher Role in a 2150-series target
 
 ## Context
-[Decision 0062](0062-sample-mounted-storage-without-fleet-accounting.md) set the reviewed classic-series target to 2050 for one resource identity.
+[Decision 0062-sample-mounted-storage-without-fleet-accounting](0062-sample-mounted-storage-without-fleet-accounting.md) set the reviewed classic-series target to 2050 for one resource identity.
 Milestone M7 grew the role-labelled metrics on two axes.
 Slice S5 added the `github_merge` Stage's Human Handoff causes `MERGE_REFUSED` and `MERGE_TIMED_OUT`, and slice S1 added the `DISPATCHER` Workflow Role, which every role-labelled metric now carries: the Human Handoff counter and the five Agent Turn step-budget instruments.
 The series-budget tests still enumerated four step-budget Role categories and five Handoff role values, so they missed the Dispatcher's series.
@@ -18,7 +18,7 @@ Both exceed 2050.
 Raise the classic-series target to 2150 and count `DISPATCHER` in every series-budget test.
 Keep the `role` label on every role-labelled metric.
 The 2093-series ceiling leaves 57 backend metadata series.
-This amends only the series target of decision 0062.
+This amends only the series target of decision 0062-sample-mounted-storage-without-fleet-accounting.
 
 ## Rationale
 Cutting role cardinality, by folding the Dispatcher into `unknown` or dropping `role` from the step-budget instruments, would keep the old target but drop the per-Role detail operators use to tell a Dispatcher's step-budget pressure or Human Handoffs from a Developer's or Planner's.

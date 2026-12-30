@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted
 date: 2026-12-29
 decision-makers: [jozala]
 ---

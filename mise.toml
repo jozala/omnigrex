@@ -296,8 +296,8 @@ description = "Build the orchestrator image"
 run = "docker build --tag omnigrex/orchestrator:dev ."
 
 [tasks.docs-check]
-description = "Check public Markdown links and heading anchors without network access"
-run = "go test ./internal/documentation -run TestDocumentationLinks -count=1"
+description = "Check public Markdown links, heading anchors, and decision records without network access"
+run = "go test ./internal/documentation -count=1"
 
 [tasks.docs-site-preview]
 description = "Build and serve the local Astro and Starlight prototype in Docker"

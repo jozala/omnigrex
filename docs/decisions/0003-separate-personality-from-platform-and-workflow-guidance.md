@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; mergeability guidance placement amended by 0091
 date: 2026-10-04
 decision-makers: [Mariusz]
 ---

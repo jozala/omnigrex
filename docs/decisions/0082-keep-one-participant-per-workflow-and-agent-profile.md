@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; supersedes 0048
 date: 2026-12-10
 decision-makers: [Mariusz]
 ---

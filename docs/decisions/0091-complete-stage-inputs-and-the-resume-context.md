@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; amends 0003; comment filter clause and Issue body bound superseded by 0094; amended by 0108 and 0109
 date: 2026-12-12
 decision-makers: [Mariusz]
 ---

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; supersedes 0125; amends 0036 and 0124
 date: 2026-12-28
 decision-makers: [Claude Code, delegated by Mariusz]
 ---

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; closure rule amended by 0099; amended by 0110
 date: 2026-12-09
 decision-makers: [Mariusz]
 ---

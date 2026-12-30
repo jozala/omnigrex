@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; amended by 0104
 date: 2026-10-28
 decision-makers: [Implementation agent]
 ---

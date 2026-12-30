@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; settings-file part superseded by 0089; amended by 0093 and 0095; extended by 0096; Human Handoff notice and the Change Proposal of an action amended by 0106
 date: 2026-12-10
 decision-makers: [Mariusz]
 ---

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; amended by 0110
 date: 2026-12-10
 decision-makers: [Mariusz, phase-two delivery orchestrator]
 ---

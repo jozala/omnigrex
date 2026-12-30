@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; amends ADR 0011 and 0081
 date: 2026-12-11
 decision-makers: [Mariusz]
 ---

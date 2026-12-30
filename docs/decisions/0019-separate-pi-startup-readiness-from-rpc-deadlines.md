@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: Proposed
 date: 2026-10-12
 decision-makers: [Implementation agent]
 ---

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; amends 0031
 date: 2026-12-27
 decision-makers: [Mariusz]
 ---

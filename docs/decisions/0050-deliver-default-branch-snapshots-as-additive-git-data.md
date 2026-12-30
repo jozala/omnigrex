@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted
 date: 2026-10-27
 decision-makers: [Omnigrex Developer for Work Item 147]
 ---

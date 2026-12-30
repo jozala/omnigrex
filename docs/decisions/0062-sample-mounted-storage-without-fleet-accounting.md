@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; series target amended by 0103
 date: 2026-11-06
 decision-makers: [Implementation agent]
 ---

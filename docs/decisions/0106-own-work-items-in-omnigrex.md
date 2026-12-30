@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; amends 0083 and 0087 and supersedes ADR 0001 in part; the offered repositories amended by 0117; later changes noted in the record
 date: 2026-12-23
 decision-makers: [Mariusz]
 ---

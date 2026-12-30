@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; extends 0086 and amends the hook rules of 0083
 date: 2026-12-20
 decision-makers: [Mariusz]
 ---

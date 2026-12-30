@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted
 date: 2026-10-25
 decision-makers: [Work Item owner]
 ---

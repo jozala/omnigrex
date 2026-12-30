@@ -1,5 +1,5 @@
 ---
-status: superseded
+status: Superseded by 0084
 date: 2026-11-03
 decision-makers: [Omnigrex Developer]
 ---

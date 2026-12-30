@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; supersedes the settings-file part of 0083; amended by 0095
 date: 2026-12-11
 decision-makers: [Mariusz]
 ---

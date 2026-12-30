@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; branch renamed to `omnigrex/publish/w-<n>/<stage>` by 0106; later changes noted in the record
 date: 2026-12-20
 decision-makers: [Mariusz]
 ---
