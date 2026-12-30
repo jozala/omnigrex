@@ -62,7 +62,7 @@ Every test adds time to every later run, so treat its time as part of its cost.
   mise run check
   ```
 
-- Run `mise run check` for every code change, plus the narrowest applicable tests.
+- Outside Omnigrex, run `mise run check` for every code change, plus the narrowest applicable tests.
   Run `mise run test-integration` when Docker-backed behavior is affected; it needs Docker.
   `mise run test-compose` delegates to disposable Pi deployment smoke with isolated fixture resources; inspect the selected task/script before running full-stack gates on a shared host.
 
@@ -74,4 +74,19 @@ Every test adds time to every later run, so treat its time as part of its cost.
 ## Omnigrex-run versus external agents
 
 - Agents run by Omnigrex must also follow their `.omnigrex/team/` Role instructions and use Omnigrex MCP tools for all GitHub reads and mutations.
-- This file stays applicable outside Omnigrex: external agents follow the same read-first, focused-change, and verification discipline with their own GitHub tooling, without duplicating Role profiles or the operator guide.
+- For an Omnigrex-run Developer, the following replaces the full local verification gate above in `development`, `review_fix`, and `ci_fix`:
+  - Run format and lint for the affected sources, plus tests of the changed packages.
+    For UI changes, include the browser specs covering the changed behavior, not just unit tests.
+    Use the [testing guide](docs/contributors/testing.md) for focused commands.
+  - In `ci_fix`, read the failure diagnostics and rerun the tests that failed in CI, plus format and lint, rather than the full suites.
+  - When only merging `main`, verify that the merge is clean, run format and lint, then publish.
+    Run tests only if resolving a conflict changed code, and focus them on that code.
+  - Leave full suites, including `mise run check`, `mise run test-integration`, and the full browser suite, to CI.
+    Do not start, wait for, or repeat those suites locally, including after publication.
+    A passing CI check covering a required command on the published commit satisfies an acceptance criterion such as "`mise run check` passes"; do not duplicate that command locally to satisfy the wording.
+  - Review the complete diff, publish, and promptly declare the Stage's `published` outcome with `complete_stage`.
+    State which focused checks passed and which checks were left to CI in the PR and outcome summary.
+    Do not poll or wait for CI: the CI Stage waits without an agent and starts `ci_fix` on failure.
+    Checks intentionally left to CI are not missing local evidence or a reason to declare `blocked`.
+- A Reviewer accepts "left to CI" for full local suites and verifies the published head's CI evidence; in the development Workflow, review starts after the CI Stage passes.
+- This file stays applicable outside Omnigrex: external agents still run `mise run check` and applicable integration tests under the verification rules above, using their own GitHub tooling without duplicating Role profiles or the operator guide.

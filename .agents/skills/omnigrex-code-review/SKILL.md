@@ -29,6 +29,8 @@ Retrieve failed-step diagnostics before judging a CI failure; run duration and p
 Use continuation or targeted search before concluding that incomplete diagnostics contain no relevant failure evidence.
 Distinguish code defects from unavailable services or toolchain mismatches; use current-head CI evidence where it covers a local gap.
 An environment failure alone does not prove the Change Proposal is defective, but missing required evidence may prevent a verdict.
+For an Omnigrex-run Developer, accept full local suites reported as "left to CI" under `AGENTS.md`; they are not missing evidence or a reason to require duplicate local runs.
+In the development Workflow, the CI Stage gates review; verify the current head's CI evidence rather than demanding local full-suite results, including for acceptance criteria requiring those checks to pass.
 Green CI establishes only the behavior exercised by its checks, not complete Work Item coverage.
 
 ## Validate findings
