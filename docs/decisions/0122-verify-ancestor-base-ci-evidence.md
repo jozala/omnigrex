@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; supersedes the exact-tip clause of 0047
 date: 2026-12-28
 decision-makers: [Mariusz]
 ---

@@ -44,7 +44,7 @@ Use plain hyphens rather than em dashes.
 mise run docs-check
 ```
 
-The documentation check validates repository-local Markdown links and heading anchors without network access.
+The documentation check validates repository-local Markdown links, heading anchors, and decision-record naming, status, and relationships without network access.
 Operational shell examples also have focused executable checks; preserve those when moving procedures.
 
 ## Third-party material

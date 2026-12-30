@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; supersedes 0052, 0058, 0059, and 0067
 date: 2026-12-10
 decision-makers: [Mariusz]
 ---

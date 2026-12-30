@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; supersedes 0004; amended by 0092
 date: 2026-12-11
 decision-makers: [Mariusz]
 ---

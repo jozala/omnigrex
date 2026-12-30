@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; amended by 0121
 date: 2026-10-21
 decision-makers: [OpenCode implementation agent]
 ---

@@ -10,7 +10,7 @@ mise run check
 
 This runs formatting checks, `go vet`, package reachability and test-support isolation, race-enabled unit tests, the [checks of the UI](development.md#work-on-the-ui), Compose validation, and repository-local documentation links.
 Run the narrowest relevant tests during implementation, then this gate for code changes.
-Use `mise run docs-check` for a documentation-only link/anchor pass.
+Use `mise run docs-check` for documentation links, anchors, and decision-record validation.
 Use `mise run docs-site-check` for the Astro/Starlight build and generated-site checks.
 Use `mise exec -- go test -race ./.github/workflows` for the website and application CI contracts, which are not included by `go test ./...` because the directory is hidden.
 See [mise.toml](../../mise.toml) for the exact executable commands.

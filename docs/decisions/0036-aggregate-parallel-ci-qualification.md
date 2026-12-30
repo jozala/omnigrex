@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; amended by 0105, 0124, 0126, and 0127
 date: 2026-10-21
 decision-makers: [OpenCode implementation agent, delegated by Mariusz]
 ---

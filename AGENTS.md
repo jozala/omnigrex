@@ -9,7 +9,7 @@ Read the minimum repository context needed for the change.
 - `CONTEXT.md` - domain terminology (Work Item, Workflow, Change Proposal, Role, Agent Session, and related terms).
   Use these terms.
 - `docs/adr/` - architecture decisions behind the current design.
-- `docs/decisions/README.md` - index of new project decisions and existing ADRs.
+- `docs/decisions/README.md` - project decisions and existing ADRs; read the decision index with `(cd docs/decisions && grep '^status:' *.md)`.
 - `docs/operators/README.md` - deployment, GitHub Apps, secrets, backup/restore, and recovery procedures. Link to the focused procedure; do not copy it here.
 - `docs/repository-owners/README.md` and `docs/users/README.md` - repository setup and everyday GitHub use.
 

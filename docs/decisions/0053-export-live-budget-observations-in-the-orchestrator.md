@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted; budget handoff counter replaced by 0088
 date: 2026-10-27
 decision-makers: [Implementation agent]
 ---

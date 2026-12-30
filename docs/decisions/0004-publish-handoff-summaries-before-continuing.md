@@ -1,5 +1,5 @@
 ---
-status: superseded
+status: Superseded by 0086
 date: 2026-10-04
 decision-makers: [Mariusz]
 ---

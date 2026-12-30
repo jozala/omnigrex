@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: Accepted
 date: 2026-10-17
 decision-makers: [Implementation agent]
 ---

@@ -1,5 +1,5 @@
 ---
-status: superseded
+status: Superseded in part by 0122; other requirements retained
 date: 2026-10-27
 decision-makers: [Omnigrex implementation agent]
 ---

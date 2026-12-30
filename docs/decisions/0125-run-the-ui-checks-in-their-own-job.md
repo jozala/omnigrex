@@ -1,5 +1,5 @@
 ---
-status: superseded
+status: Superseded by 0126
 date: 2026-12-28
 decision-makers: [Claude Code, delegated by Mariusz]
 ---

@@ -1,5 +1,5 @@
 ---
-status: superseded
+status: Superseded by 0020; publication gates retained, amended by 0127
 date: 2026-10-11
 decision-makers: [OpenCode implementation agent]
 ---
