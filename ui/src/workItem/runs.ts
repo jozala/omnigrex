@@ -2,8 +2,7 @@ import type { TimelineEntry, WorkItem } from '../api/client.ts';
 import { keysOf } from './keys.ts';
 
 /**
- * One run of a Stage: its start, its end, and in `said` the outcomes and the outputs that it declared. `asked` says that
- * the last outcome only asked a person, after which the run waited.
+ * One run of a Stage: its start, its end, and in `said` the outcomes and the outputs that it declared.
  */
 export type Run = {
   id: string;
@@ -11,7 +10,6 @@ export type Run = {
   started?: string;
   ended?: string;
   said: TimelineEntry[];
-  asked?: boolean;
 };
 
 /** What stands in the timeline: a run of a Stage, or any other entry. */
@@ -30,26 +28,12 @@ export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
   const attempts = [attempt];
   // The latest run of each Stage in the Attempt.
   let runs = new Map<string, Run>();
-  let last: Run | undefined;
   let report: string | undefined;
-  // Whether nobody answered the latest question round yet, and whether that was so at the latest outcome.
-  let open = false;
-  let declaredOpen = false;
-
   function begin(id: string, stage: string, started?: string): Run {
     const run: Run = { id, stage, started, said: [] };
     runs.set(stage, run);
-    last = run;
     attempt.items.push({ id, run });
     return run;
-  }
-
-  /** The latest run waited for a person at the time at, so the outcome that it declared was a question. */
-  function waited(at: string) {
-    if (last && declaredOpen && (!last.ended || last.ended === at)) {
-      last.asked = true;
-    }
-    declaredOpen = false;
   }
 
   for (const [index, entry] of entries.entries()) {
@@ -67,18 +51,15 @@ export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
       }
       case 'stage_started':
         begin(id, stage, at);
-        open = false;
         break;
       case 'stage_ended':
         (run ?? begin(id, stage)).ended = at;
         break;
       case 'outcome': {
         // Omnigrex did not always record the starts, so another outcome can be that of another run.
-        const over = run && (!run.started || run.ended) && outcomeOf(run);
+        const over = run && (!run.started || run.ended) && declarationOf(run);
         const declaring = run && !over ? run : begin(id, stage);
         declaring.said.push(entry);
-        declaring.asked = false;
-        declaredOpen = open;
         report = entry.text;
         break;
       }
@@ -88,21 +69,9 @@ export function attemptsOf(entries: TimelineEntry[]): AttemptItems[] {
       case 'human_handoff': {
         const reported = repeats(entry.text, report);
         attempt.items.push({ id, entry: reported ? { ...entry, text: undefined } : entry });
-        // One that repeats the report comes from what the run declared, and not from the end of its wait.
-        if (!reported) {
-          waited(at);
-        }
         break;
       }
       default:
-        if (kind === 'question_round') {
-          open = true;
-        } else if (kind === 'answer') {
-          open = false;
-          waited(at);
-        } else if (kind === 'attempt_cancelled') {
-          waited(at);
-        }
         attempt.items.push({ id, entry });
     }
   }
@@ -131,9 +100,17 @@ export function repeats(text?: string, report?: string): boolean {
   return text.endsWith(report) || (begin >= 0 && text.endsWith('...') && report.startsWith(text.slice(begin, -3)));
 }
 
-/** The outcome that a run declared last, since an agent that asked a person goes on after that. One that ended then has none. */
-export const outcomeOf = ({ said, ended, asked }: Run): string | undefined =>
-  ended && asked ? undefined : (said.findLast(({ kind }) => kind === 'outcome') ?? said.at(-1))?.outcome;
+/** The last actual declaration, also when its result is hidden. Used for historical run boundaries. */
+const declarationOf = ({ said }: Run): TimelineEntry | undefined => said.findLast(({ kind }) => kind === 'outcome');
+
+/** The selected declaration supplies both result text and kind. An ended input yield has no result. */
+export function resultOf(run: Run): TimelineEntry | undefined {
+  const declared = declarationOf(run);
+  return run.ended && declared?.outcome_kind === 'needs_human_input' ? undefined : declared;
+}
+
+/** The name of the selected result, for callers that only need text. */
+export const outcomeOf = (run: Run): string | undefined => resultOf(run)?.outcome;
 
 /** What a run reported last, which is the text of its outcome, or else of an output. */
 export function reportOf(said: Run['said']): string | undefined {

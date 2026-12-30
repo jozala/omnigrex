@@ -136,6 +136,7 @@ An accepted decision is not a claim that its implementation has shipped; follow 
 | [0126: Run the microVM tests on two machines](0126-run-the-microvm-tests-on-two-machines.md) | Accepted; supersedes [0125](0125-run-the-ui-checks-in-their-own-job.md); amends [0036](0036-aggregate-parallel-ci-qualification.md) and [0124](0124-run-the-unit-tests-once-in-the-development-image.md) | 2026-12-28 |
 | [0127: Publish main beside the qualifications](0127-publish-main-beside-the-qualifications.md) | Accepted; amends [0018](0018-gate-pi-publication-on-both-backend-deployments.md) and [0036](0036-aggregate-parallel-ci-qualification.md) | 2026-12-28 |
 | [0128: Run function-level dead-code analysis on demand locally](0128-run-function-deadcode-analysis-on-demand.md) | Accepted | 2026-12-29 |
+| [0129: Display Stage results by their declared outcome kind](0129-display-stage-results-by-outcome-kind.md) | Accepted | 2026-12-28 |
 
 ## Architectural decision records
 

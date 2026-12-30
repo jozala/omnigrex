@@ -928,6 +928,9 @@ components:
         attempt: {type: integer, description: "The number of the Workflow Attempt that started or ended."}
         stage: {type: string, description: "The Stage that started or ended, or that declared the outcome or the Stage output."}
         outcome: {type: string, description: "The name of the outcome that was declared."}
+        outcome_kind:
+          type: string
+          description: "The Workflow outcome kind resolved from the declaring activation's Stage in its Attempt's immutable Definition snapshot. Only present on outcome entries; absent when historical metadata cannot resolve it. Names do not imply kinds. New kinds may be added."
         plan_revision: {type: string, description: "The reference of the plan revision that the Stage output is, such as P1, absent for any other output."}
         cause: {type: string, description: "Why Omnigrex stopped the work with a Human Handoff, for a person to read."}
         reference: {type: string, description: "The reference of a question round, such as R1, or of a person's answer, amendment, or instruction, such as A1."}

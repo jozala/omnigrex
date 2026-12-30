@@ -24,12 +24,32 @@ export const long = (name: string) => [words(name, 120), words(name, 20, 121), w
 /** What the timeline has of one run of a Stage, which goes on while `to` is missing. */
 export function run(
   stage: string,
-  { from, to, outcome, text }: { from: number; to?: number; outcome?: string; text?: string },
+  {
+    from,
+    to,
+    outcome,
+    outcome_kind,
+    text,
+  }: {
+    from: number;
+    to?: number;
+    outcome?: string;
+    outcome_kind?: string;
+    text?: string;
+  },
 ): Schemas['TimelineEntry'][] {
   const entries: Schemas['TimelineEntry'][] = [{ kind: 'stage_started', at: minute(from), stage }];
   if (to !== undefined && outcome !== undefined) {
     // What Omnigrex decides itself, such as the outcome of checks, comes without a text.
-    entries.push({ kind: 'outcome', at: minute(to), author: text ? writer : omnigrex, stage, outcome, text });
+    entries.push({
+      kind: 'outcome',
+      at: minute(to),
+      author: text ? writer : omnigrex,
+      stage,
+      outcome,
+      outcome_kind,
+      text,
+    });
   }
   if (to !== undefined) {
     entries.push({ kind: 'stage_ended', at: minute(to), stage });

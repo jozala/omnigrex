@@ -47,6 +47,7 @@ type timelineEntry struct {
 	Deleted      bool                     `json:"deleted,omitempty"`
 	Attempt      int                      `json:"attempt,omitempty"`
 	Stage        string                   `json:"stage,omitempty"`
+	OutcomeKind  string                   `json:"outcome_kind,omitempty"`
 	Outcome      string                   `json:"outcome,omitempty"`
 	PlanRevision string                   `json:"plan_revision,omitempty"`
 	Cause        string                   `json:"cause,omitempty"`
@@ -161,7 +162,7 @@ func (handler handler) refusePage(response http.ResponseWriter, request *http.Re
 func timelineEntryOf(entry coordinator.TimelineEntry) timelineEntry {
 	shown := timelineEntry{
 		Kind: entry.Kind, At: entry.At.UTC(), Text: entry.Text, URL: entry.URL, Edited: entry.Edited, Deleted: entry.Deleted,
-		Attempt: entry.Attempt, Stage: entry.Stage, Outcome: entry.Outcome, PlanRevision: entry.PlanRevision, Cause: entry.Cause,
+		Attempt: entry.Attempt, Stage: entry.Stage, Outcome: entry.Outcome, OutcomeKind: entry.OutcomeKind, PlanRevision: entry.PlanRevision, Cause: entry.Cause,
 		Reference: entry.Reference, Target: entry.Target, Open: entry.Open, AmendmentRefusal: entry.AmendmentRefusal,
 	}
 	if entry.Author.Name != "" {
