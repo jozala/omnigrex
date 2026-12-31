@@ -23,6 +23,46 @@ Run `mise run deadcode` to compile the pinned analyzer on demand and check local
 The development image caches the analyzer's modules in its local Go proxy; checksum lookups may still need network access, as described in the [image-local proxy decision](../decisions/0026-use-an-image-local-go-module-source.md).
 An unused function left by a local check is therefore reported by CI.
 
+### Agents run by Omnigrex
+
+The [Omnigrex verification exception](../../AGENTS.md#omnigrex-run-versus-external-agents) replaces the full local gate for Omnigrex-run Developers, including `review_fix`, `ci_fix`, and `resolve_conflict`.
+Run format and lint for affected sources and tests of the changed packages, including the browser specs covering changed UI behavior.
+For example, for a Go package change, replace the package below with the changed packages:
+
+```sh
+mise run format-check
+mise run lint
+mise exec -- sh scripts/go-test.sh -race ./internal/coordinator
+```
+
+For UI changes, install the pinned packages with `mise run ui-install`, then run the relevant checks and unit test files, for example:
+
+```sh
+cd ui
+npm run check:client
+npm run check:types
+npm run check:lint
+node --test tests/changed-behavior.test.ts
+```
+
+Replace the illustrative test filename with the files covering the changed behavior.
+Also build with `mise run ui-build`, ensure the pinned browser is installed with `cd ui && PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install --only-shell chromium`, and run the relevant browser specs, for example from `ui/`:
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=0 npx playwright test browser/readingEdges.spec.ts
+```
+
+For a changed cross-page flow, select its spec with `--config playwright.program.config.ts` instead.
+Do not substitute the full `ui-check` or `test-ui-browser` task for these focused checks.
+For Docker-backed changes, select the affected integration packages or tests after preparing their fixtures, rather than running the full `test-integration` task.
+In `ci_fix`, rerun the tests that failed in CI plus format and lint, not all suites.
+For a Turn that only merges the base branch named by the Stage (such as `main`), verify that the merge is clean and run format and lint; run focused tests only if resolving a conflict changed code.
+Review the complete diff, publish, and promptly declare `published` without waiting for CI or a full local suite.
+Name the checks left to CI in the PR and Stage outcome summary; they are not missing local evidence or blockers.
+A passing CI check covering a required command on the published commit satisfies acceptance criteria requiring it to pass, including `mise run check`.
+The CI Stage waits without an agent and starts `ci_fix` if a check fails.
+External agents and other contributors keep the normal local gate.
+
 ## Browser suites of the UI
 
 ```sh
@@ -193,7 +233,7 @@ The gate covers the following:
 - `TestNativeCoordinatedReleasePayload` checks the actual CLI, firmware, loaded FFI hashes, runtime paths, and the provenance of the patched guest agent.
 
 These are bounded regressions, not a guarantee that they cover every production schedule or outage.
-Agents that Omnigrex runs do the non-KVM checks locally and take native evidence from the CI of the pull request; a `/dev/kvm` in the guest is no permission to run these gates there.
+Agents that Omnigrex runs use the focused checks above and leave full backend qualification, including native evidence, to the CI of the pull request; a `/dev/kvm` in the guest is no permission to run these gates there.
 
 ## Live external gates
 

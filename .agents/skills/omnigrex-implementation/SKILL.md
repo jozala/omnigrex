@@ -25,13 +25,27 @@ Documentation-only and trivial changes need proportionate verification rather th
 
 ## Verify and inspect
 
-Run focused checks while iterating and repository-required checks after the final relevant changes.
+Run focused checks while iterating and repository-required local checks after the final relevant changes.
+For agents run by Omnigrex, follow the verification exception in `AGENTS.md` in every implementation or revision Turn, including `development`, `review_fix`, `ci_fix`, and `resolve_conflict`:
+
+- Run format and lint for affected sources and tests of the changed packages; UI changes also require the browser specs covering the changed behavior.
+- For CI repair, read the failing checks and diagnostics, then rerun the tests that failed plus format and lint, not the full suites.
+- For a Turn that only merges the base branch named by the Stage (such as `main`), verify a clean merge and run format and lint, then publish; run focused tests only if conflict resolution changed code.
+- Leave full suites such as `mise run check`, `mise run test-integration`, and the full browser suite to CI, even when acceptance criteria ask for those commands to pass.
+  Passing CI evidence covering the command on the published commit satisfies that criterion.
+- Inspect the complete diff before publication, publish, and promptly declare the Stage's `published` outcome through `complete_stage`.
+  Record the focused checks actually run and name the checks left to CI in the PR and outcome summary.
+  Do not wait for or poll CI, or start, wait for, or repeat full local suites before or after publication.
+  The CI Stage waits without an agent and starts `ci_fix` on failure.
+  Intentionally deferred CI checks are not missing evidence and must not cause `blocked` or delay the outcome.
+
+Outside Omnigrex, run the normal repository-required checks, including `mise run check`, and inspect available CI results for the published head before requesting review.
 Investigate failures instead of weakening assertions or disabling checks merely to obtain a pass.
-Inspect available CI results for the published head before requesting review; retrieve failed-step diagnostics before choosing a correction.
+When diagnosing CI failures, retrieve failed-step diagnostics before choosing a correction.
 Use continuation or targeted search when diagnostics are incomplete; run duration and passing local tests do not establish the failure's cause.
-Distinguish passed, failed, pending, skipped, and unavailable checks.
+Distinguish passed, failed, pending, skipped, unavailable, and left-to-CI checks; never describe pending CI as passed.
 Separate code failures from unavailable services or toolchain mismatches, and use current-head CI evidence where it covers a local gap.
-Missing required evidence must be resolved or reported as a blocker.
+Missing required local evidence must be resolved or reported as a blocker; this does not include full suites intentionally left to CI under the Omnigrex exception.
 
 Inspect the complete diff for missing requirements, unintended changes, and unnecessary complexity.
 Before each handoff, check supporting artifacts affected by changed behavior, including after substantive revisions.

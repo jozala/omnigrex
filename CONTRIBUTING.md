@@ -27,6 +27,9 @@ See [development](docs/contributors/development.md) for source-built images and 
 
 Write behavior-focused tests for implementation changes and run the narrowest applicable tests plus `mise run check`.
 Run Docker-backed integration tests when their behavior is affected.
+For agents run by Omnigrex, the [Omnigrex verification exception](AGENTS.md#omnigrex-run-versus-external-agents) replaces these full local runs with focused tests, format, and lint, then publication and the `published` Stage outcome without waiting for CI.
+Full suites run in CI; passing CI evidence for the published commit satisfies acceptance criteria requiring those checks to pass.
+External agents and other contributors keep the normal local gate above.
 The [testing guide](docs/contributors/testing.md) explains fixtures, backend requirements, and opt-in live tests.
 
 ## Documentation
