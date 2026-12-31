@@ -5,11 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
 func TestPiDeploymentArtifacts(t *testing.T) {
@@ -86,6 +90,26 @@ func TestPiDeploymentArtifacts(t *testing.T) {
 			if !strings.Contains(text, required) {
 				t.Errorf("%s missing %s", name, required)
 			}
+		}
+	}
+}
+
+func TestPostgresImageIsTheSameEverywhere(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	root := filepath.Join(filepath.Dir(file), "../..")
+	image := regexp.MustCompile(`postgres:[0-9][^\s"'/]*@sha256:[0-9a-f]+`)
+	for name, want := range map[string][]string{
+		"compose.yaml":           {postgrestest.Image},
+		"deploy/compose.pi.yaml": {postgrestest.Image},
+		// It reads the image from compose.yaml instead of having its own.
+		"scripts/test-pi-workflow.sh": nil,
+	} {
+		content, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := image.FindAllString(string(content), -1); !slices.Equal(got, want) {
+			t.Errorf("%s has the PostgreSQL images %q, want %q as in postgrestest.Image", name, got, want)
 		}
 	}
 }

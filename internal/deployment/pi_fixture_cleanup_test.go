@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
 func assertNamedFixtureContainerCleanup(t *testing.T, calls, prefix, suffix string) {
@@ -79,9 +77,6 @@ exit 0
 				t.Fatal(err)
 			}
 			calls := string(content)
-			if !strings.Contains(calls, "pull --quiet "+postgrestest.Image+"\n") {
-				t.Errorf("the script did not pull %s: the PostgreSQL images in compose.yaml and postgrestest.Image must match\n%s", postgrestest.Image, calls)
-			}
 			assertNamedFixtureContainerCleanup(t, calls, "pi-workflow-", "-database")
 			created := make(map[string]bool)
 			removed := make(map[string]bool)
