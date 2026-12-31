@@ -106,12 +106,12 @@ exit 0
 
 func TestPiWorkflowRunsOnTheDeployedPostgres(t *testing.T) {
 	root := t.TempDir()
-	// The script stops at the network, right after it pulled the database image.
+	// The script stops when it starts the database.
 	stub := `#!/bin/sh
 printf '%s\n' "$*" >> "${0%/*}/calls"
 case "$1 $2" in
   'image inspect') printf 'amd64\n';;
-  'network create') exit 42;;
+  'run --detach') exit 42;;
 esac
 exit 0
 `
@@ -126,8 +126,8 @@ exit 0
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(calls), "pull --quiet "+postgrestest.Image+"\n") {
-		t.Fatalf("the script did not pull %s, the image in postgrestest.Image:\n%s%s", postgrestest.Image, calls, output)
+	if !strings.Contains(string(calls), "POSTGRES_DB=qualification "+postgrestest.Image+"\n") {
+		t.Fatalf("the script did not start its database from %s, the image in postgrestest.Image:\n%s%s", postgrestest.Image, calls, output)
 	}
 }
 
