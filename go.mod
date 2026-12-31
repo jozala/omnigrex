@@ -2,6 +2,9 @@ module github.com/jozala/omnigrex
 
 go 1.27.0
 
+// npm ci may replace this tree while Go checks discover packages.
+ignore ./ui/node_modules
+
 require (
 	github.com/containerd/errdefs v1.0.0
 	github.com/coreos/go-oidc/v3 v3.21.0
