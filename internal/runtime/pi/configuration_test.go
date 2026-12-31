@@ -140,9 +140,19 @@ func TestEphemeralConfigurationSelectsOnlyRequestedProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, _ := json.Marshal(configuration)
-	if strings.Contains(string(encoded), "must-not-be-delivered") || strings.Contains(string(encoded), "unrelated") {
-		t.Fatal("unrelated provider delivered")
+	encoded, err := json.Marshal(configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var auth map[string]json.RawMessage
+	if err := json.Unmarshal(configuration.Auth, &auth); err != nil {
+		t.Fatal(err)
+	}
+	if len(auth) != 1 || auth["diagnostic"] == nil {
+		t.Fatal("authentication must contain only the requested provider")
+	}
+	if strings.Contains(string(encoded), "must-not-be-delivered") {
+		t.Fatal("unrelated provider key delivered")
 	}
 	if strings.Contains(fmt.Sprintf("%+v %#v", configuration, configuration), "configuration-only-key") {
 		t.Fatal("configuration debug formatting leaked key")
