@@ -74,12 +74,12 @@ Every test adds time to every later run, so treat its time as part of its cost.
 ## Omnigrex-run versus external agents
 
 - Agents run by Omnigrex must also follow their `.omnigrex/team/` Role instructions and use Omnigrex MCP tools for all GitHub reads and mutations.
-- For an Omnigrex-run Developer, the following replaces the full local verification gate above in `development`, `review_fix`, and `ci_fix`:
+- For an Omnigrex-run Developer, the following replaces the full local verification gate above in every Stage that publishes a Change Proposal, including `development`, `review_fix`, `ci_fix`, and `resolve_conflict`:
   - Run format and lint for the affected sources, plus tests of the changed packages.
     For UI changes, include the browser specs covering the changed behavior, not just unit tests.
     Use the [testing guide](docs/contributors/testing.md) for focused commands.
   - In `ci_fix`, read the failure diagnostics and rerun the tests that failed in CI, plus format and lint, rather than the full suites.
-  - When only merging `main`, verify that the merge is clean, run format and lint, then publish.
+  - When only merging the base branch named by the Stage (such as `main`), verify that the merge is clean, run format and lint, then publish.
     Run tests only if resolving a conflict changed code, and focus them on that code.
   - Leave full suites, including `mise run check`, `mise run test-integration`, and the full browser suite, to CI.
     Do not start, wait for, or repeat those suites locally, including after publication.

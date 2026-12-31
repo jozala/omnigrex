@@ -25,7 +25,7 @@ An unused function left by a local check is therefore reported by CI.
 
 ### Agents run by Omnigrex
 
-The [Omnigrex verification exception](../../AGENTS.md#omnigrex-run-versus-external-agents) replaces the full local gate for Omnigrex-run Developers, including `review_fix` and `ci_fix`.
+The [Omnigrex verification exception](../../AGENTS.md#omnigrex-run-versus-external-agents) replaces the full local gate for Omnigrex-run Developers, including `review_fix`, `ci_fix`, and `resolve_conflict`.
 Run format and lint for affected sources and tests of the changed packages, including the browser specs covering changed UI behavior.
 For example, for a Go package change, replace the package below with the changed packages:
 
@@ -56,7 +56,7 @@ For a changed cross-page flow, select its spec with `--config playwright.program
 Do not substitute the full `ui-check` or `test-ui-browser` task for these focused checks.
 For Docker-backed changes, select the affected integration packages or tests after preparing their fixtures, rather than running the full `test-integration` task.
 In `ci_fix`, rerun the tests that failed in CI plus format and lint, not all suites.
-For a Turn that only merges `main`, verify that the merge is clean and run format and lint; run focused tests only if resolving a conflict changed code.
+For a Turn that only merges the base branch named by the Stage (such as `main`), verify that the merge is clean and run format and lint; run focused tests only if resolving a conflict changed code.
 Review the complete diff, publish, and promptly declare `published` without waiting for CI or a full local suite.
 Name the checks left to CI in the PR and Stage outcome summary; they are not missing local evidence or blockers.
 A passing CI check covering a required command on the published commit satisfies acceptance criteria requiring it to pass, including `mise run check`.

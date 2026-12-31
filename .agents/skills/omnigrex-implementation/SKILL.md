@@ -26,11 +26,11 @@ Documentation-only and trivial changes need proportionate verification rather th
 ## Verify and inspect
 
 Run focused checks while iterating and repository-required local checks after the final relevant changes.
-For agents run by Omnigrex, follow the verification exception in `AGENTS.md` in every implementation or revision Turn, including `development`, `review_fix`, and `ci_fix`:
+For agents run by Omnigrex, follow the verification exception in `AGENTS.md` in every implementation or revision Turn, including `development`, `review_fix`, `ci_fix`, and `resolve_conflict`:
 
 - Run format and lint for affected sources and tests of the changed packages; UI changes also require the browser specs covering the changed behavior.
 - For CI repair, read the failing checks and diagnostics, then rerun the tests that failed plus format and lint, not the full suites.
-- For a Turn that only merges `main`, verify a clean merge and run format and lint, then publish; run focused tests only if conflict resolution changed code.
+- For a Turn that only merges the base branch named by the Stage (such as `main`), verify a clean merge and run format and lint, then publish; run focused tests only if conflict resolution changed code.
 - Leave full suites such as `mise run check`, `mise run test-integration`, and the full browser suite to CI, even when acceptance criteria ask for those commands to pass.
   Passing CI evidence covering the command on the published commit satisfies that criterion.
 - Inspect the complete diff before publication, publish, and promptly declare the Stage's `published` outcome through `complete_stage`.

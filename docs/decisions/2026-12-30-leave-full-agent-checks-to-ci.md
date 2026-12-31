@@ -14,8 +14,9 @@ The development Workflow already has an agent-free CI Stage that gates review an
 ## Decision
 
 Omnigrex-run Developers run format and lint for affected sources and tests of changed packages, including browser specs covering changed UI behavior, then inspect the complete diff, publish, and promptly declare `published`.
+This applies to every Developer Stage that publishes a Change Proposal, including the slice Workflow's `resolve_conflict` Stage.
 CI repair reruns the failing tests plus format and lint, not full suites.
-A Turn that only merges `main` verifies the clean merge and runs format and lint; tests are required only when conflict resolution changes code, focused on that code.
+A Turn that only merges the base branch named by the Stage (such as `main`) verifies the clean merge and runs format and lint; tests are required only when conflict resolution changes code, focused on that code.
 Full suites remain in CI, not in the agent's local publication gate, and the Developer neither waits for CI nor repeats its suites.
 The PR and Stage outcome summary name focused results and checks left to CI.
 Those deferred checks are not missing evidence or blockers, and passing CI evidence covering the required command on the published commit satisfies acceptance criteria that require it to pass.
