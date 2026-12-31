@@ -45,13 +45,13 @@ func verifyCachedImage(ctx context.Context, home, ref, manifestDigest, imageOS, 
 	}
 	root, err := os.OpenRoot(home)
 	if err != nil {
-		return errImageUnavailable
+		return imageUnavailableAt("open image cache", err)
 	}
 	defer root.Close()
 	key := sha256.Sum256([]byte(ref)) // Exact references are already normalized.
 	file, err := root.OpenFile(filepath.Join("cache", "manifests", hex.EncodeToString(key[:])+".json"), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return errImageUnavailable
+		return imageUnavailableAt("open SDK manifest", err)
 	}
 	defer file.Close()
 	info, err := file.Stat()
@@ -105,7 +105,7 @@ func verifyImageContent(ctx context.Context, ref, selected, imageOS, arch string
 		originalRef := strings.Split(ref, "@")[0] + "@" + selected
 		original, err := fetch(ctx, originalRef)
 		if err != nil {
-			return errors.Join(ctx.Err(), errImageUnavailable)
+			return errors.Join(ctx.Err(), imageUnavailableAt("fetch original manifest", err))
 		}
 		if len(original) > imageMetadataLimit || !matchesImageDigest(selected, original) || !sameImageJSON(manifestBytes, original) {
 			return imageIdentityMismatch("cached manifest differs from authenticated registry content")
@@ -134,7 +134,7 @@ func verifyImageContent(ctx context.Context, ref, selected, imageOS, arch string
 	indexBytes, err := fetch(ctx, ref)
 	if err != nil {
 		// Fetch errors can contain credentials, URLs, or provider response bodies.
-		return errors.Join(ctx.Err(), errImageUnavailable)
+		return errors.Join(ctx.Err(), imageUnavailableAt("fetch pinned index", err))
 	}
 	if len(indexBytes) > imageMetadataLimit || !matchesImageDigest(wanted, indexBytes) {
 		return imageIdentityMismatch("index bytes do not match pinned digest")

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 	sdk "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -27,7 +28,7 @@ func TestNativeCatalogLongevity(t *testing.T) {
 	const iterations = 16
 	started := time.Now()
 	prefix := fmt.Sprintf("catalog-%d", started.UnixNano())
-	if err := (commandCLI{backend.options}).Run(ctx, nil, io.Discard, "image", "pull", request.Image); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, request.Image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	names := []string{}

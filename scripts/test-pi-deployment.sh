@@ -2,6 +2,7 @@
 # Run on the Docker daemon's host: Compose secrets are host-side bind mounts.
 set -eu
 # Use static step names instead of tracing commands that can contain secrets.
+msb_pull_script="$PWD/scripts/msb-image-pull.sh"
 step='configuration'
 report_failure() {
   if [ "$1" -ne 0 ]; then
@@ -198,7 +199,7 @@ EOF
   else
     # Preserve the published registry manifest/index and its platform linkage
     # in this fresh native cache, matching the real deployment procedure.
-    compose run --rm --no-deps -T --entrypoint /usr/local/bin/msb orchestrator image pull "$pi"
+    compose run --rm --no-deps -T --entrypoint /bin/sh orchestrator -s -- "$pi" < "$msb_pull_script"
   fi
 fi
 cleanup_compose_file="$COMPOSE_FILE"

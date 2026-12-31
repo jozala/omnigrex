@@ -4,13 +4,13 @@ package microsandbox
 
 import (
 	"context"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 )
 
@@ -28,7 +28,7 @@ func TestNativeRegistryImagePullIntoFreshCache(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(root) })
-		command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNativeRegistryImagePullIntoFreshCache$", "-test.v", "-test.timeout=2m")
+		command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNativeRegistryImagePullIntoFreshCache$", "-test.v", "-test.timeout=8m")
 		command.Env = append(os.Environ(), "OMNIGREX_NATIVE_FRESH_IMAGE_ROOT="+root)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("fresh-process registry qualification: %v\n%s", err, output)
@@ -41,7 +41,8 @@ func TestNativeRegistryImagePullIntoFreshCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = backend.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	// Budget the bounded pull retries (6m25s), not an unbounded registry wait.
+	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
 	defer cancel()
 	if err := backend.Check(ctx); err != nil {
 		t.Fatal(err)
@@ -51,7 +52,7 @@ func TestNativeRegistryImagePullIntoFreshCache(t *testing.T) {
 	if err := backend.Available(ctx, image, platform); err == nil {
 		t.Fatal("unprovisioned registry image reported available in fresh cache")
 	}
-	if err := (commandCLI{options}).Run(ctx, nil, io.Discard, "image", "pull", image); err != nil {
+	if err := imagetest.Pull(ctx, options.Executable, options.Home, image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	if err := backend.Available(ctx, image, platform); err != nil {

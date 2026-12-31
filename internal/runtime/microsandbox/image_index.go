@@ -5,6 +5,8 @@ package microsandbox
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -27,9 +29,12 @@ var imageAuthParameters = regexp.MustCompile(`(?:^|[, ])(realm|service)="([^"]*)
 type registryFetchError struct {
 	status     int
 	retryAfter time.Time
+	step       string
 }
 
-func (err *registryFetchError) Error() string { return errImageUnavailable.Error() }
+func (err *registryFetchError) Error() string {
+	return fmt.Sprintf("%s: %s: HTTP %d", errImageUnavailable, err.step, err.status)
+}
 
 func (err *registryFetchError) Unwrap() error { return errImageUnavailable }
 
@@ -54,14 +59,14 @@ func parseRegistryRetryAfter(header string, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func registryUnavailableWithStatus(status int, response *http.Response, now time.Time) error {
+func registryUnavailableWithStatus(step string, status int, response *http.Response, now time.Time) error {
 	var retryAfter time.Time
 	if response != nil {
 		if when, ok := parseRegistryRetryAfter(response.Header.Get("Retry-After"), now); ok {
 			retryAfter = when
 		}
 	}
-	return &registryFetchError{status: status, retryAfter: retryAfter}
+	return &registryFetchError{status: status, retryAfter: retryAfter, step: step}
 }
 
 // The SDK drops parent indexes and reserializes registry manifests in its
@@ -90,7 +95,7 @@ func fetchImageIndexWithClient(ctx context.Context, ref string, client *http.Cli
 	get := func(token string) (*http.Response, error) {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
-			return nil, errImageUnavailable
+			return nil, imageUnavailableAt("manifest request", err)
 		}
 		request.Header.Set("Accept", oci.MediaTypeImageIndex+", application/vnd.docker.distribution.manifest.list.v2+json, "+oci.MediaTypeImageManifest+", application/vnd.docker.distribution.manifest.v2+json")
 		if token != "" {
@@ -98,7 +103,7 @@ func fetchImageIndexWithClient(ctx context.Context, ref string, client *http.Cli
 		}
 		response, err := client.Do(request)
 		if err != nil {
-			return nil, errImageUnavailable
+			return nil, imageUnavailableAt("manifest request", err)
 		}
 		return response, nil
 	}
@@ -120,25 +125,25 @@ func fetchImageIndexWithClient(ctx context.Context, ref string, client *http.Cli
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, registryUnavailableWithStatus(response.StatusCode, response, time.Now())
+		return nil, registryUnavailableWithStatus("manifest request", response.StatusCode, response, time.Now())
 	}
-	return readImageDocument(response.Body, imageMetadataLimit)
+	return readRegistryImageDocument(response.Body, imageMetadataLimit, "manifest response read")
 }
 
 func anonymousImageToken(ctx context.Context, client *http.Client, challenge, repository string) (string, error) {
 	if len(challenge) > 4096 || !strings.HasPrefix(strings.ToLower(challenge), "bearer ") {
-		return "", errImageUnavailable
+		return "", imageUnavailableAt("token challenge validation", nil)
 	}
 	parameters := map[string]string{}
 	for _, match := range imageAuthParameters.FindAllStringSubmatch(challenge[len("Bearer "):], -1) {
 		if _, duplicate := parameters[match[1]]; duplicate {
-			return "", errImageUnavailable
+			return "", imageUnavailableAt("token challenge validation", nil)
 		}
 		parameters[match[1]] = match[2]
 	}
 	realm, err := url.Parse(parameters["realm"])
 	if err != nil || realm.Scheme != "https" || realm.Host == "" || realm.User != nil || realm.Fragment != "" {
-		return "", errImageUnavailable
+		return "", imageUnavailableAt("token challenge validation", nil)
 	}
 	query := realm.Query()
 	query.Set("scope", "repository:"+repository+":pull")
@@ -146,17 +151,17 @@ func anonymousImageToken(ctx context.Context, client *http.Client, challenge, re
 	realm.RawQuery = query.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
 	if err != nil {
-		return "", errImageUnavailable
+		return "", imageUnavailableAt("token request", err)
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return "", errImageUnavailable
+		return "", imageUnavailableAt("token request", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", registryUnavailableWithStatus(response.StatusCode, response, time.Now())
+		return "", registryUnavailableWithStatus("token request", response.StatusCode, response, time.Now())
 	}
-	content, err := readImageDocument(response.Body, 64<<10)
+	content, err := readRegistryImageDocument(response.Body, 64<<10, "token response read")
 	if err != nil {
 		return "", err
 	}
@@ -165,13 +170,24 @@ func anonymousImageToken(ctx context.Context, client *http.Client, challenge, re
 		AccessToken string `json:"access_token"`
 	}
 	if json.Unmarshal(content, &result) != nil {
-		return "", errImageUnavailable
+		return "", imageUnavailableAt("token response validation", nil)
 	}
 	if result.Token == "" {
 		result.Token = result.AccessToken
 	}
 	if result.Token == "" || strings.ContainsAny(result.Token, "\r\n") {
-		return "", errImageUnavailable
+		return "", imageUnavailableAt("token response validation", nil)
 	}
 	return result.Token, nil
+}
+
+func readRegistryImageDocument(reader io.Reader, limit int64, step string) ([]byte, error) {
+	content, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return nil, imageUnavailableAt(step, err)
+	}
+	if int64(len(content)) > limit {
+		return nil, errImageCorrupt
+	}
+	return content, nil
 }

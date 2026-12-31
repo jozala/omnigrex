@@ -3,15 +3,16 @@
 package microsandbox
 
 import (
-	"io"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 )
 
 func TestNativeSetupExecutionCompletion(t *testing.T) {
 	backend, request, ctx := nativeFixture(t)
-	if err := (commandCLI{backend.options}).Run(ctx, nil, io.Discard, "image", "pull", request.Image); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, request.Image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	request.Command = []string{"/bin/sleep", "300"}

@@ -250,24 +250,24 @@ func acquireRegistryLock(ctx context.Context, root *os.Root, lockRel string) (*o
 			}
 		}
 		if err != nil {
-			return nil, errors.Join(ctx.Err(), errImageUnavailable)
+			return nil, errors.Join(ctx.Err(), imageUnavailableAt("acquire document lock", err))
 		}
 	}
 	for {
 		if ctx.Err() != nil {
 			_ = file.Close()
-			return nil, errors.Join(ctx.Err(), errImageUnavailable)
+			return nil, errors.Join(ctx.Err(), imageUnavailableAt("wait for document lock", ctx.Err()))
 		}
 		if err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err == nil {
 			return file, nil
 		} else if err != unix.EWOULDBLOCK && err != unix.EAGAIN {
 			_ = file.Close()
-			return nil, errors.Join(ctx.Err(), errImageUnavailable)
+			return nil, errors.Join(ctx.Err(), imageUnavailableAt("acquire document lock", err))
 		}
 		select {
 		case <-ctx.Done():
 			_ = file.Close()
-			return nil, errors.Join(ctx.Err(), errImageUnavailable)
+			return nil, errors.Join(ctx.Err(), imageUnavailableAt("wait for document lock", ctx.Err()))
 		case <-time.After(registryLockPollInterval):
 		}
 	}
@@ -390,7 +390,7 @@ func (cache *registryDocumentCache) fetch(ctx context.Context, ref string) ([]by
 		return nil, execution.ErrInvalidSpec
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(err, errImageUnavailable)
+		return nil, errors.Join(err, imageUnavailableAt("lookup document", err))
 	}
 	named, err := reference.ParseNamed(ref)
 	if err != nil || named.String() != ref {
@@ -411,19 +411,19 @@ func (cache *registryDocumentCache) fetch(ctx context.Context, ref string) ([]by
 	}
 	root, err := os.OpenRoot(cache.home)
 	if err != nil {
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), imageUnavailableAt("open document cache", err))
 	}
 	defer root.Close()
 	if err := ensureRegistryCacheDirs(root); err != nil {
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), imageUnavailableAt("create document cache directories", err))
 	}
 	if content, err := readVerifiedRegistryDocument(root, docHex, digestStr); err == nil {
 		return content, nil
 	} else if ctx.Err() != nil {
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), imageUnavailableAt("read cached document", ctx.Err()))
 	}
 	if cache.inCooldown(root, ref, host) {
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), &imageUnavailableReason{step: "registry lookup", reason: "retry cooldown active"})
 	}
 	lock, err := acquireRegistryLock(ctx, root, registryLockRel(docHex))
 	if err != nil {
@@ -433,36 +433,36 @@ func (cache *registryDocumentCache) fetch(ctx context.Context, ref string) ([]by
 	if content, err := readVerifiedRegistryDocument(root, docHex, digestStr); err == nil {
 		return content, nil
 	} else if ctx.Err() != nil {
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), imageUnavailableAt("read cached document", ctx.Err()))
 	}
 	// A waiter may have blocked while the holder recorded a shared retry
 	// cooldown for this document. Re-check before fetching so concurrent
 	// failures do not each issue their own immediate registry request.
 	if cache.inCooldown(root, ref, host) {
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), &imageUnavailableReason{step: "registry lookup", reason: "retry cooldown active"})
 	}
 	// A directory at the document target can never be replaced by atomic
 	// file publication. Reject before fetching so a persistent local fault
 	// does not download on every lookup. No retry state is needed: the
 	// pre-fetch check itself bounds every lookup to zero downloads.
 	if info, err := root.Lstat(registryDocRel(docHex)); err == nil && info.IsDir() {
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), &imageUnavailableReason{step: "publish document", reason: "cache target is a directory"})
 	}
 	content, fetchErr := fetchImageIndexWithClient(ctx, ref, cache.client)
 	if fetchErr != nil {
 		cache.recordFetchFailure(ctx, root, ref, host, fetchErr)
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), imageUnavailableAt("fetch registry document", fetchErr))
 	}
 	if int64(len(content)) > imageMetadataLimit || !matchesImageDigest(digestStr, content) {
 		cache.recordRefFailure(root, ref, time.Time{})
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), &imageUnavailableReason{step: "validate registry document", reason: "size or digest mismatch"})
 	}
 	// A persistent write failure must not become a silent repeated-fetch path.
 	// Record bounded retry suppression so subsequent lookups do not all
 	// re-download before failing to publish.
 	if err := publishRegistryDocument(root, docHex, content); err != nil {
 		cache.recordRefFailure(root, ref, time.Time{})
-		return nil, errors.Join(ctx.Err(), errImageUnavailable)
+		return nil, errors.Join(ctx.Err(), imageUnavailableAt("publish document", err))
 	}
 	_ = root.Remove(registryRefCooldownRel(ref))
 	return content, nil

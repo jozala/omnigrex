@@ -5,12 +5,12 @@ package microsandbox
 import (
 	"context"
 	"errors"
-	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 	sdk "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -65,14 +65,14 @@ func TestNativeImmutableImageRejectsImportedDigestAliasAndDirectCreate(t *testin
 
 func TestNativeImmutableIndexAndTransportDetach(t *testing.T) {
 	backend, request, ctx := nativeFixture(t)
-	if err := (commandCLI{backend.options}).Run(ctx, nil, io.Discard, "image", "pull", request.Image); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, request.Image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := backend.platform.Image(ctx, request.Image); err != nil {
 		t.Fatalf("pinned Alpine OCI index rejected: %v", err)
 	}
 	const dockerImage = "docker.io/library/docker@sha256:3ef33f2e220b79ed3ef3b99d81746f06f306cd6340e2cb7331d17ae996e74cb6"
-	if err := (commandCLI{backend.options}).Run(ctx, nil, io.Discard, "image", "pull", dockerImage); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, dockerImage, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := backend.platform.Image(ctx, dockerImage); err != nil {

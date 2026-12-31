@@ -5,12 +5,13 @@ package microsandbox
 import (
 	"bufio"
 	"context"
-	"github.com/jozala/omnigrex/internal/runtime/execution"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 )
 
 func TestMicrosandboxNestedDockerComposeAndTestcontainers(t *testing.T) {
@@ -64,7 +65,7 @@ docker run -d --name background docker.io/library/busybox@sha256:5cec3fc171c8721
 printf 'nested-qualified\n'
 sleep 600
 `}
-	if err := (commandCLI{backend.options}).Run(ctx, nil, io.Discard, "image", "pull", request.Image); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, request.Image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	engine, err := backend.New(request, backend.ledger)
@@ -142,7 +143,7 @@ test -z "$(cat /sys/fs/cgroup/microsandbox-workload/cgroup.procs)"
 printf 'domain-controllers-ready\n'
 sleep 300
 `}
-	if err := (commandCLI{backend.options}).Run(ctx, nil, io.Discard, "image", "pull", request.Image); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, request.Image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	process := launchFixture(t, ctx, backend, request)
