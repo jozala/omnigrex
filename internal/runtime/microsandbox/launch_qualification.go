@@ -2,6 +2,7 @@ package microsandbox
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -29,38 +30,46 @@ type launchQualifications struct {
 }
 
 func (cache *launchQualifications) ensure(ctx context.Context, contract profile.Contract, qualify func() error) error {
-	if err := ctx.Err(); err != nil {
+	key := launchQualificationKey{contract.Image, contract.Platform, contract.Name, string(contract.GoldenResourceContract)}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		cache.mutex.Lock()
+		if entry, ok := cache.entries[key]; ok {
+			cache.mutex.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-entry.done:
+				// The failed entry was removed before done closed. A live waiter
+				// can now lead or join another attempt using its own context,
+				// rather than inheriting another Turn's cancellation or deadline.
+				if errors.Is(entry.err, context.Canceled) || errors.Is(entry.err, context.DeadlineExceeded) {
+					continue
+				}
+				return entry.err
+			}
+		}
+		if cache.entries == nil {
+			cache.entries = make(map[launchQualificationKey]*launchQualification)
+		}
+		entry := &launchQualification{done: make(chan struct{})}
+		cache.entries[key] = entry
+		cache.mutex.Unlock()
+
+		// Waiters may abandon this probe independently. If this caller is
+		// cancelled, live waiters retry; other qualification failures are shared.
+		err := qualify()
+		cache.mutex.Lock()
+		entry.err = err
+		if err != nil {
+			delete(cache.entries, key)
+		}
+		close(entry.done)
+		cache.mutex.Unlock()
 		return err
 	}
-	key := launchQualificationKey{contract.Image, contract.Platform, contract.Name, string(contract.GoldenResourceContract)}
-	cache.mutex.Lock()
-	if entry, ok := cache.entries[key]; ok {
-		cache.mutex.Unlock()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-entry.done:
-			return entry.err
-		}
-	}
-	if cache.entries == nil {
-		cache.entries = make(map[launchQualificationKey]*launchQualification)
-	}
-	entry := &launchQualification{done: make(chan struct{})}
-	cache.entries[key] = entry
-	cache.mutex.Unlock()
-
-	// Share in-flight work, not a caller's cancellation: waiters can abandon
-	// their wait without interrupting the caller performing the qualification.
-	err := qualify()
-	cache.mutex.Lock()
-	entry.err = err
-	if err != nil {
-		delete(cache.entries, key)
-	}
-	close(entry.done)
-	cache.mutex.Unlock()
-	return err
 }
 
 func (backend *Backend) qualifyLaunch(ctx context.Context, contract profile.Contract) error {

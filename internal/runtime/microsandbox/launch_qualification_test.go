@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	piresources "github.com/jozala/omnigrex/agent/pi"
@@ -298,5 +299,78 @@ func TestConcurrentLaunchQualificationsShareWorkAndWaitIndependently(t *testing.
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("concurrent launches qualified %d times", calls.Load())
+	}
+}
+
+func TestLiveLaunchWaitersRetryAfterLeaderCancellation(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		name := "cancelled"
+		if timeout {
+			name = "deadline"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var cache launchQualifications
+				contract := launchContract(testRequest())
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				leader, cancelLeader := context.WithCancel(ctx)
+				want := context.Canceled
+				if timeout {
+					cancelLeader()
+					leader, cancelLeader = context.WithTimeout(ctx, time.Second)
+					want = context.DeadlineExceeded
+				}
+				defer cancelLeader()
+				started := make(chan struct{})
+				leadingResult := make(chan error, 1)
+				go func() {
+					leadingResult <- cache.ensure(leader, contract, func() error {
+						close(started)
+						<-leader.Done()
+						// Native qualification errors can wrap cancellation alongside cleanup
+						// errors. Waiters must recognize these, not just bare context errors.
+						return errors.Join(leader.Err(), errors.New("diagnostic failed"))
+					})
+				}()
+				<-started
+				const count = 8
+				joined := make(chan struct{}, count)
+				results := make(chan error, count)
+				var attempts atomic.Int32
+				qualify := func() error { attempts.Add(1); return nil }
+				for range count {
+					go func() { results <- cache.ensure(qualificationWaitContext{ctx, joined}, contract, qualify) }()
+				}
+				for range count {
+					<-joined
+				}
+				if !timeout {
+					cancelLeader()
+				}
+				// In the deadline case the controlled clock advances only after every
+				// goroutine blocks, so expiry does not add a wall-clock delay.
+				if err := <-leadingResult; !errors.Is(err, want) {
+					t.Fatalf("leader=%v, want %v", err, want)
+				}
+				for range count {
+					if err := <-results; err != nil {
+						t.Errorf("live waiter inherited leader failure: %v", err)
+					}
+				}
+				if err := ctx.Err(); err != nil {
+					t.Fatal("waiters' own deadline expired:", err)
+				}
+				if attempts.Load() != 1 {
+					t.Fatalf("waiters ran %d fresh qualifications, want 1", attempts.Load())
+				}
+				if err := cache.ensure(ctx, contract, qualify); err != nil {
+					t.Fatal(err)
+				}
+				if attempts.Load() != 1 {
+					t.Fatal("successful replacement qualification was not remembered")
+				}
+			})
+		})
 	}
 }
