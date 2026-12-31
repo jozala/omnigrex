@@ -62,24 +62,18 @@ func (*releaseTestExec) Recv(context.Context) (*sdk.ExecEvent, error) {
 func (handle *releaseTestExec) Close() error { return handle.close() }
 
 type releaseTestSandbox struct {
-	detach func(context.Context) error
+	close func() error
 }
 
-func (sandbox *releaseTestSandbox) Detach(ctx context.Context) error { return sandbox.detach(ctx) }
+func (sandbox *releaseTestSandbox) Close() error { return sandbox.close() }
 
-func TestSDKStreamClosePreservesFailureAndDetachesExactlyOnce(t *testing.T) {
+func TestSDKStreamClosePreservesFailureAndClosesSandboxExactlyOnce(t *testing.T) {
 	output := captureDiagnostics(t)
-	var closed, detached atomic.Int32
+	var closed, sandboxClosed atomic.Int32
 	source := errors.New("guest-output provider-api-key")
 	transport := &sdkStream{
-		handle: &releaseTestExec{close: func() error { closed.Add(1); return source }},
-		sandbox: &releaseTestSandbox{detach: func(ctx context.Context) error {
-			if _, ok := ctx.Deadline(); !ok {
-				return errors.New("missing detach deadline")
-			}
-			detached.Add(1)
-			return nil
-		}},
+		handle:  &releaseTestExec{close: func() error { closed.Add(1); return source }},
+		sandbox: &releaseTestSandbox{close: func() error { sandboxClosed.Add(1); return nil }},
 	}
 	first := transport.Close()
 	second := transport.Close()
@@ -89,18 +83,18 @@ func TestSDKStreamClosePreservesFailureAndDetachesExactlyOnce(t *testing.T) {
 	if !errors.Is(first, execution.ErrUnknownEffect) || first != second || errors.Is(first, source) || strings.Contains(fmt.Sprintf("%+v", first), "api-key") {
 		t.Fatalf("stream closure discarded failure or retained source: %v / %v", first, second)
 	}
-	if closed.Load() != 1 || detached.Load() != 1 {
-		t.Fatalf("release repeated or detachment skipped: close=%d, detach=%d", closed.Load(), detached.Load())
+	if closed.Load() != 1 || sandboxClosed.Load() != 1 {
+		t.Fatalf("release repeated or skipped: exec=%d, sandbox=%d", closed.Load(), sandboxClosed.Load())
 	}
 }
 
 func TestSDKStreamCloseBoundsBackgroundNativeClose(t *testing.T) {
 	blocked := make(chan struct{})
 	defer close(blocked)
-	detached := make(chan struct{})
+	sandboxClosed := make(chan struct{})
 	transport := &sdkStream{
 		handle:  &releaseTestExec{close: func() error { <-blocked; return nil }},
-		sandbox: &releaseTestSandbox{detach: func(context.Context) error { close(detached); return nil }},
+		sandbox: &releaseTestSandbox{close: func() error { close(sandboxClosed); return nil }},
 	}
 	result := make(chan error, 1)
 	go func() { result <- transport.Close() }()
@@ -113,9 +107,9 @@ func TestSDKStreamCloseBoundsBackgroundNativeClose(t *testing.T) {
 		t.Fatal("stream close blocked beyond its finite native-release wait")
 	}
 	select {
-	case <-detached:
+	case <-sandboxClosed:
 	default:
-		t.Fatal("blocked stream close prevented detachment")
+		t.Fatal("blocked exec close prevented closing the sandbox")
 	}
 }
 

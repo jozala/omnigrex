@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Accepted; amended by 2026-12-31-never-restart-stopped-sandboxes
 date: 2026-10-25
 decision-makers: [Work Item owner]
 ---
