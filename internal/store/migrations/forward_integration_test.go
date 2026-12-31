@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
 func TestForwardMigrationsPreserveCommittedPrefixAndRetryOnlyPendingSuffix(t *testing.T) {
@@ -159,11 +161,10 @@ func TestForwardMigrationsRejectNonPrefixHistoryBeforePendingSQL(t *testing.T) {
 
 func migrationPostgres(t *testing.T) (*pgxpool.Pool, string) {
 	t.Helper()
-	const image = "postgres:18-alpine@sha256:b40d931bd0e7ce6eecc59a5a6ac3b3c04a01e559750e73e7086b6dbd7f8bf545"
 	name := fmt.Sprintf("omnigrex-migration-engine-test-%d", time.Now().UnixNano())
 	args := []string{"run", "--detach", "--rm", "--name", name, "--user", "70:70", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--tmpfs", "/var/lib/postgresql:rw,noexec,nosuid,nodev,size=256m,uid=70,gid=70,mode=0700", "--tmpfs", "/var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,uid=70,gid=70,mode=0750", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,uid=70,gid=70,mode=0700",
-		"--env", "POSTGRES_USER=omnigrex", "--env", "POSTGRES_DB=omnigrex", "--env", "POSTGRES_PASSWORD=migration-fixture-only", "--publish", "127.0.0.1::5432", image}
+		"--env", "POSTGRES_USER=omnigrex", "--env", "POSTGRES_DB=omnigrex", "--env", "POSTGRES_PASSWORD=migration-fixture-only", "--publish", "127.0.0.1::5432", postgrestest.Image}
 	if output, err := exec.CommandContext(t.Context(), "docker", args...).CombinedOutput(); err != nil {
 		t.Fatalf("start migration database: %v\n%s", err, output)
 	}

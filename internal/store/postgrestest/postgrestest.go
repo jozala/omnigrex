@@ -30,7 +30,7 @@ import (
 
 // The pinned image and the credentials of every Server.
 const (
-	Image    = "postgres:18-alpine@sha256:b40d931bd0e7ce6eecc59a5a6ac3b3c04a01e559750e73e7086b6dbd7f8bf545"
+	Image    = "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
 	User     = "omnigrex"
 	Password = "integration-secret"
 	// Database is the database the container creates at startup.

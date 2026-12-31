@@ -8,12 +8,11 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
-const (
-	postgresImage = "postgres:18-alpine@sha256:b40d931bd0e7ce6eecc59a5a6ac3b3c04a01e559750e73e7086b6dbd7f8bf545"
-	dockerSocket  = "/var/run/docker.sock"
-)
+const dockerSocket = "/var/run/docker.sock"
 
 var composeSecretNames = []string{
 	"omnigrex-database-password",
@@ -97,8 +96,8 @@ func TestComposeTopology(t *testing.T) {
 	assertServiceSandbox(t, "pi-image", validator, "10001:10001")
 	assertServiceSandbox(t, "orchestrator", orchestrator, "10001:10001")
 
-	if postgres.Image != postgresImage {
-		t.Errorf("postgres image = %q, want pinned %q", postgres.Image, postgresImage)
+	if postgres.Image != postgrestest.Image {
+		t.Errorf("postgres image = %q, want pinned %q", postgres.Image, postgrestest.Image)
 	}
 	if validator.Image != testDeploymentImage || orchestrator.Environment["OMNIGREX_PI_IMAGE"] != validator.Image {
 		t.Fatal("validator and Pi Runtime Profile must use one exact digest")
