@@ -24,6 +24,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/conformance"
 	"github.com/jozala/omnigrex/internal/runtime/dirstate"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 	workspaceapi "github.com/jozala/omnigrex/internal/workspace"
 )
 
@@ -78,7 +79,7 @@ func launchFixture(t *testing.T, ctx context.Context, backend *Backend, request 
 
 func TestWorkspaceCaptureDuringAuthenticatedOutstandingCallAndRetainedState(t *testing.T) {
 	backend, request, ctx := nativeFixture(t)
-	if err := (commandCLI{backend.options}).Run(ctx, nil, io.Discard, "image", "pull", request.Image); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, request.Image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	held, release := make(chan struct{}, 1), make(chan struct{})

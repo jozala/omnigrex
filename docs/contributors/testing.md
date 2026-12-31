@@ -228,6 +228,14 @@ On a smaller host, `MISE_JOBS=1 mise run test-microsandbox` runs the groups one 
 Its fixtures use isolated names and remove their own resources; inspect the task/script before running a full-stack gate against a shared host.
 The production Compose files retain fixed defaults and are not isolated merely by changing the project name.
 
+Microsandbox test image provisioning uses at most three `msb image pull` attempts, each limited to two minutes, with pauses of 5 and 20 seconds.
+The caller's deadline still takes precedence; a complete retry budget is about 6m25s per image, plus bounded process cleanup.
+This applies to the Go integration fixtures (including exact upgrade candidates) and the deployment smoke's registry pull, not production provisioning or image verification.
+Failed attempts report exit status, elapsed time, timeout state, and the last 4 KiB of output with complete HTTP(S) URLs removed before truncation.
+The Go helper omits oversized output lines rather than retaining a potentially unredactable partial URL.
+If all attempts fail, inspect that reason and the registry/network rather than rerunning the whole job blindly; downloaded layers remain available to the next provisioning attempt.
+Immutable-image verification reports only locally constructed step/reason categories, HTTP status, or timeout, without URLs, credentials, response bodies, or new retries; an existing shared cooldown is reported explicitly.
+
 The native integration gate also runs the bounded catalog longevity/multi-process, coordinated payload, and v0.7.6-to-v0.7.11 catalog migration/backup-recovery regressions.
 The gate covers the following:
 

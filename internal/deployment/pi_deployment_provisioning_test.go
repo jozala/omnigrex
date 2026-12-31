@@ -16,7 +16,8 @@ case "$1 $2" in
   'image inspect') printf 'amd64\n';;
   'compose run')
     case "$*" in
-      *'image pull '*|*'image load '*) exit 42;;
+      *'orchestrator -s -- '*) cat > "${0%/*}/pull-script"; exit 42;;
+      *'image load '*) exit 42;;
     esac;;
 esac
 exit 0
@@ -38,8 +39,12 @@ exit 0
 		t.Fatal(err)
 	}
 	calls := string(content)
-	if !strings.Contains(calls, "orchestrator image pull "+image+"\n") {
+	if !strings.Contains(calls, "--entrypoint /bin/sh orchestrator -s -- "+image+"\n") {
 		t.Fatalf("published digest was not provisioned from its registry: %s", calls)
+	}
+	script, err := os.ReadFile(filepath.Join(root, "pull-script"))
+	if err != nil || !strings.Contains(string(script), `timeout --kill-after=2s 120s msb image pull "$@"`) {
+		t.Fatalf("bounded pull script not delivered inside container: %v", err)
 	}
 	for _, forbidden := range []string{"image save", "image load", "compose up"} {
 		if strings.Contains(calls, forbidden) {

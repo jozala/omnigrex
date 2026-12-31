@@ -4,7 +4,6 @@ package pi_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/jozala/omnigrex/internal/config"
 	"github.com/jozala/omnigrex/internal/runtime/composition"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 	"github.com/jozala/omnigrex/internal/runtime/microsandbox"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	sdk "github.com/superradcompany/microsandbox/sdk/go"
@@ -34,10 +34,8 @@ func upgradeImages(t *testing.T) (string, string, profile.Platform, config.Confi
 		if image != "" {
 			// Registry digests may identify an OCI index. Provision the real
 			// reference instead of relabelling a Docker-exported child manifest.
-			command := exec.CommandContext(t.Context(), settings.MicrosandboxExecutable, "image", "pull", image)
-			command.Env = append(os.Environ(), "MSB_HOME="+settings.MicrosandboxHome)
-			if output, err := command.CombinedOutput(); err != nil {
-				t.Fatalf("provision exact candidate: %v\n%s", err, output)
+			if err := imagetest.Pull(t.Context(), settings.MicrosandboxExecutable, settings.MicrosandboxHome, image, t.Logf); err != nil {
+				t.Fatalf("provision exact candidate: %v", err)
 			}
 			if err := b.Available(t.Context(), image, profile.Platform{OS: "linux", Arch: "amd64"}); err != nil {
 				t.Fatal(err)

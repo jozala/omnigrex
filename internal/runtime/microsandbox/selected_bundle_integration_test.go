@@ -4,11 +4,13 @@ package microsandbox
 
 import (
 	"encoding/json"
+	"testing"
+
 	piresources "github.com/jozala/omnigrex/agent/pi"
 	"github.com/jozala/omnigrex/internal/runtime/conformance"
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 	sdk "github.com/superradcompany/microsandbox/sdk/go"
-	"testing"
 )
 
 func TestSelectedAndRetainedPiBundleResources(t *testing.T) {
@@ -17,7 +19,7 @@ func TestSelectedAndRetainedPiBundleResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (commandCLI{backend.options}).Run(ctx, nil, nil, "image", "pull", bundle.Image); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, bundle.Image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	r1, err := profile.NewPiV2(bundle.Image, profile.Platform{OS: "linux", Arch: "amd64"})

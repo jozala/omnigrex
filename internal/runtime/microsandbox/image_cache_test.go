@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1251,3 +1252,69 @@ func TestRegistryDocumentCacheProcessDeathReleasesLock(t *testing.T) {
 	}
 	releaseRegistryLock(lock)
 }
+
+// Exercise the real verification -> document cache -> HTTP boundary. Errors
+// must remain useful through both wrappers without retaining raw upstream data,
+// and an unavailable document must not add another request or retry.
+func TestImmutableVerificationRetainsSafeFailureReasons(t *testing.T) {
+	for _, test := range []struct {
+		name, want string
+		transport  imageTestTransport
+	}{
+		{"manifest status", "manifest request: HTTP 503", func(*http.Request) (*http.Response, error) {
+			return imageTestResponse(503, "private-key body https://signed.example/?secret=yes"), nil
+		}},
+		{"token status", "token request: HTTP 403", func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "auth.example" {
+				return imageTestResponse(403, "private-key token body"), nil
+			}
+			response := imageTestResponse(401, "private-key challenge body")
+			response.Header.Set("WWW-Authenticate", `Bearer realm="https://auth.example/?secret=yes",service="private-key"`)
+			return response, nil
+		}},
+		{"transport timeout", "manifest request: timeout", func(*http.Request) (*http.Response, error) {
+			return nil, &net.DNSError{Err: "private-key https://signed.example/?secret=yes", IsTimeout: true}
+		}},
+		{"read timeout", "manifest response read: timeout", func(*http.Request) (*http.Response, error) {
+			response := imageTestResponse(200, "")
+			response.Body = io.NopCloser(imageFailureReader{context.DeadlineExceeded})
+			return response, nil
+		}},
+		{"broken response", "manifest response read: operation failed", func(*http.Request) (*http.Response, error) {
+			response := imageTestResponse(200, "")
+			response.Body = io.NopCloser(imageFailureReader{errors.New("private-key https://signed.example/?secret=yes")})
+			return response, nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ref, selected, metadata, _, _ := cacheTestFixture(t, "registry.example", "fixture")
+			calls := 0
+			cache := cacheTestCache(t, t.TempDir(), &http.Client{Transport: imageTestTransport(func(r *http.Request) (*http.Response, error) { calls++; return test.transport(r) })})
+			err := verifyImageContent(t.Context(), ref, selected, "linux", "amd64", metadata, cache.fetch)
+			if !errors.Is(err, errImageUnavailable) || !strings.Contains(fmt.Sprint(err), test.want) {
+				t.Fatalf("lost safe reason: %v", err)
+			}
+			for _, secret := range []string{"private-key", "https:", "secret=yes", "signed.example", "auth.example"} {
+				if strings.Contains(fmt.Sprintf("%+v", err), secret) {
+					t.Errorf("leaked %q", secret)
+				}
+			}
+			wantCalls := 1
+			if test.name == "token status" {
+				wantCalls = 2
+			}
+			if calls != wantCalls {
+				t.Fatalf("HTTP calls=%d want %d (no extra retry)", calls, wantCalls)
+			}
+			// A repeated lookup reports shared cooldown rather than silently fetching.
+			err = verifyImageContent(t.Context(), ref, selected, "linux", "amd64", metadata, cache.fetch)
+			if !strings.Contains(fmt.Sprint(err), "retry cooldown active") || calls != wantCalls {
+				t.Fatalf("cooldown lost: %v, calls=%d", err, calls)
+			}
+		})
+	}
+}
+
+type imageFailureReader struct{ err error }
+
+func (r imageFailureReader) Read([]byte) (int, error) { return 0, r.err }

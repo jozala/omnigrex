@@ -18,6 +18,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/dirstate"
 	"github.com/jozala/omnigrex/internal/runtime/environment"
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 	"github.com/jozala/omnigrex/internal/runtime/pi"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
 )
@@ -44,7 +45,7 @@ func TestMicrosandboxDevelopmentEnvironment(t *testing.T) {
 	if err := backend.Check(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := (commandCLI{options}).Run(ctx, nil, os.Stderr, "image", "pull", image); err != nil {
+	if err := imagetest.Pull(ctx, options.Executable, options.Home, image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	runtime, err := profile.NewPiV2(image, profile.Platform{OS: "linux", Arch: "amd64"})

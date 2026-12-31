@@ -15,12 +15,13 @@ import (
 	"time"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/runtime/imagetest"
 	"golang.org/x/sys/unix"
 )
 
 func TestMicrosandboxForceStopPreservesUnflushedTerminalEvidence(t *testing.T) {
 	backend, request, ctx := nativeFixture(t)
-	if err := (commandCLI{backend.options}).Run(ctx, nil, io.Discard, "image", "pull", request.Image); err != nil {
+	if err := imagetest.Pull(ctx, backend.options.Executable, backend.options.Home, request.Image, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	workspace := backend.location(request.Key, "workspace")
