@@ -563,6 +563,7 @@ func (factory *launchEngineFactory) New(spec execution.Request, _ execution.Ledg
 }
 
 type launchEngine struct {
+	stderr               io.Writer
 	ops                  *recordedOperations
 	process              launchProcess
 	createErr            error
@@ -572,7 +573,8 @@ type launchEngine struct {
 	absenceCalls         int
 }
 
-func (engine *launchEngine) Create(context.Context, execution.Request, io.Writer) (execution.Process, error) {
+func (engine *launchEngine) Create(_ context.Context, _ execution.Request, stderr io.Writer) (execution.Process, error) {
+	engine.stderr = stderr
 	engine.ops.add("process-create")
 	if engine.createWithoutProcess {
 		return nil, engine.createErr

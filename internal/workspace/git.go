@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
+	"github.com/jozala/omnigrex/internal/startuptiming"
 	"github.com/jozala/omnigrex/internal/uuidtext"
 )
 
@@ -45,6 +47,7 @@ func (lifecycle *Lifecycle) Prepare(ctx context.Context, request Preparation) (e
 		request.Checkout.ExecutionEpoch != request.Key.ExecutionEpoch {
 		return execution.WorkspaceRef{}, execution.ErrConflict
 	}
+	ctx = startuptiming.WithLogger(ctx, slog.Default().With("agent_turn_id", request.Key.AgentTurnID, "execution_epoch", request.Key.ExecutionEpoch))
 	if _, err := lifecycle.PrepareWorkspace(ctx, request.Checkout); err != nil {
 		return execution.WorkspaceRef{}, err
 	}
@@ -61,7 +64,11 @@ func validWorkspaceKey(key execution.Key) bool {
 }
 
 func (lifecycle *Lifecycle) PrepareWorkspace(ctx context.Context, checkout Checkout) (result Paths, err error) {
+	steps := startuptiming.New(ctx, startuptiming.Logger(ctx), "workspace")
+	defer func() { steps.Finish(&err) }()
+	steps.Next("storage_writer")
 	err = lifecycle.withStorageWriter(ctx, checkout.AssignmentID, func(ctx context.Context) error {
+		steps.Next("prepare")
 		var inner error
 		result, inner = lifecycle.rawPrepareWorkspace(ctx, checkout)
 		return inner
@@ -70,6 +77,9 @@ func (lifecycle *Lifecycle) PrepareWorkspace(ctx context.Context, checkout Check
 }
 
 func (lifecycle *Lifecycle) rawPrepareWorkspace(ctx context.Context, checkout Checkout) (paths Paths, err error) {
+	steps := startuptiming.New(ctx, startuptiming.Logger(ctx), "workspace_prepare")
+	defer func() { steps.Finish(&err) }()
+	steps.Next("directories")
 	paths, err = lifecycle.Paths(checkout.AssignmentID)
 	if err != nil {
 		return Paths{}, err
@@ -95,6 +105,7 @@ func (lifecycle *Lifecycle) rawPrepareWorkspace(ctx context.Context, checkout Ch
 		return Paths{}, fmt.Errorf("create staged assignment workspace: %w", err)
 	}
 	defer func() {
+		steps.Finish(&err)
 		if staged != "" {
 			if cleanupErr := cleanupDetachedWorkspace(ctx, staged); cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("remove incomplete staged workspace: %w", cleanupErr))
@@ -102,10 +113,12 @@ func (lifecycle *Lifecycle) rawPrepareWorkspace(ctx context.Context, checkout Ch
 		}
 	}()
 
+	steps.Next("clone")
 	if err = lifecycle.git(ctx, "clone repository", "", checkout.Credential,
 		"clone", "--no-checkout", "--origin=origin", "--config", "core.hooksPath=/dev/null", "--", checkout.RepositoryURL, staged); err != nil {
 		return Paths{}, err
 	}
+	steps.Next("configure_git")
 	if err = lifecycle.git(ctx, "set credential-free remote", staged, "",
 		"remote", "set-url", "origin", checkout.RepositoryURL); err != nil {
 		return Paths{}, err
@@ -122,10 +135,12 @@ func (lifecycle *Lifecycle) rawPrepareWorkspace(ctx context.Context, checkout Ch
 			return Paths{}, err
 		}
 	}
+	steps.Next("fetch")
 	if err = lifecycle.git(ctx, "fetch exact revision", staged, checkout.Credential,
 		"fetch", "--force", "--no-tags", "origin", revision); err != nil {
 		return Paths{}, err
 	}
+	steps.Next("checkout")
 	if err = lifecycle.git(ctx, "check out exact revision", staged, "",
 		"checkout", "--detach", "--force", revision); err != nil {
 		return Paths{}, err
@@ -141,6 +156,7 @@ func (lifecycle *Lifecycle) rawPrepareWorkspace(ctx context.Context, checkout Ch
 	if _, err = inspectOwnedDirectory(staged); err != nil {
 		return Paths{}, err
 	}
+	steps.Next("promote")
 	var detached string
 	promote := func(fenceCtx context.Context) error {
 		detached, err = swapAssignmentWorkspace(fenceCtx, paths.Workspace, staged, checkout.ExecutionEpoch)
@@ -160,6 +176,7 @@ func (lifecycle *Lifecycle) rawPrepareWorkspace(ctx context.Context, checkout Ch
 	if staged != "" {
 		return Paths{}, errors.New("promote staged assignment workspace: fence did not run promotion")
 	}
+	steps.Next("remove_retired")
 	if detached != "" {
 		if err := removeOwnedWorkspaceTree(ctx, detached); err != nil {
 			return Paths{}, fmt.Errorf("remove detached previous workspace: %w", err)

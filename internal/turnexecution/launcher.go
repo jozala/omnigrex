@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
+	"github.com/jozala/omnigrex/internal/startuptiming"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/telemetry"
 	"github.com/jozala/omnigrex/internal/turnconfig"
@@ -212,9 +214,16 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		return nil, err
 	}
 	turn := request.Turn
+	keyForTiming := turn.Authority().Key
+	steps := startuptiming.New(ctx, slog.Default(), "launcher")
+	defer func() {
+		steps.Finish(&err, "agent_turn_id", keyForTiming.AgentTurnID, "execution_epoch", keyForTiming.ExecutionEpoch)
+	}()
+	steps.Next("validate_fence")
 	if err := turn.Validate(ctx); err != nil {
 		return nil, fmt.Errorf("validate Agent Turn fence before launch: %w", err)
 	}
+	steps.Next("launch_intent")
 	intent, err := request.Application.Launch(ctx)
 	if err != nil {
 		return nil, err
@@ -223,6 +232,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		return nil, fmt.Errorf("%w: launch hooks", ErrRuntimeBinding)
 	}
 
+	steps.Next("runtime_binding")
 	runtimeProfile, err := launcher.registry.ResolveBinding(intent.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("resolve assigned Runtime Profile: %w", err)
@@ -248,6 +258,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	}
 
 	key := intent.Key
+	steps.Next("workspace")
 	workspaceRef, err := launcher.workspace.Prepare(ctx, workspace.Preparation{Key: key, Checkout: workspace.Checkout{
 		AssignmentID: key.AssignmentID, RepositoryURL: request.Repository.URL,
 		Credential: request.Repository.Credential, Revision: revision, ExecutionEpoch: key.ExecutionEpoch,
@@ -274,6 +285,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		if err == nil {
 			return
 		}
+		steps.Finish(&err, "agent_turn_id", keyForTiming.AgentTurnID, "execution_epoch", keyForTiming.ExecutionEpoch)
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)
 		defer cancel()
 		if resources.process != nil && resources.sessionPreparationAttempted && !resources.sessionPrepared {
@@ -308,6 +320,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if workspaceRef.Key != key || workspaceRef.Seed != strings.ToLower(revision) {
 		return nil, fmt.Errorf("%w: prepared workspace identity", ErrRuntimeBinding)
 	}
+	steps.Next("turn_configuration")
 	toolEnvironment := make(map[string]string)
 	// The Turn configuration snapshot is parsed once per launch: it supplies
 	// the requested paths, revalidated against this deployment's allowlist,
@@ -323,6 +336,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	}
 	resources.stepBudget = turnConfiguration.StepBudget
 	resources.scratchPrepared = len(turnConfiguration.Directories) != 0
+	steps.Next("turn_paths")
 	pathEnvironment, err := launcher.workspace.PrepareTurnPaths(ctx, key.AssignmentID, key.AgentTurnID, turnConfiguration, turn.WithFence)
 	if err != nil {
 		return nil, fmt.Errorf("prepare Agent Turn paths: %w", err)
@@ -330,11 +344,13 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	for name, value := range pathEnvironment {
 		toolEnvironment[name] = value
 	}
+	steps.Next("refresh_lease")
 	expiresAt, err := turn.Refresh(ctx, request.LeaseDuration)
 	if err != nil {
 		return nil, fmt.Errorf("refresh Agent Turn lease before Runtime Process launch: %w", err)
 	}
 
+	steps.Next("register_mcp")
 	capabilities, err := intent.Hooks.RegisterCapabilities(expiresAt)
 	resources.registration = capabilities.Registration
 	secrets = append(secrets, registrationSecrets(capabilities.Registration)...)
@@ -349,6 +365,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		request.PublishMCPRenewal(resources.renewMCP)
 	}
 
+	steps.Next("runtime_state")
 	stateRef, err := turn.State(ctx)
 	if err != nil {
 		return nil, err
@@ -362,6 +379,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if err := turn.MarkStateInitialized(ctx, stateRef); err != nil {
 		return nil, err
 	}
+	steps.Next("compile_process")
 	spec, err := adapter.BuildProcess(runtimeProfile, key, turn.Correlation().WorkflowID, launcher.memoryBytes, toolEnvironment)
 	if err != nil {
 		return nil, fmt.Errorf("compile Runtime Process contract: %w", err)
@@ -381,6 +399,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	// accepting a token that expired during checkout. Pi installs tools from
 	// the working checkout in the Execution Environment; this prerequisite
 	// token remains control-plane-only and never enters the adapter or spec.
+	steps.Next("repository_credential")
 	fresh, credentialErr := intent.Hooks.RepositoryCredential(ctx)
 	if fresh != "" {
 		secrets = append(secrets, fresh)
@@ -392,6 +411,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if strings.TrimSpace(fresh) == "" {
 		return nil, errors.New("refresh repository credential before Runtime Process launch: repository credential is empty")
 	}
+	steps.Next("execution_engine")
 	engine, err := launcher.execution.New(spec, turn.Ledger())
 	if !nilDependency(engine) {
 		resources.engine = engine
@@ -405,8 +425,13 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	// The lease-bound ledger commits admission before dispatch. Provisioning must
 	// not run inside the Turn fence: its durable evidence operations need the
 	// same pool, and lease heartbeats must remain possible during external calls.
+	steps.Next("create_process")
 	resources.creationAttempted = true
-	process, createErr := engine.Create(ctx, spec, request.Stderr)
+	stderr := request.Stderr
+	if stderr == nil {
+		stderr = startuptiming.BootstrapWriter(ctx, slog.Default(), key.AgentTurnID, key.ExecutionEpoch)
+	}
+	process, createErr := engine.Create(ctx, spec, stderr)
 	if !nilDependency(process) {
 		resources.process = process
 	}
@@ -416,6 +441,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	if nilDependency(process) {
 		return nil, errors.New("create restricted Runtime Process: engine returned no process")
 	}
+	steps.Next("start_process")
 	err = turn.WithFence(ctx, func(fenceCtx context.Context) error {
 		if startErr := process.Start(fenceCtx); startErr != nil {
 			return fmt.Errorf("start restricted Runtime Process: %w", startErr)
@@ -436,6 +462,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 	// policy and composes this deployment's guidance for every launch. Its
 	// rejection keeps the invalid-binding classification and never reaches the
 	// agent adapter.
+	steps.Next("materialize_inputs")
 	inputs, err := intent.Hooks.Materialize(ctx, LaunchMaterialization{Grant: slices.Clone(grant), StepBudget: cloneStepBudget(turnConfiguration.StepBudget)})
 	if err != nil {
 		return nil, fmt.Errorf("materialize checked launch inputs: %w", err)
@@ -449,6 +476,7 @@ func (launcher *Launcher) Launch(ctx context.Context, request LaunchRequest) (ha
 		}
 		inputs.StepBudget = nil // Historical unlimited runtime: usage remains unknown.
 	}
+	steps.Next("prepare_session")
 	resources.sessionPreparationAttempted = true
 	prepared, prepareErr := launcher.prepareSession(ctx, adapter, turn, intent.Session, stateRef, turnlaunch.Preparation{Key: key, Transport: transport, Inputs: inputs, MCP: capabilities.Registration.Server, Credentials: request.ProviderCredentialJSON})
 	if prepareErr != nil {

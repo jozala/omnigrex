@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 	"github.com/jozala/omnigrex/internal/runtime/profile"
+	"github.com/jozala/omnigrex/internal/startuptiming"
 	"github.com/jozala/omnigrex/internal/uuidtext"
 	"golang.org/x/sys/unix"
 )
@@ -317,16 +319,24 @@ func (engine *engine) EnsureAbsent(ctx context.Context) error {
 	return engine.backend.clean(ctx, engine.request.Key, engine.ledger, true)
 }
 
-func (engine *engine) Create(ctx context.Context, request execution.Request, stderr io.Writer) (execution.Process, error) {
+func (engine *engine) Create(ctx context.Context, request execution.Request, stderr io.Writer) (_ execution.Process, err error) {
+	steps := startuptiming.New(ctx, slog.Default(), "microsandbox_create")
+	defer func() {
+		steps.Finish(&err, "agent_turn_id", request.Key.AgentTurnID, "execution_epoch", request.Key.ExecutionEpoch)
+	}()
+	steps.Next("validate_inputs")
 	if engine.backend.specificationDigest(request) != engine.digest || inputFingerprint(request) != engine.inputs.fingerprint {
 		return nil, execution.ErrConflict
 	}
 	request = engine.request
+	steps.Next("image_check")
 	if err := engine.backend.Available(ctx, request.Image, profile.Platform{OS: request.Platform.OS, Arch: request.Platform.Architecture}); err != nil {
 		return nil, err
 	}
 	var process *process
-	err := engine.backend.locked(ctx, request.Key, func(record *operation) error {
+	steps.Next("creation_lock")
+	err = engine.backend.locked(ctx, request.Key, func(record *operation) error {
+		steps.Next("reserve_execution")
 		if record.Revoked || record.Removed || record.Started {
 			return execution.ErrConflict
 		}
@@ -367,6 +377,7 @@ func (engine *engine) Create(ctx context.Context, request execution.Request, std
 		}
 		if !record.Created {
 			if request.GoldenResources {
+				steps.Next("diagnostic_microvm")
 				// This request carries the already resolved immutable inventory.
 				// Never route retained launches through fresh admission selection.
 				c := profile.Contract{Name: request.Key.RuntimeProfileName, Image: request.Image,
@@ -383,6 +394,7 @@ func (engine *engine) Create(ctx context.Context, request execution.Request, std
 					return err
 				}
 			}
+			steps.Next("sandbox_definition")
 			definition, err := engine.backend.createDefinition(request, digest)
 			if err != nil {
 				return err
@@ -400,9 +412,11 @@ func (engine *engine) Create(ctx context.Context, request execution.Request, std
 			// All fallible local preparation is complete before dispatch admission.
 			// Failure of this transaction still proves the provider was not called,
 			// even if its SQL acknowledgement is ambiguous.
+			steps.Next("admit_creation")
 			if err := engine.ledger.BeginExecutionPhase(ctx, request.Key, execution.Main); err != nil {
 				return engine.recordNoDispatch(ctx, request.Key, err)
 			}
+			steps.Next("sandbox_create")
 			actual, err := engine.backend.platform.Create(ctx, definition)
 			if errors.Is(err, errNoCreationEffects) {
 				return engine.recordNoDispatch(ctx, request.Key, err)
@@ -410,12 +424,14 @@ func (engine *engine) Create(ctx context.Context, request execution.Request, std
 			if err != nil || !engine.backend.owned(actual, request.Key, digest) {
 				return errors.Join(execution.ErrUnknownEffect, err)
 			}
+			steps.Next("bind_execution")
 			record.Created = true
 			record.ResourceID = actual.ID
 			if err := engine.ledger.BindExecution(ctx, request.Key, resourceRef(actual)); err != nil {
 				return errors.Join(execution.ErrUnknownEffect, err)
 			}
 		}
+		steps.Next("inspect_sandbox")
 		actual, err := engine.backend.inspect(ctx, nameFor(request.Key))
 		if err != nil || !engine.backend.owned(actual, request.Key, digest) || actual.ID != record.ResourceID || actual.Status != "Running" {
 			return errors.Join(execution.ErrConflict, err)
@@ -428,12 +444,14 @@ func (engine *engine) Create(ctx context.Context, request execution.Request, std
 			if err := engine.backend.persist(request.Key, record); err != nil {
 				return err
 			}
+			steps.Next("guest_preparation")
 			if err := engine.backend.prepare(ctx, request); err != nil {
 				return errors.Join(execution.ErrUnknownEffect, err)
 			}
 			record.Prepared = true
 		}
 		process = newProcess(engine, stderr)
+		steps.Next("persist_creation")
 		return nil
 	})
 	return process, err
@@ -491,7 +509,12 @@ func mcpRule(value string) (endpointRule, error) {
 
 func quote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 
-func (backend *Backend) prepare(ctx context.Context, request execution.Request) error {
+func (backend *Backend) prepare(ctx context.Context, request execution.Request) (err error) {
+	steps := startuptiming.New(ctx, slog.Default(), "microsandbox_guest")
+	defer func() {
+		steps.Finish(&err, "agent_turn_id", request.Key.AgentTurnID, "execution_epoch", request.Key.ExecutionEpoch)
+	}()
+	steps.Next("prepare_guest")
 	name := nameFor(request.Key)
 	meta, err := backend.inspect(ctx, name)
 	if err != nil {
@@ -535,6 +558,7 @@ test "$(cat /sys/fs/cgroup/microsandbox-workload/pids.max)" = ` + strconv.Format
 		return fmt.Errorf("enforce guest workload PID budget: %w", err)
 	}
 	if slices.Contains(request.Requirements, execution.NestedContainers) {
+		steps.Next("dockerd")
 		setup = `set -eu
 command -v dockerd >/dev/null
 command -v docker >/dev/null

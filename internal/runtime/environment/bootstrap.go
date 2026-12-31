@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jozala/omnigrex/internal/startuptiming"
 	"github.com/jozala/omnigrex/internal/turnconfig"
 )
 
@@ -41,6 +43,14 @@ func BindEnvironment(values []string) []string {
 // Bootstrap installs from the prepared working checkout and returns a protected
 // runtime environment. It never executes repository tools on the control plane.
 func Bootstrap(ctx context.Context, directory, data, mise string, inherited []string, stderr io.Writer) (values []string, failure error) {
+	output := stderr
+	if output == nil {
+		output = io.Discard
+	}
+	steps := startuptiming.New(ctx, slog.New(slog.NewJSONHandler(output, nil)), "repository_environment")
+	installRan := false
+	defer func() { steps.Finish(&failure, "install_ran", installRan) }()
+	steps.Next("environment")
 	setup := map[string]string{
 		"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": filepath.Join(data, "home"),
 		"MISE_DATA_DIR": data, "MISE_CONFIG_DIR": filepath.Join(data, "config"),
@@ -78,22 +88,30 @@ func Bootstrap(ctx context.Context, directory, data, mise string, inherited []st
 	runtime["PATH"] = setup["PATH"]
 	// Replace installation data every Turn, keeping separately attached tool-data
 	// caches and Retained Runtime State untouched. Removal never follows links.
+	steps.Next("reset_tools")
 	if err := resetToolData(ctx, data); err != nil {
 		return nil, err
 	}
+	steps.Next("tool_scratch")
 	if err := os.MkdirAll(setup["TMPDIR"], 0o700); err != nil {
 		return nil, errors.New("create repository tool scratch failed")
 	}
 	defer func() {
+		if failure != nil {
+			steps.Finish(&failure, "install_ran", installRan)
+		} else {
+			steps.Next("remove_scratch")
+		}
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := removeScratch(cleanupCtx, setup["TMPDIR"]); err != nil {
 			values = nil
 			failure = errors.Join(failure, errors.New("remove repository tool scratch failed"))
 		} else if failure == nil && stderr != nil {
-			_, _ = io.WriteString(stderr, "repository environment ready\n")
+			_, _ = fmt.Fprintf(stderr, "repository environment ready install_ran=%t\n", installRan)
 		}
 	}()
+	steps.Next("configuration")
 	configured := false
 	for _, name := range []string{"mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml", ".tool-versions"} {
 		if _, err := os.Lstat(filepath.Join(directory, name)); err == nil {
@@ -103,6 +121,8 @@ func Bootstrap(ctx context.Context, directory, data, mise string, inherited []st
 		}
 	}
 	if configured {
+		steps.Next("mise_install")
+		installRan = true
 		install := exec.CommandContext(ctx, mise, "install", "--yes")
 		install.Dir, install.Env = directory, entries(setup)
 		install.WaitDelay = time.Second
@@ -112,6 +132,7 @@ func Bootstrap(ctx context.Context, directory, data, mise string, inherited []st
 		if err := install.Run(); err != nil {
 			return nil, fmt.Errorf("repository tool installation failed: %w", safeCommandError(ctx, err))
 		}
+		steps.Next("mise_env")
 		command := exec.CommandContext(ctx, mise, "env", "--json")
 		command.Dir, command.Env = directory, entries(setup)
 		command.WaitDelay = time.Second
@@ -120,6 +141,7 @@ func Bootstrap(ctx context.Context, directory, data, mise string, inherited []st
 		if err := command.Run(); err != nil {
 			return nil, fmt.Errorf("repository tool activation failed: %w", safeCommandError(ctx, err))
 		}
+		steps.Next("activation")
 		var activation map[string]string
 		if json.Unmarshal(output.Bytes(), &activation) != nil {
 			return nil, errors.New("invalid repository tool activation")
