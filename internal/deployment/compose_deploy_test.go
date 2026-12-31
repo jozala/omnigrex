@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
 func TestPiDeploymentArtifacts(t *testing.T) {
@@ -62,8 +64,8 @@ func TestPiDeploymentArtifacts(t *testing.T) {
 				t.Errorf("published %s has build context", serviceName)
 			}
 			image := service["image"].(string)
-			if serviceName == "postgres" && !strings.Contains(image, "@sha256:") {
-				t.Error("PostgreSQL is not pinned")
+			if serviceName == "postgres" && image != postgrestest.Image {
+				t.Errorf("%s runs PostgreSQL %q, want %q as in postgrestest.Image", name, image, postgrestest.Image)
 			}
 			if serviceName == "pi-image" && !strings.Contains(image, "${OMNIGREX_PI_IMAGE:?") {
 				t.Error("Pi validator does not require exact configured image")

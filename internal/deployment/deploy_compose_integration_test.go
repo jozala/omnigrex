@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
 const (
@@ -37,7 +39,7 @@ func TestDeployComposeSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertExactKeys(t, "services", config.Services, "postgres", "pi-image", "orchestrator")
-	if config.Services["postgres"].Image != postgresImage || config.Services["orchestrator"].Image != testDeployOrchestratorImage {
+	if config.Services["postgres"].Image != postgrestest.Image || config.Services["orchestrator"].Image != testDeployOrchestratorImage {
 		t.Fatal("deployment must use the pinned PostgreSQL and selected orchestrator images")
 	}
 	validator := config.Services["pi-image"]

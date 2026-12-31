@@ -16,7 +16,9 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 OMNIGREX_PI_BACKEND="$backend" sh "$(dirname "$0")/build-pi-workflow-images.sh"
-postgres=postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+# The database of a deployment, so that the qualification runs on the same PostgreSQL.
+postgres="$(sed -n 's/^ *image: \(postgres:.*\)$/\1/p' "$(dirname "$0")/../compose.yaml")"
+test -n "$postgres"
 sh "$(dirname "$0")/docker-pull.sh" --quiet "$postgres"
 docker network create "$network" >/dev/null
 docker run --detach --rm --name "$database" --network "$network" --env POSTGRES_PASSWORD=qualification-only-password --env POSTGRES_DB=qualification "$postgres" >/dev/null
