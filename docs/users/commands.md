@@ -17,6 +17,7 @@ A repository with its own Workflow Definitions can have other actions and labels
 | Give an instruction | **Send instruction** | `/omnigrex steer` |
 | Say something for later | **Send comment** | An ordinary comment on the Issue or the Pull Request |
 | Choose the next step of a Workflow | The button of the action, such as **implement** | `/omnigrex implement` |
+| Check CI on the latest Pull Request commit | **check** | `/omnigrex check` |
 | Resume, or start again after completion | **Resume** | Add `omnigrex:run` |
 | End the work, or undo that | **Close**, **Reopen** | Close or reopen the Issue |
 | Give a Review | **Give a Review**, or **Ask for changes**, which GitHub [does not count as an approval](omnigrex-ui.md#give-a-review) | A review on the Pull Request |
@@ -44,12 +45,13 @@ An action runs the Stage that [declares it](../reference/workflow-triggers.md#de
 
 | Action | Workflow | What it starts | Details |
 | --- | --- | --- | --- |
+| `check` | `development`, `planned-development`, `slice` | The `ci` Stage on the latest Pull Request commit, also from Human Handoff or after completion | [Check CI after a human repair](human-handoffs.md#check-ci-after-a-human-repair) |
 | `implement` | `planned-development` | The `development` Stage, which implements the plan in the description | [Implement the plan](planning.md#implement-the-plan) |
 | `replan` | `planned-development` | The `planning` Stage again, which reads your feedback and writes a new plan | [Give feedback and replan](planning.md#give-feedback-and-replan) |
 | `dispatch` | `milestone` | The `publish_plan` Stage, which publishes the milestone plan through a Side Pull Request and merges it, and then the Dispatcher, which starts the slices; the text after the command is guidance for the Dispatcher; it also wakes a completed milestone | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
 | `redesign` | `milestone` | The `design` Stage again, which reads your feedback and writes a new milestone plan; the next `dispatch` publishes it, unless [an acceptance comes in between](../repository-owners/milestone-templates.md#a-redesign-around-the-acceptance) | [Run a milestone](../repository-owners/deliver-a-milestone.md#run-a-milestone) |
 
-The `development`, `planning`, and `slice` Workflows declare no actions.
+The `planning` Workflow declares no actions.
 
 ## Labels you add
 

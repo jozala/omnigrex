@@ -164,6 +164,12 @@ stages:
     triggers:
       - omnigrex_event: proposal.published
       - omnigrex_event: fix.published
+      # Explicitly recheck the latest head, including a person's repair
+      # during Human Handoff, without restarting the interrupted agent.
+      - omnigrex_action: check
+        description: Check CI on the latest commit
+        input: none
+        reactivates: [completed, human_handoff]
     outcomes:
       passed:
         actions:
