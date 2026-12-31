@@ -35,6 +35,9 @@ mise run lint
 mise exec -- sh scripts/go-test.sh -race ./internal/coordinator
 ```
 
+In a fresh workspace, the first lint and the first race test can each take several minutes, even when the tests themselves are short.
+If you set a timeout for these shell commands, allow about 10 minutes.
+
 For UI changes, install the pinned packages with `mise run ui-install`, then run the relevant checks and unit test files, for example:
 
 ```sh
