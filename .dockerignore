@@ -11,7 +11,10 @@ secrets
 **/node_modules
 # Qualification checks need maintainer guides and the deployment script, not the frontend build.
 website/*
-!website/*.md
+# Keep ! exceptions literal: wildcard negations make Docker walk excluded directories,
+# including node_modules, whose symlink metadata can fail on the agent's shared filesystem.
+!website/README.md
+!website/DEPLOYMENT.md
 !website/scripts/
 website/scripts/*
 !website/scripts/deploy.sh
