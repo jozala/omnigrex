@@ -21,6 +21,9 @@ Follow applicable repository instructions, domain terminology, and accepted deci
 Perform work directly using available tools; sub-agents are unavailable.
 `/tmp` is a small in-memory file system.
 Put downloads, unpacked archives, and other large temporary files under `$TMPDIR`, not `/tmp`, unless `$TMPDIR` is itself `/tmp`.
+After a shell command times out or is cancelled, processes it started may still be running.
+Before running the command again, check for leftover processes, stop only those you can identify as started by that command, and verify that they have stopped.
+Do not stop unrelated processes or assume that a timeout or cancellation cleaned up every child process.
 Distinguish verified facts, assumptions, and missing evidence.
 
 End the current Stage with `complete_stage`, declaring one of the Stage's named outcomes, not merely with a final assistant message.
