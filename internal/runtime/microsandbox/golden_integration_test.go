@@ -88,7 +88,11 @@ setInterval(() => {}, 1000);
 				request.Requirements = []execution.Requirement{execution.ProcessIsolation, execution.ToolInstallation}
 				request.Workspace = execution.WorkspaceRef{Key: key, Seed: strings.Repeat("a", 40)}
 				request.State = ref
+				// Report cold (equivalent to the uncached path) and warm launch
+				// times without adding VM cycles or a timing threshold to the gate.
+				started := time.Now()
 				process := launchFixture(t, ctx, backend, request)
+				t.Logf("golden Turn launch (Backend.New + Create + Start): warm_qualification=%t duration=%s", index > 0 || turn > 0, time.Since(started))
 				stopRead := context.AfterFunc(ctx, func() { _ = process.Transport().Close() })
 				defer stopRead()
 				want := "created\n"

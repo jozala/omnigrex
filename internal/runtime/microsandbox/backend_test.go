@@ -39,7 +39,7 @@ func TestUnknownCreationRequiresExactRecoveryAndRevokesFutureDispatch(t *testing
 		t.Fatalf("ambiguous creation=%v", err)
 	}
 	// Simulate restart: only the journal, ledger, and provider inventory survive.
-	restarted := *backend
+	restarted := &Backend{options: backend.options, platform: backend.platform, ledger: ledger, inputs: newInputBindings()}
 	if err := restarted.EnsureKeyAbsent(ctx, request.Key); err != nil {
 		t.Fatal(err)
 	}

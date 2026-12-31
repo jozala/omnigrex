@@ -75,6 +75,22 @@ Deleting the document cache is safe but requires registry access to rebuild veri
 It contains reproducible evidence only and is not required Session backup data.
 See [decision 0030](../decisions/0030-cache-immutable-registry-documents-for-offline-verification.md).
 
+## Launch resource qualification
+
+Microsandbox remembers successful Turn-launch resource checks in orchestrator memory for each exact image reference, guest platform, Runtime Profile name, and bound resource inventory.
+The first launch for a binding runs a disposable diagnostic microVM; later launches reuse its pass only after the diagnostic VM was successfully removed.
+Changed bindings and orchestrator restarts require a new check, and failed or cancelled checks are retried rather than remembered as passed.
+Concurrent launches for the same binding share one in-flight check.
+Exact-image availability and content verification still run on every launch.
+Explicit repository-environment and doctor diagnostics always run their resource checks, independently of the launch cache.
+Docker validation is unchanged.
+
+The cache is private to the configured native Backend instance and has no persistent files to clear or restore.
+Do not replace Microsandbox, its SDK/firmware, or cached image contents in place under a running orchestrator.
+After repairing a [resource qualification failure](agent-turn-diagnostics.md#runtime-resource-qualification-failures), retry the Turn; a failed check has no cached pass.
+Use an explicit diagnostic to investigate suspected resource corruption, and restart the orchestrator to discard all remembered passes.
+See [the qualification decision](../decisions/2026-12-31-cache-native-launch-qualifications.md) for the cache's scope and limitations.
+
 ## Failure and recovery boundaries
 
 CPU/memory allocation and workload PID limits are guest-scoped, not host VMM-thread limits.
