@@ -33,7 +33,7 @@ The three Developer Stages share one Profile, so they continue one Agent Session
 
 People choose the Workflow when they [create a Work Item](../users/first-work-item.md#1-create-the-work-item), or add its binding label to an Issue.
 The file name is the Workflow name: a copy saved as `.omnigrex/workflows/<name>.yaml` is `<name>` in the UI, and its binding label is `omnigrex:workflow:<name>`.
-After a Human Handoff, they [resume the work](../users/human-handoffs.md#resume-the-work).
+After a Human Handoff, they [resume the work](../users/human-handoffs.md#resume-the-work), or use **check** to [check CI after a human repair](../users/human-handoffs.md#check-ci-after-a-human-repair).
 
 ## What the Workflow does
 
@@ -51,7 +51,7 @@ flowchart LR
 | Stage | Runs | Starts when | Budget per Attempt |
 | --- | --- | --- | --- |
 | `development` | `developer` | The Attempt starts | 1 |
-| `ci` | No Turn: the coordinator polls the checks | `development`, `ci_fix`, or `review_fix` published the Change Proposal, or a human pushed to it | None |
+| `ci` | No Turn: the coordinator polls the checks | `development`, `ci_fix`, or `review_fix` published the Change Proposal, a human pushed to it, or a human runs `check`, also from Human Handoff or after completion | None |
 | `ci_fix` | `developer` | `ci` failed | 3 |
 | `review` | `reviewer` | `ci` passed | 3 |
 | `review_fix` | `developer` | `review` requested changes, or [a person did](#when-a-person-requests-changes) | 2 |
@@ -74,7 +74,8 @@ Add a `github_comment` to `on_handoff` only to say something beside the notice, 
 A human push to the Change Proposal starts `ci` on the new head, and then `review` again, so an approval never stands for a head it did not see.
 Omnigrex sees pushes only when the Developer App subscribes to the [Push event](../operators/github-apps.md).
 Because the push trigger has `reactivates: [completed]`, a push also starts a new Attempt after the Work Item completed.
-During a Human Handoff a push only moves the head: the work stays stopped until a human resumes it, on the pushed head.
+During a Human Handoff a push only moves the head: the work stays stopped until a human resumes the interrupted Stage or runs **check** to start `ci` on the pushed head.
+The **check** action in the UI, or `/omnigrex check` on GitHub, evaluates the latest commit whoever pushed it, also after completion; see [Check CI after a human repair](../users/human-handoffs.md#check-ci-after-a-human-repair).
 Write `reactivates: true` to let a push also resume a Work Item in Human Handoff, or remove `reactivates` so that a push starts nothing once an Attempt ended; see [Workflow triggers](../reference/workflow-triggers.md).
 
 ## When a person requests changes

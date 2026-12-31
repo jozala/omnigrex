@@ -65,7 +65,7 @@ The redesign would wait for the acceptance and then run before the publish Stage
 | `planning` | `planner` | The Attempt starts | 1 |
 | `atdd` | `atdd` | The slice plan is published | 1 |
 | `development` | `developer` | ATDD opened the Change Proposal | 1 |
-| `ci` | A CI gate on the Change Proposal | Development or a fix published | None |
+| `ci` | A CI gate on the Change Proposal | Development or a fix published, or a human runs [`check`](../users/human-handoffs.md#check-ci-after-a-human-repair), also from Human Handoff or after completion | None |
 | `ci_fix` | `developer` | CI failed | 3 |
 | `integrity_review` | `integrity-reviewer` | CI passed | 6 |
 | `correctness_review` | `correctness-reviewer` | The integrity review approved | 6 |
