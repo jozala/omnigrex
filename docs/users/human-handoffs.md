@@ -81,13 +81,30 @@ The tables for [merge](#merge-handoffs) and [publish](#publish-handoffs) handoff
 Name the Work Item, its Pull Request with the current commit, the cause, and what changed since the handoff.
 Keep keys, prompts, and private repository content out of public reports.
 
+## Check CI after a human repair
+
+When you fixed CI yourself on the Work Item's open Pull Request, choose **check** on the Work Item's page instead of **Resume**.
+On GitHub, comment `/omnigrex check` on the Linked Issue or the Work Item's Pull Request; this needs repository write permission.
+The shipped `development`, `planned-development`, and `slice` Workflows offer this action from Human Handoff and after completion.
+The Workflow Definition with the action must be on the default branch.
+
+The action starts a new Attempt at the `ci` Stage, with fresh budgets, and evaluates the Pull Request's latest commit, whoever pushed it.
+It uses the checks already reported for that commit; you do not need an empty commit or another CI run when those checks passed.
+It waits for unfinished checks, sends passing checks on to the Workflow's review Stages, and starts `ci_fix` when checks fail.
+It skips neither CI nor review.
+A push or passing checks alone leave the Work Item in Human Handoff.
+
+Use **Resume** when the interrupted Stage still needs to do its work, such as when you supplied information that the Developer needs to finish a repair.
+Resume restarts that Stage; **check** starts the CI gate instead, even when `ci_fix` was interrupted.
+For a Workflow without this action, ask the repository owner to [declare it on the CI Stage](../reference/workflow-triggers.md#declared-actions).
+
 ## CI gate handoffs
 
 A deadline means that the checks had not all finished, or could not be read, not that the code failed.
 
 1. Look at the checks of the Pull Request's latest commit, and at the checks that the repository requires.
 2. Repair a check that never starts, or the access to it.
-3. Resume: checks that finish late resume nothing by themselves.
+3. Resume the interrupted CI gate, or use [**check**](#check-ci-after-a-human-repair) to start it directly: checks that finish late resume nothing by themselves.
 
 After repairs that used up the budget, look at the failures first, and then repair them yourself or resume with a fresh budget.
 
