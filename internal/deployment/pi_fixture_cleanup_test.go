@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jozala/omnigrex/internal/store/postgrestest"
 )
 
 func assertNamedFixtureContainerCleanup(t *testing.T, calls, prefix, suffix string) {
@@ -99,6 +101,33 @@ exit 0
 				t.Fatalf("fixture cleanup missed created resources: created=%v removed=%v", created, removed)
 			}
 		})
+	}
+}
+
+func TestPiWorkflowRunsOnTheDeployedPostgres(t *testing.T) {
+	root := t.TempDir()
+	// The script stops at the network, right after it pulled the database image.
+	stub := `#!/bin/sh
+printf '%s\n' "$*" >> "${0%/*}/calls"
+case "$1 $2" in
+  'image inspect') printf 'amd64\n';;
+  'network create') exit 42;;
+esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(root, "docker"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(t.Context(), "sh", "scripts/test-pi-workflow.sh")
+	command.Dir = deployTestRepositoryRoot(t)
+	command.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"), "OMNIGREX_PI_BACKEND=docker")
+	output, _ := command.CombinedOutput()
+	calls, err := os.ReadFile(filepath.Join(root, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "pull --quiet "+postgrestest.Image+"\n") {
+		t.Fatalf("the script did not pull %s, the image in postgrestest.Image:\n%s%s", postgrestest.Image, calls, output)
 	}
 }
 
