@@ -14,6 +14,8 @@ import (
 
 type toolDiagnostic struct{ tool, version, source string }
 
+const sharedMiseInstalls = "/usr/local/share/mise/installs"
+
 // Diagnostics are optional evidence, not a readiness condition. Probe only the
 // activated executables, without runtime credentials, loader settings or a Go
 // toolchain auto-download. Share one deadline across both probes, with no retries.
@@ -28,24 +30,24 @@ func diagnoseTools(ctx context.Context, data string, runtime, setup map[string]s
 	environment["GOTOOLCHAIN"], environment["GOENV"] = "local", "off"
 	result := make([]toolDiagnostic, 0, 2)
 	for _, tool := range []string{"go", "node"} {
-		result = append(result, inspectTool(ctx, tool, runtime["PATH"], setup["PATH"], data, entries(environment), installed))
+		result = append(result, inspectTool(ctx, tool, runtime["PATH"], setup["PATH"], sharedMiseInstalls, data, entries(environment), installed))
 	}
 	return result
 }
 
-func inspectTool(ctx context.Context, tool, activePATH, imagePATH, data string, environment []string, installed bool) toolDiagnostic {
+func inspectTool(ctx context.Context, tool, activePATH, imagePATH, imageInstalls, data string, environment []string, installed bool) toolDiagnostic {
 	result := toolDiagnostic{tool: tool, version: "unknown", source: "unknown"}
 	executable := toolExecutable(tool, activePATH)
 	if executable == "" {
 		return result
 	}
-	if executable == toolExecutable(tool, imagePATH) {
+	if executable == toolExecutable(tool, imagePATH) || executableWithin(executable, imageInstalls) {
 		result.source = "image"
 	} else if installed {
-		if root, err := filepath.EvalSymlinks(filepath.Join(data, "installs")); err == nil {
-			if relative, err := filepath.Rel(root, executable); err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative) {
-				result.source = "turn_install"
-			}
+		// Canonicalize the admitted data directory, not its installs child:
+		// an installs symlink must not turn an outside target into a Turn tool.
+		if root, err := filepath.EvalSymlinks(data); err == nil && executableWithin(executable, filepath.Join(root, "installs")) {
+			result.source = "turn_install"
 		}
 	}
 	argument := "--version"
@@ -74,6 +76,13 @@ func inspectTool(ctx context.Context, tool, activePATH, imagePATH, data string, 
 		result.version = version
 	}
 	return result
+}
+
+// The executable has already been resolved. Do not follow an installation-root
+// symlink out of its designated folder or accept a sibling sharing its prefix.
+func executableWithin(executable, directory string) bool {
+	relative, err := filepath.Rel(directory, executable)
+	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
 }
 
 // Resolve the actual activated PATH, not the bootstrap process's own PATH.

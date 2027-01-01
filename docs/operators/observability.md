@@ -48,7 +48,10 @@ Guest records can be absent if the Runtime Process dies before emitting them or 
 These phase records do not add application metric series; existing parent operation metrics and Pi startup-readiness logs remain available.
 
 After successful setup and scratch cleanup, `repository tool active` INFO records describe the Go and Node executables selected by the activated PATH, with `tool`, `version`, and `source`.
-`source=image` means the resolved executable matches the image's bootstrap PATH; `source=turn_install` means it is under the newly replaced mise installation directory after a successful install command.
+`source=image` means the resolved executable matches the image's bootstrap PATH or is inside the image's shared mise installation folder, `/usr/local/share/mise/installs`, including `<tool>/<version>/bin` layouts not on the bootstrap PATH.
+`source=turn_install` means it is inside the newly replaced per-Turn mise installation directory after a successful install command.
+Classification uses the resolved executable and directory-component boundaries, not the location of a symlink or a matching string prefix.
+Links escaping either installation folder have `source=unknown` unless their resolved target independently qualifies as an image or Turn installation.
 Other locations or unresolved executables have `source=unknown`; this does not infer a tool's source merely because `mise install` ran.
 Version probes retain only short numeric release identifiers (also Go beta/rc identifiers), never command output, paths, or repository text.
 Missing tools, failed probes, and unsupported version formats produce `version=unknown` without failing bootstrap; source and version can be unknown independently.

@@ -1,5 +1,5 @@
 ---
-status: Accepted; amends 2026-12-31-log-startup-phases
+status: Accepted; amends 2026-12-31-log-startup-phases; amended by 2027-01-01-recognize-shared-mise-tools
 date: 2027-01-01
 decision-makers: [jozala, Implementation agent]
 ---
@@ -29,6 +29,10 @@ Lifetime forwarding limits prevent unlimited guest-generated records while prese
 The probes add small subprocess overhead; their duration is visible as `tool_diagnostics`.
 Version evidence describes the PATH-selected executable rather than later Go toolchain switching.
 Guest claims remain diagnostic, not trusted installation attestations, and new records require a newly built and qualified Pi bundle.
+
+## Later changes
+[Shared mise tool recognition](2027-01-01-recognize-shared-mise-tools.md) extends `source=image` to resolved executables inside `/usr/local/share/mise/installs`, even when they are not on the bootstrap PATH.
+Source classification follows directory boundaries and rejects links escaping installation folders unless their targets independently qualify as another recognized source.
 
 ## Links
 - [Human review requesting these diagnostics](https://github.com/jozala/omnigrex/pull/461#pullrequestreview-6583741152)

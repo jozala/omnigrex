@@ -63,7 +63,7 @@ func TestActiveToolVersionAndProvenance(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				got := inspectTool(t.Context(), tool, path, image, data, []string{"PATH=" + path}, installed)
+				got := inspectTool(t.Context(), tool, path, image, filepath.Join(root, "shared-installs"), data, []string{"PATH=" + path}, installed)
 				if got.tool != tool || got.version != version || got.source != want {
 					t.Fatalf("got %+v, want version=%s source=%s", got, version, want)
 				}
@@ -88,7 +88,7 @@ func TestToolDiagnosticFailuresAreUnknownAndBounded(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 			defer cancel()
-			got := inspectTool(ctx, "node", root, root, root, []string{"PATH=" + root}, false)
+			got := inspectTool(ctx, "node", root, root, filepath.Join(root, "shared-installs"), root, []string{"PATH=" + root}, false)
 			if got.version != "unknown" || got.source != "image" {
 				t.Fatalf("diagnostic failure altered evidence: %+v", got)
 			}
@@ -239,5 +239,100 @@ func BenchmarkToolDiagnostics(b *testing.B) {
 	setup := map[string]string{"PATH": path, "HOME": data}
 	for b.Loop() {
 		diagnoseTools(b.Context(), data, setup, setup, false)
+	}
+}
+
+func TestSharedMiseToolProvenance(t *testing.T) {
+	for _, tool := range []string{"go", "node"} {
+		for _, layout := range []string{"shared", "link_to_shared", "escaped_shared", "escaped_turn", "shared_prefix_sibling", "shared_root_link", "turn_root_link"} {
+			t.Run(tool+"/"+layout, func(t *testing.T) {
+				root := t.TempDir()
+				shared := filepath.Join(root, "usr", "local", "share", "mise", "installs")
+				data := filepath.Join(root, "turn")
+				locations := map[string]string{
+					"shared":  filepath.Join(shared, tool, "version", "bin"),
+					"turn":    filepath.Join(data, "installs", tool, "version", "bin"),
+					"other":   filepath.Join(root, "other", "bin"),
+					"sibling": filepath.Join(shared+"-other", tool, "version", "bin"),
+				}
+				version, reply := "24.14.1", "v24.14.1"
+				if tool == "go" {
+					version, reply = "1.27.0", "go version go1.27.0 linux/amd64"
+				}
+				for _, directory := range locations {
+					if err := os.MkdirAll(directory, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(directory, tool), []byte(fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\n", reply)), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				active, want := locations["shared"], "image"
+				link := func(directory, target string) {
+					t.Helper()
+					if err := os.Remove(filepath.Join(directory, tool)); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(filepath.Join(target, tool), filepath.Join(directory, tool)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				switch layout {
+				case "link_to_shared":
+					active = locations["other"]
+					link(active, locations["shared"])
+				case "escaped_shared":
+					want = "unknown"
+					link(active, locations["other"])
+				case "escaped_turn":
+					active, want = locations["turn"], "unknown"
+					link(active, locations["other"])
+				case "shared_prefix_sibling":
+					active, want = locations["sibling"], "unknown"
+				case "shared_root_link", "turn_root_link":
+					folder := shared
+					if layout == "turn_root_link" {
+						folder = filepath.Join(data, "installs")
+					}
+					if err := os.RemoveAll(folder); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(filepath.Dir(locations["other"]), folder); err != nil {
+						t.Fatal(err)
+					}
+					active, want = filepath.Join(folder, "bin"), "unknown"
+				}
+				got := inspectTool(t.Context(), tool, active, filepath.Join(root, "bootstrap-bin"), shared, data, []string{"PATH=" + active}, true)
+				if got.source != want || got.version != version {
+					t.Fatalf("got %+v, want source=%s version=%s", got, want, version)
+				}
+			})
+		}
+	}
+}
+
+func TestMixedImageGoAndTurnNodeProvenance(t *testing.T) {
+	root := t.TempDir()
+	shared := filepath.Join(root, "usr", "local", "share", "mise", "installs")
+	data := filepath.Join(root, "turn")
+	goBin := filepath.Join(shared, "go", "1.27.0", "bin")
+	nodeBin := filepath.Join(data, "installs", "node", "24.14.1", "bin")
+	for _, tool := range []struct{ name, directory, reply string }{
+		{"go", goBin, "go version go1.27.0 linux/amd64"},
+		{"node", nodeBin, "v24.14.1"},
+	} {
+		if err := os.MkdirAll(tool.directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tool.directory, tool.name), []byte(fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\n", tool.reply)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active := goBin + string(os.PathListSeparator) + nodeBin
+	for _, tool := range []struct{ name, version, source string }{{"go", "1.27.0", "image"}, {"node", "24.14.1", "turn_install"}} {
+		got := inspectTool(t.Context(), tool.name, active, filepath.Join(root, "bootstrap-bin"), shared, data, []string{"PATH=" + active}, true)
+		if got.source != tool.source || got.version != tool.version {
+			t.Fatalf("got %+v, want source=%s version=%s", got, tool.source, tool.version)
+		}
 	}
 }
