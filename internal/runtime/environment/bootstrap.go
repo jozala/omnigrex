@@ -47,8 +47,10 @@ func Bootstrap(ctx context.Context, directory, data, mise string, inherited []st
 	if output == nil {
 		output = io.Discard
 	}
-	steps := startuptiming.New(ctx, slog.New(slog.NewJSONHandler(output, nil)), "repository_environment")
+	logger := slog.New(slog.NewJSONHandler(output, nil))
+	steps := startuptiming.New(ctx, logger, "repository_environment")
 	installRan := false
+	var diagnostics []toolDiagnostic
 	defer func() { steps.Finish(&failure, "install_ran", installRan) }()
 	steps.Next("environment")
 	setup := map[string]string{
@@ -108,6 +110,9 @@ func Bootstrap(ctx context.Context, directory, data, mise string, inherited []st
 			values = nil
 			failure = errors.Join(failure, errors.New("remove repository tool scratch failed"))
 		} else if failure == nil && stderr != nil {
+			for _, tool := range diagnostics {
+				logger.InfoContext(ctx, "repository tool active", "component", "repository_environment", "tool", tool.tool, "version", tool.version, "source", tool.source)
+			}
 			_, _ = fmt.Fprintf(stderr, "repository environment ready install_ran=%t\n", installRan)
 		}
 	}()
@@ -172,6 +177,10 @@ func Bootstrap(ctx context.Context, directory, data, mise string, inherited []st
 		runtime[name] = setup[name]
 	}
 	runtime["MISE_LEGACY_VERSION_FILE"] = "false"
+	if stderr != nil {
+		steps.Next("tool_diagnostics")
+		diagnostics = diagnoseTools(ctx, data, runtime, setup, installRan)
+	}
 	return entries(runtime), nil
 }
 
@@ -237,11 +246,18 @@ func resetToolData(ctx context.Context, data string) error {
 	return nil
 }
 
-type boundedBuffer struct{ bytes.Buffer }
+type boundedBuffer struct {
+	bytes.Buffer
+	limit int
+}
 
 func (buffer *boundedBuffer) Write(content []byte) (int, error) {
-	if buffer.Len()+len(content) > 120<<10 {
-		return 0, errors.New("tool activation exceeds 120 KiB")
+	limit := buffer.limit
+	if limit == 0 {
+		limit = 120 << 10
+	}
+	if buffer.Len()+len(content) > limit {
+		return 0, errors.New("command output exceeds limit")
 	}
 	return buffer.Buffer.Write(content)
 }

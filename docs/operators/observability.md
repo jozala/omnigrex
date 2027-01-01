@@ -22,7 +22,7 @@ No extra provider or Git calls are made to collect these timings.
 | `workspace_prepare` | Directories, clone, local Git configuration, fetch, checkout/reset/clean, promotion, and retired-workspace removal. |
 | `microsandbox_create` | Image validation, creation lock, durable reservation, diagnostic microVM including cleanup when needed, sandbox definition, dispatch admission, native sandbox creation, ledger binding, sandbox inspection, guest preparation, and final journal persistence. |
 | `microsandbox_guest` | Guest ownership, launch file and PID setup, then private dockerd readiness when requested. |
-| `repository_environment` | Environment admission, tool deletion, scratch setup, configuration inspection, `mise install`, `mise env`, activation validation, and scratch removal. |
+| `repository_environment` | Environment admission, tool deletion, scratch setup, configuration inspection, `mise install`, `mise env`, activation validation, optional tool diagnostics, and scratch removal. |
 
 For JSON orchestrator logs collected into a file:
 
@@ -38,12 +38,27 @@ Timings are emitted when each component returns, including on error; a process k
 The active phase receives the failure classification, and later phases are absent.
 
 Repository-environment records are also JSON on guest stderr, next to `repository environment ready install_ran=...`.
-Production launches forward only validated timing fields from bounded stderr lines and attach the real Turn ID; arbitrary guest text and all mise diagnostic output stay discarded.
+Production launches forward only validated timing and tool-diagnostic fields from stderr lines of at most 1024 bytes and attach the real Turn ID and execution epoch; arbitrary guest text and all mise diagnostic output stay discarded.
+A Runtime Process can forward at most nine timing records; timing forwarding stops earlier at `remove_scratch` or the first failed, cancelled, or timed-out phase.
+It can also forward at most one Go and one Node record, independently of timing delivery.
 On successful bootstrap, `install_ran=false` means no repository tool configuration was found, so both mise commands were skipped.
 `install_ran=true` with a successful `mise_install` means the installation command completed, not that it necessarily changed any tool or how many it changed.
 A failed command has its own outcome, without command output or error prose.
 Guest records can be absent if the Runtime Process dies before emitting them or the backend's bounded diagnostic queue drops them; absence is not zero duration or success.
 These phase records do not add application metric series; existing parent operation metrics and Pi startup-readiness logs remain available.
+
+After successful setup and scratch cleanup, `repository tool active` INFO records describe the Go and Node executables selected by the activated PATH, with `tool`, `version`, and `source`.
+`source=image` means the resolved executable matches the image's bootstrap PATH; `source=turn_install` means it is under the newly replaced mise installation directory after a successful install command.
+Other locations or unresolved executables have `source=unknown`; this does not infer a tool's source merely because `mise install` ran.
+Version probes retain only short numeric release identifiers (also Go beta/rc identifiers), never command output, paths, or repository text.
+Missing tools, failed probes, and unsupported version formats produce `version=unknown` without failing bootstrap; source and version can be unknown independently.
+The two probes share a one-second deadline, do not retry, receive no runtime credentials or loader settings, and run outside the checkout with Go auto-download and persistent Go environment settings disabled.
+These records describe the selected executable, not later Go toolchain switching, and remain bounded guest diagnostic claims rather than authenticated installation evidence.
+Historical Pi bundles without this bootstrap instrumentation do not emit these records; they require a newly built and qualified bundle, not a development-image change.
+
+```sh
+jq 'select(.msg == "repository tool active" and .agent_turn_id == "TURN-ID") | {agent_turn_id, execution_epoch, tool, version, source}' orchestrator.jsonl
+```
 
 ## Provider and subscription request failures
 

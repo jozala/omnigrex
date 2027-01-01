@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Accepted; amended by 2027-01-01-bound-bootstrap-diagnostics
 date: 2026-12-31
 decision-makers: [Implementation agent]
 ---

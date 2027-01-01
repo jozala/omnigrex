@@ -45,6 +45,7 @@ func TestBootstrapTimingsKeepMiseOutputPrivate(t *testing.T) {
 				t.Fatalf("sensitive content reached diagnostics: %s", output.String())
 			}
 			type timingRow struct {
+				Message    string  `json:"msg"`
 				Step       string  `json:"step"`
 				Outcome    string  `json:"outcome"`
 				Duration   float64 `json:"duration_seconds"`
@@ -53,6 +54,7 @@ func TestBootstrapTimingsKeepMiseOutputPrivate(t *testing.T) {
 			steps := map[string]timingRow{}
 			scanner := bufio.NewScanner(&output)
 			ready := false
+			tools := 0
 			for scanner.Scan() {
 				line := scanner.Bytes()
 				if strings.HasPrefix(string(line), "repository environment ready") {
@@ -63,6 +65,10 @@ func TestBootstrapTimingsKeepMiseOutputPrivate(t *testing.T) {
 				if err := json.Unmarshal(line, &row); err != nil {
 					t.Fatal(err)
 				}
+				if row.Message == "repository tool active" {
+					tools++
+					continue
+				}
 				steps[row.Step] = row
 				if row.Duration < 0 || row.InstallRan != tc.configured {
 					t.Fatalf("invalid timing: %+v", row)
@@ -70,6 +76,13 @@ func TestBootstrapTimingsKeepMiseOutputPrivate(t *testing.T) {
 			}
 			if ready != (tc.fail == "") {
 				t.Fatal("readiness disagrees with bootstrap result")
+			}
+			wantTools := 2
+			if tc.fail != "" {
+				wantTools = 0
+			}
+			if tools != wantTools {
+				t.Fatalf("tool records=%d, want %d", tools, wantTools)
 			}
 			if _, ok := steps["reset_tools"]; !ok {
 				t.Fatal("missing tool deletion timing")

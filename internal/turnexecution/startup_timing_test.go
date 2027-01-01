@@ -33,6 +33,7 @@ func TestLauncherStartupTimingsAreTurnScopedAndStopAtFailure(t *testing.T) {
 			if handle != nil {
 				_, _ = io.WriteString(fixture.factory.engine.stderr, "private-runtime-output\n")
 				_, _ = io.WriteString(fixture.factory.engine.stderr, `{"msg":"startup step finished","component":"repository_environment","step":"mise_install","duration_seconds":2.5,"outcome":"success","install_ran":true}`+"\n")
+				_, _ = io.WriteString(fixture.factory.engine.stderr, `{"msg":"repository tool active","component":"repository_environment","tool":"node","version":"24.14.1","source":"image"}`+"\n")
 				defer func() {
 					if err := handle.Cleanup(t.Context()); err != nil {
 						t.Error(err)
@@ -50,9 +51,13 @@ func TestLauncherStartupTimingsAreTurnScopedAndStopAtFailure(t *testing.T) {
 			}
 			var got []string
 			forwarded := false
+			toolForwarded := false
 			decoder := json.NewDecoder(&output)
 			for decoder.More() {
 				var row struct {
+					Tool      string  `json:"tool"`
+					Version   string  `json:"version"`
+					Source    string  `json:"source"`
 					Message   string  `json:"msg"`
 					Component string  `json:"component"`
 					Step      string  `json:"step"`
@@ -66,6 +71,9 @@ func TestLauncherStartupTimingsAreTurnScopedAndStopAtFailure(t *testing.T) {
 				}
 				if row.Component == "repository_environment" && row.Step == "mise_install" && row.Duration == 2.5 && row.Turn == launchTurnID {
 					forwarded = true
+				}
+				if row.Message == "repository tool active" && row.Tool == "node" && row.Version == "24.14.1" && row.Source == "image" && row.Turn == launchTurnID && row.Epoch == launchEpoch {
+					toolForwarded = true
 				}
 				if row.Component != "launcher" {
 					continue
@@ -81,6 +89,9 @@ func TestLauncherStartupTimingsAreTurnScopedAndStopAtFailure(t *testing.T) {
 					t.Fatalf("unexpected outcome: %+v", row)
 				}
 				got = append(got, row.Step)
+			}
+			if toolForwarded == fail {
+				t.Fatal("production tool diagnostic forwarding disagrees with launch result")
 			}
 			if forwarded == fail {
 				t.Fatal("production stderr timing forwarding disagrees with launch result")
