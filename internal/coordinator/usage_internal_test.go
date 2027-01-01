@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jozala/omnigrex/internal/coordinator/repository"
 	"github.com/jozala/omnigrex/internal/runtime/agentevent"
@@ -39,12 +40,12 @@ func TestAModelCallBelongsToTheClaimedTurnAndHoldsNoSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	usage := agentevent.ModelUsage{Call: "call-1", Model: "deployment-secret/turn-secret", InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4, CostUSD: "0.5"}
+	usage := agentevent.ModelUsage{StartedAt: new(time.UnixMilli(1798175865005).UTC()), DurationMS: new(int64(1250)), Call: "call-1", Model: "deployment-secret/turn-secret", InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4, CostUSD: "0.5"}
 	if err := description.RecordUsage(t.Context(), usage); err != nil {
 		t.Fatal(err)
 	}
 	want := []repository.ModelCall{{
-		WorkItem: "work-item-1", Stage: "develop", Turn: "turn-1", Call: "call-1", Model: redacted + "/" + redacted,
+		StartedAt: usage.StartedAt, DurationMS: usage.DurationMS, WorkItem: "work-item-1", Stage: "develop", Turn: "turn-1", Call: "call-1", Model: redacted + "/" + redacted,
 		Usage: repository.Usage{InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4, CostUSD: "0.5"},
 	}}
 	if !reflect.DeepEqual(recorded.calls, want) {

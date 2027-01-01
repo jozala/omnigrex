@@ -130,7 +130,8 @@ func stageUsage(item repository.WorkItem, parts []repository.ModelUsage) []Stage
 func (application *application) recordUsage(ctx context.Context, usage agentevent.ModelUsage) error {
 	return application.coordinator.config.Repositories.ModelCalls.Record(ctx, repository.ModelCall{
 		WorkItem: application.turn.WorkItem, Stage: application.turn.Stage, Turn: application.claimed.Key.AgentTurnID, Call: usage.Call,
-		Model: application.coordinator.redact(usage.Model, application.secrets.all()...),
+		Model:     application.coordinator.redact(usage.Model, application.secrets.all()...),
+		StartedAt: usage.StartedAt, DurationMS: usage.DurationMS,
 		Usage: repository.Usage{
 			InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CacheReadTokens,
 			CacheWriteTokens: usage.CacheWriteTokens, CostUSD: usage.CostUSD,

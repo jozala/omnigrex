@@ -167,15 +167,34 @@ test('usage of finished model calls has numbers and the model only, and is told 
   const told = (event, model) => controlEvent(event, [], model).usage;
   const { call, ...finished } = told({ type: 'message_end', message });
   assert.match(call, /^[0-9a-f-]{36}$/);
-  assert.deepEqual(finished, { model: 'openai/gpt', input: 1, output: 2, cacheRead: 3, cacheWrite: undefined, cost: 0.5 });
+  assert.deepEqual(finished, { model: 'openai/gpt', input: 1, output: 2, cacheRead: 3, cacheWrite: undefined, cost: 0.5, startedAt: undefined, durationMs: undefined });
   const compaction = { type: 'compaction_end', reason: 'threshold', result: { summary: 'SENTINEL_SECRET', usage } };
   const { call: summary, ...summarized } = told(compaction, { provider: 'openai', id: 'small', name: 'SENTINEL_SECRET' });
   assert.notEqual(summary, call);
-  assert.deepEqual(summarized, { ...finished, model: 'openai/small' });
+  assert.deepEqual(summarized, { model: 'openai/small', input: 1, output: 2, cacheRead: 3, cacheWrite: undefined, cost: 0.5 });
   const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } };
   for (const event of [
     { type: 'turn_end', message }, { type: 'agent_end', messages: [message] }, { type: 'message_start', message },
     { type: 'message_end', message: { ...message, usage: zero } }, { type: 'message_end', message: { ...message, usage: undefined } },
     { type: 'message_end', message: { ...message, role: 'toolResult' } }, { type: 'compaction_end', reason: 'threshold', aborted: true },
   ]) assert.ok(!('usage' in controlEvent(event, [], { provider: 'openai', id: 'small' })));
+});
+
+test('model call timing uses Pi measurements, not event arrival or message_start', () => {
+  const message = { role: 'assistant', provider: 'p', model: 'm', timestamp: 1798175865005,
+    durationMs: 1250, usage: { input: 1 }, content: 'SENTINEL_SECRET' };
+  const wire = controlEvent({ type: 'message_end', message });
+  assert.equal(wire.usage.startedAt, 1798175865005);
+  assert.equal(wire.usage.durationMs, 1250);
+  assert.ok(!JSON.stringify(wire).includes('SENTINEL_SECRET'));
+  for (const value of [undefined, null, -1, NaN, Infinity, '1', {}, 1.5, 9007199254740992]) {
+    const usage = controlEvent({ type: 'message_end', message: { ...message, timestamp: value, durationMs: value } }).usage;
+    assert.equal(usage.startedAt, undefined);
+    assert.equal(usage.durationMs, undefined);
+    assert.equal(usage.input, 1);
+  }
+  assert.equal(controlEvent({ type: 'message_end', message: { ...message, durationMs: 0 } }).usage.durationMs, 0);
+  const summary = controlEvent({ type: 'compaction_end', result: { usage: { input: 1 } } }, [], { provider: 'p', id: 'm' });
+  assert.equal(summary.usage.startedAt, undefined);
+  assert.equal(summary.usage.durationMs, undefined);
 });

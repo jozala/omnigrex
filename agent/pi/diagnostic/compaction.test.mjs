@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { generateBranchSummary } from '@earendil-works/pi-coding-agent';
+import { stream as streamCompletions } from '@earendil-works/pi-ai/api/openai-completions';
 import { prepareRuntime } from '../runner.mjs';
 import { openDurableSession } from '../session-state.mjs';
-import { controlRuntime } from '../control-events.mjs';
+import { controlEvent, controlRuntime } from '../control-events.mjs';
 import { historyInput } from '../history-rpc.mjs';
 import { PassThrough } from 'node:stream';
 
@@ -188,6 +189,12 @@ for (const mode of ['threshold', 'overflow', 'overflow-guard', 'summary-failure'
       assert.deepEqual(used.map(e => [e.type, e.usage.model, e.usage.output > 0]),
         ['message_end', 'compaction_end', 'message_end'].map(type => [type, 'diagnostic/controlled', true]), 'each call and the summary must tell their usage');
       assert.equal(new Set(used.map(e => e.usage.call)).size, 3, 'each call must have its own identity');
+      for (const event of used.filter(e => e.type === 'message_end')) {
+        assert.ok(Number.isSafeInteger(event.usage.startedAt) && event.usage.startedAt > 0);
+        assert.ok(Number.isSafeInteger(event.usage.durationMs) && event.usage.durationMs >= 0);
+      }
+      assert.equal(used[1].usage.startedAt, undefined, 'Pi discards summary-call timing');
+      assert.equal(used[1].usage.durationMs, undefined, 'compaction duration is not a call duration');
     }
     assert.ok(durable.includes(summary), 'summary belongs in protected Session state');
     if (mode === 'overflow-guard') {
@@ -286,3 +293,30 @@ for (const trigger of ['threshold', 'branch']) {
     }
   });
 }
+
+test('native model timing includes the wait before response headers and first token', async t => {
+  // Control the monotonic clock instead of sleeping to simulate a slow service.
+  let clock = 100, requestStarted;
+  t.mock.method(performance, 'now', () => clock);
+  const model = { provider: 'diagnostic', id: 'controlled', api: 'openai-completions',
+    baseUrl: 'http://fixture.invalid/v1', reasoning: false, input: ['text'], contextWindow: 65536, maxTokens: 1024,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  const response = streamCompletions(model, { messages: [{ role: 'user', content: 'fixture', timestamp: 1 }] }, {
+    apiKey: 'fixture', maxRetries: 0,
+    fetch: async () => {
+      requestStarted = Date.now();
+      clock += 1250;
+      const chunk = { id: 'timed', object: 'chat.completion.chunk', created: 1, model: 'controlled',
+        choices: [{ index: 0, delta: { role: 'assistant', content: 'SENTINEL_SECRET' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+    },
+  });
+  const message = await response.result();
+  assert.equal(message.stopReason, 'stop');
+  assert.ok(message.timestamp <= requestStarted, 'call start precedes provider response');
+  const wire = controlEvent({ type: 'message_end', message });
+  assert.equal(wire.usage.startedAt, message.timestamp);
+  assert.equal(wire.usage.durationMs, 1250, 'not zero despite immediate tokens after headers');
+  assert.ok(!JSON.stringify(wire).includes('SENTINEL_SECRET'));
+});

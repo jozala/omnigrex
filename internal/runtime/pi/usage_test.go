@@ -214,3 +214,54 @@ func TestASinkThatBlocksOnUsageCannotHoldThePrompt(t *testing.T) {
 		t.Errorf("Prompt() = %+v, %v after %s, want it interrupted soon", outcome, err, time.Since(started))
 	}
 }
+
+func TestCallTimingIsOptionalAndInvalidValuesLoseOnlyTheirMeasurement(t *testing.T) {
+	started := time.UnixMilli(1798175865005).UTC()
+	var logs bytes.Buffer
+	c, ctx := fixture(t, pi.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))}, func(runtime net.Conn, id string) {
+		admit(runtime, id)
+		finishedCall(runtime, reportedUsage("timed", map[string]any{"startedAt": started.UnixMilli(), "durationMs": 1250}))
+		finishedCall(runtime, reportedUsage("zero", map[string]any{"startedAt": 0, "durationMs": 0}))
+		finishedCall(runtime, reportedUsage("old", nil))
+		for _, bad := range []any{-1, "SENTINEL", 1.5, 1e300, map[string]any{}, true} {
+			finishedCall(runtime, reportedUsage("bad-duration", map[string]any{"startedAt": started.UnixMilli(), "durationMs": bad}))
+			finishedCall(runtime, reportedUsage("bad-start", map[string]any{"startedAt": bad, "durationMs": 1250}))
+		}
+		writeRecord(runtime, map[string]any{"type": "compaction_end", "usage": reportedUsage("summary", nil)})
+		settle(runtime, "stop")
+	})
+	sink := &usageSink{}
+	if outcome, err := c.Prompt(ctx, "work", sink); err != nil || outcome.Status != agent.Completed {
+		t.Fatalf("Prompt() = %+v, %v", outcome, err)
+	}
+	if len(sink.calls) != 16 {
+		t.Fatalf("got %d calls, want all 16 despite malformed timing", len(sink.calls))
+	}
+	for _, call := range sink.calls {
+		switch call.Call {
+		case "timed":
+			if call.StartedAt == nil || !call.StartedAt.Equal(started) || call.DurationMS == nil || *call.DurationMS != 1250 {
+				t.Errorf("timing = %+v", call)
+			}
+		case "zero":
+			if call.StartedAt == nil || !call.StartedAt.Equal(time.UnixMilli(0)) || call.DurationMS == nil || *call.DurationMS != 0 {
+				t.Errorf("explicit zero timing = %+v", call)
+			}
+		case "old", "summary":
+			if call.StartedAt != nil || call.DurationMS != nil {
+				t.Errorf("unknown timing = %+v", call)
+			}
+		case "bad-duration":
+			if call.StartedAt == nil || !call.StartedAt.Equal(started) || call.DurationMS != nil {
+				t.Errorf("bad duration = %+v", call)
+			}
+		case "bad-start":
+			if call.StartedAt != nil || call.DurationMS == nil || *call.DurationMS != 1250 {
+				t.Errorf("bad start = %+v", call)
+			}
+		}
+	}
+	if strings.Contains(logs.String(), "SENTINEL") || strings.Count(logs.String(), "without a word") != 1 {
+		t.Errorf("malformed timing must log once without payloads: %s", &logs)
+	}
+}

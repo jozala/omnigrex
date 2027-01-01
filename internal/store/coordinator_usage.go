@@ -16,10 +16,10 @@ func (calls coordinatorModelCalls) Record(ctx context.Context, call repository.M
 		return err
 	}
 	if _, err := calls.store.pool.Exec(ctx, `
-INSERT INTO coordinator_model_calls (turn_id, call_id, work_item_id, stage, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, '')::numeric)
+INSERT INTO coordinator_model_calls (turn_id, call_id, work_item_id, stage, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, started_at, duration_ms)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, '')::numeric, $11, $12)
 ON CONFLICT (turn_id, call_id) DO NOTHING`, call.Turn, call.Call, call.WorkItem, call.Stage, call.Model,
-		call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.CacheReadTokens, call.Usage.CacheWriteTokens, call.Usage.CostUSD); err != nil {
+		call.Usage.InputTokens, call.Usage.OutputTokens, call.Usage.CacheReadTokens, call.Usage.CacheWriteTokens, call.Usage.CostUSD, call.StartedAt, call.DurationMS); err != nil {
 		return fmt.Errorf("store a model call of Work Item %s: %w", call.WorkItem, err)
 	}
 	return nil

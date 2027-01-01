@@ -44,6 +44,10 @@ type StepBudgetObservation = stepbudget.Observation
 // ModelUsage is what one finished model call used, a summary included, as the
 // agent runtime reports it (UI-Q34, decision 0112). It never holds what was said.
 type ModelUsage struct {
+	// StartedAt and DurationMS are the runtime's call start and whole-call
+	// duration, including first-token wait. Nil means unknown, not zero.
+	StartedAt  *time.Time
+	DurationMS *int64
 	// Call identifies the call within its Turn, so that a call that is
 	// observed again counts once.
 	Call string

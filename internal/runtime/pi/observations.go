@@ -96,13 +96,15 @@ func modelUsage(content json.RawMessage) (usage *agentevent.ModelUsage, valid bo
 		return nil, true
 	}
 	var wire struct {
-		Call       string  `json:"call"`
-		Model      string  `json:"model"`
-		Input      uint64  `json:"input"`
-		Output     uint64  `json:"output"`
-		CacheRead  uint64  `json:"cacheRead"`
-		CacheWrite uint64  `json:"cacheWrite"`
-		Cost       float64 `json:"cost"`
+		Call       string          `json:"call"`
+		Model      string          `json:"model"`
+		Input      uint64          `json:"input"`
+		Output     uint64          `json:"output"`
+		CacheRead  uint64          `json:"cacheRead"`
+		CacheWrite uint64          `json:"cacheWrite"`
+		Cost       float64         `json:"cost"`
+		StartedAt  json.RawMessage `json:"startedAt"`
+		DurationMS json.RawMessage `json:"durationMs"`
 	}
 	if json.Unmarshal(content, &wire) != nil || !toolID.MatchString(wire.Call) || !modelName.MatchString(wire.Model) {
 		return nil, false
@@ -120,7 +122,20 @@ func modelUsage(content json.RawMessage) (usage *agentevent.ModelUsage, valid bo
 	if wire.Cost > 0 {
 		usage.CostUSD = strconv.FormatFloat(wire.Cost, 'f', -1, 64)
 	}
-	return usage, true
+	// Timing is optional and decoded separately: a malformed measurement loses
+	// only that value, never the tokens or the other timing measurement.
+	valid = true
+	if ms, ok := callMilliseconds(wire.StartedAt, 253402300799999); ok {
+		if ms != nil {
+			started := time.UnixMilli(*ms).UTC()
+			usage.StartedAt = &started
+		}
+	} else {
+		valid = false
+	}
+	var ok bool
+	usage.DurationMS, ok = callMilliseconds(wire.DurationMS, 9007199254740991)
+	return usage, valid && ok
 }
 
 func temporaryFilesystems(data json.RawMessage) []agentevent.TemporaryFilesystem {
@@ -145,4 +160,17 @@ func temporaryFilesystems(data json.RawMessage) []agentevent.TemporaryFilesystem
 		}
 	}
 	return samples
+}
+
+// callMilliseconds accepts Pi's integer milliseconds, bounded to exact JSON
+// integers (and, for start times, the supported calendar years 1970-9999).
+func callMilliseconds(raw json.RawMessage, maximum int64) (*int64, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, true
+	}
+	var value int64
+	if json.Unmarshal(raw, &value) != nil || value < 0 || value > maximum {
+		return nil, false
+	}
+	return &value, true
 }
