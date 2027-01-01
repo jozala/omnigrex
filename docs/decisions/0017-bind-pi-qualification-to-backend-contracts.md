@@ -1,5 +1,5 @@
 ---
-status: Accepted
+status: Accepted; amended by 2026-12-31-cache-native-launch-qualifications
 date: 2026-10-10
 decision-makers: [Implementation agent]
 ---

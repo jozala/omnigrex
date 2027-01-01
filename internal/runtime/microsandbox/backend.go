@@ -28,10 +28,11 @@ const identityLabel = "io.omnigrex.execution.key"
 const digestLabel = "io.omnigrex.execution.digest"
 
 type Backend struct {
-	options  Options
-	platform platform
-	ledger   execution.Ledger
-	inputs   *inputBindings
+	options        Options
+	platform       platform
+	ledger         execution.Ledger
+	inputs         *inputBindings
+	qualifications launchQualifications
 }
 
 func New(options Options, ledger execution.Ledger) (*Backend, error) {
@@ -372,14 +373,7 @@ func (engine *engine) Create(ctx context.Context, request execution.Request, std
 				c := profile.Contract{Name: request.Key.RuntimeProfileName, Image: request.Image,
 					Platform:               profile.Platform{OS: request.Platform.OS, Arch: request.Platform.Architecture},
 					GoldenResourceContract: request.GoldenResourceContract}
-				probe, err := engine.backend.diagnosticContract(ctx, c, request.Image, 256<<20, false)
-				if err != nil {
-					return err
-				}
-				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-				err = probe.Remove(cleanup)
-				cancel()
-				if err != nil {
+				if err := engine.backend.qualifyLaunch(ctx, c); err != nil {
 					return err
 				}
 			}
