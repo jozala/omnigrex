@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Omnigrex Insights mock-up</title>
+<meta name="claude:search" content="Clickable mock-up of the Insights page of Omnigrex, a dashboard on how AI agents turn Work Items into reviewed pull requests. Switch between a real sample, invented data and the empty state, in desktop or phone width, light or dark. It has headline numbers, a trend chart with change markers, time bars, Human Handoffs, a sortable table, costs and review notes.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fcfdfe,#0b1018);--fg:light-dark(#152238,#eef3fa);--muted:light-dark(#55637a,#a2b0c4);--card:light-dark(#ffffff,#111925);--side:light-dark(#f4f6f9,#0f1520);--accent:light-dark(#e6ebf2,#1f2b3d);--border:light-dark(#e3e8ef,#253145);--input:light-dark(#cfd7e2,#3a4a62);--primary:light-dark(#0062bb,#66b4ff);--on-primary:light-dark(#ffffff,#0b1018);--attention:light-dark(#8f5200,#f2b75c);--att-bg:light-dark(#fffaf1,#1c1812);--att-line:light-dark(#e0b877,#6b5228);--success:light-dark(#17703b,#63d391);--bad:light-dark(#b3261e,#ff9a91);
+/* Charts: agents in the primary colour and its steps, CI in grey with stripes. */
+--ci:light-dark(#7d899b,#8492a8);--tools:light-dark(#0a4a8c,#b5dbff);--model:light-dark(#4a94dc,#66b4ff);--startup:light-dark(#a4c8ee,#2f6fb0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,h4,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
+button,select{font:inherit;color:inherit}button{cursor:pointer}a{color:inherit}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.i{width:16px;height:16px;flex:none;display:inline-block;vertical-align:-3px}
+.muted{color:var(--muted)}.att{color:var(--attention)}.good{color:var(--success)}.bad{color:var(--bad)}.pri{color:var(--primary)}
+.nd{color:var(--muted);font-weight:400}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--input);border-radius:6px;background:var(--card);font-size:14px;font-weight:500;text-decoration:none}
+.btn:hover{background:var(--accent)}.btn.icon{width:44px;padding:0;border:0;background:none}.btn.icon .i{width:20px;height:20px}
+.btn.primary{background:var(--primary);color:var(--on-primary);border:0}
+/* A number that opens the Work Items behind it. */
+.num{border:0;background:none;padding:0;text-align:start;text-decoration:underline;text-decoration-color:var(--input);text-decoration-thickness:1px;text-underline-offset:4px;font-variant-numeric:tabular-nums}
+.num:hover{text-decoration-color:var(--primary);color:var(--primary)}
+
+/* The bar of the mock-up: not a part of the product. */
+#mock{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:8px 16px;background:#152238;color:#eef3fa;font-size:13px}
+#mock b{font-weight:600}#mock .seg{display:flex;flex-wrap:wrap;gap:2px}
+#mock button{min-height:36px;padding:0 11px;border:0;border-radius:6px;background:none;color:#cbd5e3}
+#mock button:hover{background:#26364f}#mock button[aria-pressed=true]{background:#eef3fa;color:#152238;font-weight:600}
+#mock :focus-visible{outline-color:#66b4ff}
+@media(pointer:coarse){#mock button{min-height:44px}}
+@media(max-width:800px){.wide-only{display:none!important}}
+
+#app{container:app/inline-size}
+.phone #stage{display:flex;justify-content:center;padding:24px;background:var(--accent)}
+.phone #frame{position:relative;width:390px;height:844px;border:1px solid var(--input);border-radius:28px;overflow:hidden;background:var(--bg)}
+.phone #app{height:100%;overflow-y:auto}
+.shell>header{display:flex;height:56px;align-items:center;gap:4px;padding:0 8px 0 16px;background:var(--side);border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;text-decoration:none;min-height:44px}.brand img{width:24px;height:24px}
+.shell>header .nav{display:none}.push{margin-inline-start:auto}
+.nav{display:flex;flex-direction:column;gap:2px;flex:1}
+.nav a{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border-radius:6px;font-size:14px;text-decoration:none}
+.nav a:hover,.nav a[aria-current]{background:var(--accent)}.nav a[aria-current]{font-weight:600}
+.nav a.new{border:1px solid var(--input);background:var(--card);justify-content:center;margin-bottom:12px;font-weight:500}
+.nav small{margin-inline-start:auto;font-size:12px;color:var(--muted)}
+main{padding:24px 16px 48px;display:grid;grid-template-columns:minmax(0,1fr);gap:36px;overflow-wrap:anywhere}
+.crumb{font-size:14px;color:var(--muted)}h1{font-size:20px;line-height:1.35;font-weight:700;text-wrap:balance;margin-top:6px}
+h2{font-size:16px;font-weight:600}h2 span{font-weight:400;color:var(--muted)}
+h3{font-size:14px;font-weight:600}
+section{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;scroll-margin-top:16px}
+.head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:end;justify-content:space-between}
+.sub{font-size:14px;color:var(--muted);max-width:76ch}
+.card{border:1px solid var(--border);border-radius:8px;background:var(--card)}.pad{padding:16px}
+.invented{display:flex;gap:8px;align-items:baseline;padding:10px 14px;border:1px solid var(--att-line);border-radius:8px;background:var(--att-bg);font-size:14px}
+.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.field{display:grid;gap:4px;font-size:14px;font-weight:500}.sel{position:relative;display:block}
+select{appearance:none;width:100%;min-height:44px;padding:0 32px 0 12px;border:1px solid var(--input);border-radius:6px;background:var(--card);font-size:16px;font-weight:400;text-overflow:ellipsis;cursor:pointer}
+select:hover{background:var(--accent)}.sel .i{position:absolute;right:10px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--muted)}
+.scope{grid-column:1/-1;font-size:14px;color:var(--muted)}
+
+.heads{display:grid;grid-template-columns:minmax(0,1fr)}
+.heads article{padding:18px 16px;display:grid;gap:12px;align-content:start;border-top:1px solid var(--border)}.heads article:first-child{border-top:0}
+.heads h3{color:var(--muted);font-weight:500}
+.big{font-size:30px;line-height:1.15;font-weight:700;letter-spacing:-.02em}.lab{font-size:14px;margin-top:2px}
+.prev{font-size:13px;color:var(--muted)}
+.two .big{font-size:24px;white-space:nowrap}h1:focus-visible{outline:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.rows{display:grid;gap:6px;font-size:14px;border-top:1px solid var(--border);padding-top:12px}
+.rows>div{display:flex;justify-content:space-between;gap:12px}.rows dt{color:var(--muted)}.rows dd{text-align:end;white-space:nowrap;font-weight:500}
+.rows .in dt{padding-inline-start:14px}
+.note{display:flex;gap:8px;font-size:14px;color:var(--muted)}.note .i{margin-top:3px}
+
+.stack{display:flex;gap:2px;height:16px}.stack i{display:block;border-radius:2px;flex:0 0 auto}
+.k-agents{background:var(--primary)}.k-tools{background:var(--tools)}.k-model{background:var(--model)}.k-startup{background:var(--startup)}
+.k-ci{background:repeating-linear-gradient(135deg,var(--ci) 0 4px,color-mix(in srgb,var(--ci) 62%,var(--card)) 4px 7px)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-inline-end:7px;vertical-align:-1px}
+.segc{display:inline-flex;flex-wrap:wrap;border:1px solid var(--input);border-radius:6px;padding:2px;background:var(--card)}
+.segc button{min-height:40px;padding:0 12px;border:0;border-radius:4px;background:none;font-size:14px;text-align:start}.segc button:hover{background:var(--accent)}.segc button[aria-pressed=true]{background:var(--accent);font-weight:600}
+.bars{display:grid}.bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:10px 16px;border-top:1px solid var(--border);font-size:14px;align-items:center}.bars li:first-child{border:0}
+.bars .stack,.bars .p{order:1}.bars .t{display:flex;gap:6px}.bars .t a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bars .stack{grid-column:1/-1;height:12px}.bars .p{grid-column:1/-1;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}.bars .tot{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ref{color:var(--muted);white-space:nowrap;font-weight:400}
+a.wi{font-weight:600;text-decoration:none}a.wi:hover{text-decoration:underline}
+
+.plot{position:relative}.plot svg{display:block;width:100%;overflow:visible}
+svg text{fill:var(--muted);font:12px Inter,system-ui,sans-serif}svg .val{fill:var(--fg);font-weight:600}
+.dot{fill:var(--primary);stroke:var(--card);stroke-width:2;cursor:pointer;outline:0}.dot.old{fill:color-mix(in srgb,var(--primary) 45%,var(--card))}
+.dot:hover,.dot:focus-visible{stroke:var(--fg);r:7px}
+.mk{position:absolute;display:inline-flex;align-items:center;gap:4px;transform:translateX(-50%);height:26px;padding:0 7px;border:1px solid var(--input);border-radius:13px;background:var(--card);font-size:12px;font-weight:600}
+.mk::after{content:"";position:absolute;inset:-9px -4px}.mk:hover,.mk:focus-visible{background:var(--accent);z-index:2}.mk .i{width:13px;height:13px}
+.chg li{display:grid;gap:4px 16px;padding:14px 16px;border-top:1px solid var(--border);font-size:14px}.chg li:first-child{border-top:0}
+.badge{display:inline-grid;place-items:center;width:22px;height:22px;border:1px solid var(--input);border-radius:50%;font-size:12px;font-weight:600;margin-inline-end:8px}
+.verdict{font-weight:600;display:inline-flex;gap:7px;align-items:center}
+
+.hand{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.totals li{display:flex;justify-content:space-between;gap:12px;padding:11px 16px;border-top:1px solid var(--border);font-size:14px}.totals li:first-child{border:0}
+.list li{display:grid;gap:3px 16px;padding:12px 16px;border-top:1px solid var(--border);font-size:14px}.list li:first-child{border:0}.list li.open{background:var(--att-bg)}
+.list li:last-child{border-radius:0 0 8px 8px}.list li:first-child{border-radius:8px 8px 0 0}
+.mark{display:inline-flex;gap:7px;align-items:center;font-weight:600}
+
+table{border-collapse:collapse;width:100%;font-size:14px}
+table,tbody{display:block}thead{display:none}
+tr{display:grid;grid-template-columns:1fr 1fr;gap:5px 16px;padding:14px 16px;border-top:1px solid var(--border)}tbody tr:first-child{border-top:0}
+th,td{padding:0;text-align:start;font-weight:400}tbody th,td.full{grid-column:1/-1}
+td[data-l]:not(.full){display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}td[data-l]:not(.full)::before{content:attr(data-l);color:var(--muted)}
+td.span{grid-column:1/-1}.cost:not(.wide) tr{grid-template-columns:minmax(0,1fr) auto;align-items:baseline;padding-block:10px}.cost:not(.wide) tbody th{grid-column:auto}.cost:not(.wide) td::before{content:none!important}.cost.wide td[data-l]{grid-column:1/-1}
+.more{justify-self:start}
+.empty{padding:32px 16px;display:grid;gap:12px;justify-items:start}.empty ul{display:grid;gap:10px;font-size:14px}.empty li{display:flex;gap:10px}.empty li .i{margin-top:3px;color:var(--muted)}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;font-size:14px}.facts dt{color:var(--muted)}.facts dd{font-weight:600}
+.cause{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.cause .field{flex:1 1 260px;max-width:520px}
+
+#notes{max-width:820px;margin:0 auto;padding:32px 16px 64px;display:grid;gap:28px}#notes h1{font-size:28px;margin:0}
+#notes ol{display:grid;gap:16px;list-style:decimal;padding-inline-start:24px}#notes li::marker{color:var(--muted)}#notes li b{display:block}
+
+#veil{position:fixed;inset:0;background:rgb(0 0 0/50%);z-index:20}#sheet{position:fixed;z-index:21;inset:0 0 0 auto;width:min(480px,100%);background:var(--bg);border-inline-start:1px solid var(--border);overflow-y:auto;overscroll-behavior:contain;padding:12px 20px 32px;display:grid;gap:16px;align-content:start}
+#sheet.left{width:min(300px,85%);background:var(--side)}
+.phone #veil,.phone #sheet{position:absolute}[hidden]{display:none!important}
+#sheet .top{display:flex;justify-content:space-between;align-items:center;gap:12px}#sheet ul.card li{display:flex;justify-content:space-between;gap:16px;padding:11px 14px;border-top:1px solid var(--border);font-size:14px}#sheet ul.card li:first-child{border:0}#sheet .v{text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}
+#tip{position:fixed;z-index:30;max-width:290px;padding:10px 12px;border:1px solid var(--input);border-radius:8px;background:var(--card);font-size:13px;line-height:1.45;pointer-events:none;box-shadow:0 6px 20px rgb(0 0 0/18%)}#tip b{display:block}
+
+@container app (width >= 600px){
+.heads{grid-template-columns:1fr 1fr}.heads article:nth-child(2){border-top:0}.heads article:nth-child(even){border-inline-start:1px solid var(--border)}
+.filters{grid-template-columns:repeat(4,minmax(0,1fr))}.facts{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@container app (width >= 768px){
+.shell{display:flex;align-items:flex-start}
+.shell>header{position:sticky;top:0;width:224px;height:100dvh;flex:none;flex-direction:column;align-items:stretch;gap:16px;padding:20px 12px;border:0;border-inline-end:1px solid var(--border);overflow-y:auto}
+.shell>header .nav{display:flex}.shell>header .small{display:none}.brand{padding:0 8px;min-height:36px;flex:none}
+main{flex:1;max-width:1440px;margin:0 auto;padding:32px 40px 64px;font-size:14px}
+h1{font-size:24px}
+.filters{grid-template-columns:repeat(4,minmax(0,210px))}
+.chg li{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) auto}
+.hand{grid-template-columns:280px minmax(0,1fr);align-items:start}
+.bars li{grid-template-columns:minmax(0,300px) minmax(0,1fr) 236px 84px;padding-block:7px}.bars .stack{grid-column:auto}.bars .p{grid-column:auto;text-align:end}.bars .tot{text-align:end;order:0}.bars .stack,.bars .p{order:0}
+}
+@container app (width >= 768px){@media(pointer:fine){select,.btn,.nav a{min-height:36px}select{font-size:14px}.btn.icon{width:36px}.segc button{min-height:32px}}}
+@container app (width >= 1250px){
+.list li{grid-template-columns:110px minmax(0,1fr) 150px 110px 76px;align-items:baseline}
+.wide tbody th{min-width:205px}.heads{grid-template-columns:repeat(4,minmax(0,1fr))}.heads article{border-top:0;padding:20px}.heads article+article{border-inline-start:1px solid var(--border)}
+.wide{overflow-x:auto}.wide table{display:table}.wide thead{display:table-header-group}.wide tbody{display:table-row-group}.wide tr{display:table-row}
+.wide th,.wide td,.wide td[data-l]:not(.full){display:table-cell;padding:11px 8px;border-top:1px solid var(--border);vertical-align:top}.wide thead th{border:0;color:var(--muted);font-weight:500;vertical-align:bottom;padding-block:6px}.wide tbody td{white-space:nowrap}
+.wide td[data-l]:not(.full)::before{content:none}.wide .r{text-align:end!important}.wide tr>:first-child{padding-inline-start:16px}.wide tr>:last-child{padding-inline-end:16px}
+.wide thead button{border:0;background:none;padding:0;min-height:32px;font-weight:500;color:inherit;text-align:inherit;overflow-wrap:normal}.wide thead button:hover{color:var(--fg)}.wide thead .i{width:13px;height:13px;margin-inline-start:3px}.sortsel,.u{display:none}
+}
+.rows dd,#sheet .v{flex:none}
+.phone #app{scrollbar-width:none}
+select{padding:0 28px 0 10px}
+@container app (width >= 1250px){.wide td.full div{white-space:normal;max-width:130px}.wide tbody th{min-width:165px}.wide th,.wide td,.wide td[data-l]:not(.full){padding-inline:7px}}
+.bars .ref{flex:none}
+@container app (width >= 1250px){.hand{grid-template-columns:190px minmax(0,1fr)}.list li{grid-template-columns:96px minmax(0,1fr) 134px 104px 76px}.wide tr>:first-child{padding-inline-start:16px!important}.wide tr>:last-child{padding-inline-end:14px!important}}
+@container app (1250px <= width < 1400px){.two .big{font-size:20px}}
+rect.dot{stroke-width:0}rect.dot.no{fill:var(--attention)}rect.dot.no.old{fill:color-mix(in srgb,var(--attention) 50%,var(--card))}rect.dot:hover,rect.dot:focus-visible{stroke-width:2}
+</style></head>
+<body>
+<div id="mock" role="region" aria-label="Controls of the mock-up"><b>Mock-up</b>
+<div class="seg" role="group" aria-label="Data"><button data-set="view=sample">Real sample (18)</button><button data-set="view=invented">Invented data (66)</button><button data-set="view=empty">Empty</button><button data-set="view=notes">Review notes</button></div>
+<div class="seg wide-only" role="group" aria-label="Width"><button data-set="phone=false">Desktop</button><button data-set="phone=true">Phone</button></div>
+<div class="seg" role="group" aria-label="Colours"><button data-set="theme=">System</button><button data-set="theme=light">Light</button><button data-set="theme=dark">Dark</button></div></div>
+<div id="stage"><div id="frame"><div id="app"></div><div id="veil" hidden></div><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-t" hidden></div></div></div>
+<article id="notes" hidden>
+<div><h1 id="title-notes">Review notes</h1><p class="muted" style="margin-top:8px">What the brief left open, and where the mock-up differs from it. Each point says what the mock-up does now.</p></div>
+<section><h2>Questions for you</h2><ol>
+<li><b>Is “finished” the same as “merged”?</b>The brief counts time per finished and cost per merged Work Item. In the sample they are the same 15. W-16 was approved and then reopened, so it was finished once and is not now: its dot would disappear from the trend. The mock-up counts the state of today.</li>
+<li><b>Which unfinished Work Items belong to “last 20 finished”?</b>The mock-up adds everything still in progress, and what was closed unfinished in the same span. That is why first CI says “of 16” but merged without rescue “of 15”: W-16 has a first CI run, but is not merged.</li>
+<li><b>Do W-5 and W-7 have no CI time, or is it missing?</b>Both passed CI in 0 minutes. The mock-up shows 0 min as given. If it is missing, it should read “no data”, and the median may change.</li>
+<li><b>When does “Problems after the merge” stop saying “no data”?</b>“Nobody looked” and “nothing was found” look the same. The mock-up says “no data” until the first link or revert is recorded, and then “1 of 15”. Open W-15 and mark it as caused by W-12 to see it.</li>
+<li><b>Where do the PR sizes begin and end?</b>The mock-up uses under 100, 100 to 499, and 500 or more changed lines.</li>
+<li><b>Is an open Human Handoff “in progress”?</b>The status filter has no choice of its own for it, so W-15 is under “In progress”, with its own mark.</li>
+</ol></section>
+<section><h2>What I designed differently</h2><ol>
+<li><b>The trend shows more than the chosen period.</b>A period of 20 can never hold 20 before and 20 after a change, so the default would always say “Too early to tell”. Earlier Work Items stay in the chart as paler dots, and the period is shaded. The other filters apply in full.</li>
+<li><b>Each change gets a verdict in words.</b>It compares the 20 before with the 20 after, because a median of the last 20 moves slowly and hides when something changed. “Better” or “Worse” needs a median outside the middle half of the earlier values, or a difference of 5 in 20 for passed and approved. This rule is mine and needs your agreement. If another change falls in the same 40, the page says that the cause is not certain.</li>
+<li><b>Before there are 20, a dashed line shows the median so far.</b>It has its own label, so it does not look like the real trend line.</li>
+<li><b>Agents and CI are totals, not medians.</b>Two medians do not add up to the median of the whole: here 39 and 15 minutes against 61.</li>
+<li><b>Passed and approved have a trend, too.</b>The line counts how many of the last 20 passed. Each Work Item has a bar in a strip below it, because a single one only passed or did not.</li>
+</ol></section>
+<section><h2>What the sample does not contain</h2><ol>
+<li><b>Shown as “no data”:</b>dates of handoffs, most of their Stages, token counts, and rework for each Work Item. So the 15% of rework disappears once a filter leaves out a merged Work Item.</li>
+<li><b>The order in which Work Items finished.</b>The mock-up uses their numbers.</li>
+<li><b>The split of agent time for each Work Item.</b>The preview uses the overall split for every bar. Its parts add up to 99%, so they are scaled to fill the bar. Model speed has one value per model, so the sample shows bars, and only the invented data shows lines.</li>
+</ol></section></article>
+<div id="tip" role="tooltip" hidden></div>
+<script>
+{
+/* Icons of Lucide (ISC licence), and the mark of Omnigrex. */
+const ICONS = {
+ "arrow-down": "<path d=\"M12 5v14\" /> <path d=\"m19 12-7 7-7-7\" />",
+ "arrow-up-down": "<path d=\"m21 16-4 4-4-4\" /> <path d=\"M17 20V4\" /> <path d=\"m3 8 4-4 4 4\" /> <path d=\"M7 4v16\" />",
+ "arrow-up": "<path d=\"m5 12 7-7 7 7\" /> <path d=\"M12 19V5\" />",
+ "chart-column": "<path d=\"M3 3v16a2 2 0 0 0 2 2h16\" /> <path d=\"M18 17V9\" /> <path d=\"M13 17V5\" /> <path d=\"M8 17v-3\" />",
+ "chevron-down": "<path d=\"m6 9 6 6 6-6\" />",
+ "chevron-right": "<path d=\"m9 18 6-6-6-6\" />",
+ "circle-check": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m16 9-5.5 5.5L8 12\" />",
+ "circle-question-mark": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5\" /> <path d=\"M12 17h.01\" />",
+ "circle-x": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m15 9-6 6\" /> <path d=\"m9 9 6 6\" />",
+ "circle": "<circle cx=\"12\" cy=\"12\" r=\"10\" />",
+ "cpu": "<path d=\"M12 20v2\" /> <path d=\"M12 2v2\" /> <path d=\"M17 20v2\" /> <path d=\"M17 2v2\" /> <path d=\"M2 12h2\" /> <path d=\"M2 17h2\" /> <path d=\"M2 7h2\" /> <path d=\"M20 12h2\" /> <path d=\"M20 17h2\" /> <path d=\"M20 7h2\" /> <path d=\"M7 20v2\" /> <path d=\"M7 2v2\" /> <rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\" /> <rect x=\"8\" y=\"8\" width=\"8\" height=\"8\" rx=\"1\" />",
+ "file-text": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" /> <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" /> <path d=\"M10 9H8\" /> <path d=\"M16 13H8\" /> <path d=\"M16 17H8\" />",
+ "git-merge": "<circle cx=\"18\" cy=\"18\" r=\"3\" /> <circle cx=\"6\" cy=\"6\" r=\"3\" /> <path d=\"M6 21V9a9 9 0 0 0 9 9\" />",
+ "house": "<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\" /> <path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\" />",
+ "info": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 16v-4\" /> <path d=\"M12 8h.01\" />",
+ "link-2": "<path d=\"M9 17H7A5 5 0 0 1 7 7h2\" /> <path d=\"M15 7h2a5 5 0 1 1 0 10h-2\" /> <line x1=\"8\" x2=\"16\" y1=\"12\" y2=\"12\" />",
+ "loader-circle": "<path d=\"M21 12a9 9 0 1 1-6.219-8.56\" />",
+ "menu": "<path d=\"M4 5h16\" /> <path d=\"M4 12h16\" /> <path d=\"M4 19h16\" />",
+ "minus": "<path d=\"M5 12h14\" />",
+ "package": "<path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z\" /> <path d=\"M12 22V12\" /> <polyline points=\"3.29 7 12 12 20.71 7\" /> <path d=\"m7.5 4.27 9 5.15\" />",
+ "plus": "<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />",
+ "triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\" /> <path d=\"M12 9v4\" /> <path d=\"M12 17h.01\" />",
+ "undo-2": "<path d=\"M9 14 4 9l5-5\" /> <path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11\" />",
+ "workflow": "<rect width=\"8\" height=\"8\" x=\"3\" y=\"3\" rx=\"2\" /> <path d=\"M7 11v4a2 2 0 0 0 2 2h4\" /> <rect width=\"8\" height=\"8\" x=\"13\" y=\"13\" rx=\"2\" />",
+ "x": "<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />"
+};
+const ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAQKADAAQAAAABAAAAQAAAAABGUUKwAAANqUlEQVR4Ae1aC5CVVR3//8/5Hvexd+/dvbvArjwW4r2ChlmRWtoklFk5FgxNjk300BnL3jVljTvYiBpJmi80RVIrhB6oyKxoUuDKGMZDMIGUBRYEloVl2d177/c4p9+5CkrcfclSW90z+93vu+ee75z//3f+77NExVZEoIhAEYEiAkUEiggUESgiUESgiEARgSIC/xkEIptyn0s2qYZ0U/jDVJN3FmnN/y5K/m0LdcvQaj1WumqVUyGqpK9yLHkdKf4jKXr86Hje2u273f9o+NPdDRkYABgKV3rvJ2ktF5LLZYxIRInYV+2C9XPSlosjRCuaa3lfd8y87bceGT82duAAYChaHnyKhVhMPjmkoAclWoiEBC4AhPTrwtYrLCl+PZReXr2lttY7xsSp3AcWAIaTZeFXmcQvqD3UAEJTFCSWQhqiLCSeLaHIcvhF6ejfkPaWtk6M7vzfAgDciMXhHZrENdSuFGU0bCI6y5m4DA8WsYxJtkvwKFSLHaHHpaUWNo+0VhNzt/peCKiBJwGGyp/ui1N5RT1reZ7uDBVl0QeB5xImXY3nqCaGWkAihJ0SZFtKWVFeYztqgXLlY82DuN1M05s2MAEwlC/ITaIAu5qDAuQgA0bjDRACVw3ILsdm45lhHWWc2E5KduJ4dvTLwtK/dEg8tLeaD2J0t23gAmDInhf+CFzeQFlIgQEgh8uAEOAyIAzFXQII4zVwyRiTXSqEk8J3S+/Qjr5ba3Ffaxm3YmTBNrABmKvLyFMbKaRh5Ok3QMgDAaY9RTQGPI2Uxi4QAwCKEosSKI6xDwkhRBn6LL09yIVfzpbZfy6EgBGo/muAm/SzIKef2g/4MGWonnyQaRj3cZndh4MgHx2vdBK1AQgPtiGDiCfLWuU0Bbi8rFIepMULaDDiSrcrivqPWKxgN3RMJueD9/M69WqgeSMHtCn06BXqoF10CRsB7nvLql0kAACYogACG5h7SKSARA6IZABADFIQ4jfjLvCTViy0LUh5+s+sg697g52NXS3crwD4Xnwz7Q9WsGVdB0Jm5CN6Vh0gvJGWhOtBxPMUEWtxf4U+wdi+XrQsj8obPiMBMAUUgPEAXzxccTBcAhYM4+CfBT7hIsnWrdpXN4ehmE9DnW6Bx2unod3tz+Oc9W3dBlmFx6IUdsjoI24Q0gBx3qscpec4LupDh9bQ+by3IBVfPFJOGrunxVBSiAlCbG+IXTfib+7vwaRnwA1YWCQphYbuU0wvowj/iM7izQXn/JfO0wPADC2pVj1MWTGLjrzpxyNYajhWLwcgQnDeaIFgjqpmkeA1IsaPRix6qq2WDx2n8Yq275Ll3gKlVgAATGP3zRWA+VqEh2MSBDAFpRAkufolHeE5dB4vPf5+Lx5ODwBm4Wva0qTiDTBiYxHNKTICD8NAY7FkjYnY8GcSnjKgMQSYVBjp0Bt8lz9EY7iNrjgwmkLreQxLkzaShN03um/uE5NgvlQQ+CdHN1FE30ZRsQCSdNQs3ZfWv17g7SvfWdoCC/0IpACGCsz6uDrBzjql6QCeIcUMy02dWmlYa9Wm96hQ/YRGUzvVaYt8dRsSogoK8LKPATlcFqRgSlpg9wW5qpkcNZfczPvoYjnvnTBvyO1XI/h2/vPP7R6yOmPBjd6iJ2/BwXwOepuD65Iw77ALAGeZ7vC+RVMjr+Xf+3TTDxDbXULBUXCM8WbnK2KCzq4iSulmKNEDFPHuoU9EG/PjT+Hj9KnA9N3lFLp/BZejwDgMGJaCKtNwGINxSOuM64rpPZRSdbRLPkB1jB/RLttxGdKdxTByNoyeJscSVDMIahPZQwleiAzoPrqSd50Czye8evokIJO5ngRcmDFghnmjAlVJpjHIaJTOwaX9Ctb9Bppt7T5O0eWNUxDk/BIO3DEbT6UJpuHJbVQdXYhwdyHN5v3Hx/bTw+mRgHNfvJwsazGpUJrCBmlmGjGcqQb5rMVPAJi5NJefP4GHy3bUIIJZSVZ0NACAj4/9larLF9C75FK6io+cMLYfv/Q/AO9+eiLy1D/BrA3OR2tR+OoRQxVVpetB93z6Ga88if4Z2ysR7j6DHHcSQHiSYol7L9ybXr5qFWLJ09z6F4D3Pp2G63qKhD0FNp4omeig4TVPUnnJPTSPAUqBNuPVJNTjQbwTQO/n07LRDQm9YazsSN/jWNwSCtoDY7lTBWEjQr3GiC2arqYhLXX8ps0oMGVfuvoPgHMej5GO/56skunITHZQqnIJvWvCQ3RPDxGZASDQw+gPo9+K3PR2V+zXN4l49BvCxPwRG1EkTIcfBJbWLQijdjuSX46SWB9h8beUlfj7ek4094XxY2N7BGDwtI1xUTFhPEfsdoSvB8dU0pFVdQVE85xnvkPsfBQi/ACCkhW05oLDxxZ5p3fxj423IMH8LnUi4wEAlIAHwcWujXxfkiMlub6P5cS+qJCbo8JaFVF6ldeiN2waMqSjN+v2CED03BeGyUh8rRVPpUUkeYhE/ACc2i5I4CtK6C22LTfB1L16aMMSRVtm9roU1RvizAGJ2LTuLkT6V9ORDkV+gPAA7rMyQTqNOFoggmRmaQuORSKUsB1K+IGOsbXNYn5KabVkhFXZsIQZgUTh1iMA5jX3zGemoUD9x3xd1kW5JTaMRCRlsi+Er6Evbd4jHN5gu/o5tsVqO0Wbmubn47zCq/ald/t2l/e//hhc5jTq6FT5oCrrEaegcWMQGBn1ABd5iXAlJW2by2yXSyXC5aBtv7Sikxs4caCrJXsFgHnZrq3/PBa6X/udQoeeJhdZTemZSEIGAxfNdgTFScT20oHvc2mbcGmlZYulu/dRAy3pege6IuyE/vr6kazFWg7CSsp5WhsAOhEal0RIn4uykAOpkAgqoRpxZFRl8bgoCbnJ1XTli3blsyfM9S9fsIe9a/6W6Yt00Amd1MhoUZ86+poO9yzT4aEXdOArlWv3VbYtVF67FmFOTEDGd63WalHt0LbkugXaRmDTa7BPomj69B1geAliCs5LAMo8oIPoAEp9ew8iWhY6XyUCbWEkIrwgaPAD7yM9MW/W6VMkGGRb5whpT0dKPwXEBKQypA+sAvpxDksn5KM9tljbYFbn9NZcQsy64i63/Mm0WjXvtqAzNpWaHZf3wX7tlpZutCz5DxnL7KQZ0X0zZ/YgJX6wy+QSOocgyYdKe+bUBAuVQBVChJouRMAGOzlvQTbrfW9vekzbSUAW6OgTANT4hSwNv+8viOymQAo4H6uHWRTgWnAkYQySFlZEgqxwuWTv6n0/jzXtIG3H9gWPdRy0rhOwWwmkveVpqC6KmEGotMPO4ejvVePyq8JNsRStjZWJtSWj6O+1MxmcvtU4670fla58kc8YQ8rmiEcOQayBWnjUEWyJAzpQ32tPjVr01ls9P/VZLHnonfVwddN0mA0pzCB4izKPuJKs+CDhxHTGiusbW0vFzXQvm/zvePua8G/D8cW1WcoqC8pZhhpA9RkWx2OCHVdQCWxWAsA46dCLp3lrIknPCCe4f/Qsd7O98JGzQyWe074fJR9JhbEBFSiITJ2IKhCQFHoFlOybVDl+6/EFe/nQNwmovnUazuMugtKHpGCETBGu+uPCKh1ErqvXWW74rcO/tVcXWjunLMQJuaFA7PJOL6Nadwb0erPWE8bHdEXaobANcoMaf9ImuyQlJ0VcmhSy3Ii5NgcZ/waSODPOIrGCCnC6lGnqmdA1eQAG6QZVNf5uHIt16eoK0XOsr9dGkIbPLUOScit23ja6TzIi5IhZ0k5POOLY6vpYii88vLQw82axe3HY7Wv36qzubAw4FEoE1ApLvm7LIerIwJzApillqmUWq1B3HO0IZ4+caT0ob1/4ZdSPLqV2xAGZLHFVhaBzxqMGRot1zj9fDZtwxztl3tDVewnw9U+x5bUQe5zYjpCy+uLQSQ77nXS8Oe2Pu1t6EwEtJG6eyQf/hJRwtg+LFnLI8CDGFmCDJcWiEjZWvxYE4ZdqZ9vP0vx7z1YquDlv+ZUWPHo46Zqql7S0fkzjzlpmGDjV1jsAqm68Cv+x8cW8yCcnsxh0/ko7NviWTD0/3VcCAu3XKEirDydirpqqGCWTjoii4MN2+ISv/Gsu/H50F81bUCGCcBEy6TJyHOx85X6qHjRfJ0rvovHj+1z764rOngGomnMB/lXlToZ1o8S4lSJ97s/Di8vqw2MVnK5mLtD/Sdp5McT/ggCG0MfpRTrp0tljBwvH1u2K1ZyOg/LWj99thVT3qCPVwQdUJDoZPu4oD6l4UJ0x7Gd03pSdBaY9pa7uvUBFXTUJuZys5FaKj7uLPjdtzfHSVR+X/Ri1lBIfWQ3PPdnTnqpMxsUHJp1B8bhebdvBdz7/hPNCfspHH5WyseUXMHBfwtoPq3RiPl0x86U+Ltfr4d1LgO9myA5m0d5r33Avdb2e96SBSrTeSNqaHOAQb0S6UkwclTzoWOqmTiHuuPaJt05vrB2HPgxpKMcxwPvom19Zf9JE/40dH5XbPjuNX1OXyJ36K4MO+XPfHS66daoeXZCX22/v8iCz4PhT7OxeBU5xcvP6RbS91mF+PmbHEoNTiZXDKkvmXreFu01Q+mHZgTHFNNo4aLrYtv4z9v6Gr6Y7LtN1OD7/f2oX0cZxl8rtn6m7ECc9xVZEoIhAEYEiAkUEiggUERhgCPwTfZB1+MBJM4QAAAAASUVORK5CYII=';
+
+/* ---------- Data ---------- */
+const nd = null; // "no data"
+const real = [
+ // n, title, workflow, agents, CI, first CI, first review, questions, handoffs [reason, stage], cost, size, status, restarts by a person
+ [1,'Ask before closing a Work Item with active work in the UI','D',63,138,'timed out','approved',0,[['Blocked',nd],['CI timed out','CI']],nd,155,'merged',0],
+ [2,'Accept verified ancestor-base CI evidence','P',104,108,'passed','approved',1,[],nd,819,'merged',0],
+ [3,'Include Chromium’s system libraries in the development image','D',311,11,'passed','approved',1,[['Turn failed',nd]],3.23,122,'merged',0],
+ [4,'Keep development-image npm cache on tool storage','P',92,28,'failed','approved',1,[['Blocked',nd]],2.60,142,'merged',0],
+ [5,'Run workflow tests without installing zip','P',77,0,'passed','approved',0,[],1.82,147,'merged',0],
+ [6,'Correct Stage results using Workflow outcome kinds','P',115,42,'failed','approved',1,[],4.05,830,'merged',1],
+ [7,'Run deadcode on demand','D',61,0,'passed','approved',0,[],1.43,158,'merged',0],
+ [8,'Use dated decision identifiers','D',24,1,'passed','approved',0,[],1.42,825,'merged',0],
+ [9,'Let CI own full verification','D',18,25,'passed','changes requested',0,[],1.76,131,'merged',0],
+ [10,'Let a person restart CI from Human Handoff','D',29,23,'passed','changes requested',0,[],1.74,147,'merged',0],
+ [11,'Keep npm ci out of Go package discovery','D',23,15,'passed','approved',0,[],0.60,3,'merged',0],
+ [12,'Avoid traversing node_modules in Docker builds','D',11,14,'passed','approved',0,[],0.53,25,'merged',0],
+ [13,'Warn agents about leftover processes','D',16,10,'failed','approved',0,[['Blocked',nd]],0.94,19,'merged',0],
+ [14,'Diagnose and retry test image downloads','D',23,14,'passed','approved',0,[],1.94,617,'merged',0],
+ [15,'Put the pinned Go and Node in the development image','P',35,nd,nd,nd,1,[['Blocked',nd,nd,1]],0.52,nd,'handoff',0],
+ [16,'Log Turn startup durations by phase','D',78,41,'failed','approved',0,[],4.88,1694,'progress',2],
+ [17,'Reuse successful launch qualifications','D',39,26,'passed','changes requested',0,[],2.12,557,'merged',0],
+ [18,'Store model call start times','D',15,nd,nd,nd,0,[],0.72,396,'progress',0],
+].map(([n,title,wf,ag,ci,fc,fr,q,h,cost,size,status,re]) => ({n,title,wf,ag,ci,fc,fr,q,cost,size,status,re,repo:'jozala/omnigrex',
+  h:h.map(([reason,stage,date=nd,open=0]) => ({reason,stage,date,open})), rework:nd, tok:nd, split:nd, date:nd, reverted:false}));
+
+/* Invented Work Items, the same ones at every load. */
+const invented = (() => {
+  let s = 20261; const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647;
+  const verbs = ['Show','Validate','Cache','Retry','Export','Group','Remember','Limit','Translate','Simplify','Log'];
+  const things = ['the delivery date on the order page','discount codes at checkout','product images on slow connections','failed payment calls','orders as a CSV file','search results by category','the last used address'];
+  const docs = ['the returns guide','the style guide for headings','broken links in the handbook','the onboarding chapter','screenshots for dark mode'];
+  const out = []; let fin = 0;
+  const unfinished = {14:'closed',31:'closed',63:'progress',64:'handoff',65:'progress',66:'progress'};
+  for (let k = 1; k <= 66; k++) {
+    const status = unfinished[k] || 'merged', f = status === 'merged' ? ++fin : fin, late = f > 20, newModel = f > 40;
+    const repo = rnd() < .28 ? 'example/handbook' : 'example/storefront', wf = rnd() < .25 ? 'P' : 'D';
+    const size = Math.round(Math.exp(3.2 + rnd() * 3.6)), spread = .55 + rnd() * .9 + (rnd() < .07 ? 1.6 : 0);
+    const ag = Math.round((late ? 41 : 66) * spread * (wf === 'P' ? 1.25 : 1)) + 4, ciRuns = rnd();
+    const fc = ciRuns < (late ? .84 : .58) ? 'passed' : ciRuns < .97 ? 'failed' : 'timed out', fr = rnd() < (late ? .78 : .68) ? 'approved' : 'changes requested';
+    const ci = Math.round((late ? 15 : 34) * (.7 + rnd() * .6) * (fc === 'passed' ? 1 : 1.8) * (fr === 'approved' ? 1 : 1.3));
+    const cost = +((newModel ? .052 : .027) * ag * (.8 + rnd() * .4)).toFixed(2), early = k > 62;
+    const day = new Date(2026, 8, 7 + Math.round(k * 1.65)), h = [];
+    if (status === 'handoff') h.push({reason:'Blocked',stage:'development',date:day,open:1});
+    else if (rnd() < (late ? .1 : .24)) h.push(fc === 'timed out' ? {reason:'CI timed out',stage:'CI',date:day,open:0} : rnd() < .6 ? {reason:'Blocked',stage:fc === 'failed' ? 'ci_fix' : 'development',date:day,open:0} : {reason:'Turn failed',stage:'review',date:day,open:0});
+    const tools = .46 + rnd() * .14, startup = .1 + rnd() * .09;
+    out.push({n:200 + k, title:repo.endsWith('handbook') ? ['Update','Correct','Shorten','Extend'][k % 4] + ' ' + docs[k % 5] : verbs[k % 11] + ' ' + things[k % 7], repo, wf, ag, ci:early ? nd : ci, fc:early ? nd : fc, fr:early ? nd : fr,
+      q:rnd() < (wf === 'P' ? .6 : .12) ? 1 + Math.round(rnd()) : 0, h, cost, size:early ? nd : size, status, re:status === 'merged' && rnd() < .06 ? 1 : 0, date:day,
+      rework:early ? nd : +(cost * ((fc === 'passed' ? 0 : .16) + (fr === 'approved' ? 0 : .18))).toFixed(2), split:{tools, startup, model:1 - tools - startup}, reverted:k === 27,
+      tok:[Math.round(cost * 41000), Math.round(cost * 9200), Math.round(cost * 1.3e6), Math.round(cost * 62000)]});
+  }
+  return out;
+})();
+const sets = {
+  sample:{items:real, name:'Real sample', causes:{}, markers:[
+    {after:3, kind:'Omnigrex update', text:'Omnigrex was updated. The sample does not say which version.'},
+    {after:9, kind:'Instruction change', text:'Full tests left to CI'},
+    {after:14, kind:'Omnigrex update', text:'Omnigrex was updated. The sample does not say which version.'}]},
+  invented:{items:invented, name:'Invented data', causes:{230:222, 247:239, 259:251}, markers:[
+    {after:208, kind:'Workflow change', text:'The review Stage gets one more activation'},
+    {after:221, kind:'Instruction change', text:'Agents run only the tests of what they changed'},
+    {after:242, kind:'Model change', text:'Developer: Model A replaced by Model B'},
+    {after:257, kind:'Omnigrex update', text:'Omnigrex was updated to a new version'}]},
+};
+
+/* ---------- State ---------- */
+const fresh = {view:'sample', wi:null, repo:'', wf:'', size:'', period:'20', metric:'time', split:false, order:'new', status:'', sort:'n', dir:-1, tokens:false, all:{}, phone:false, theme:'', causes:{sample:{...sets.sample.causes}, invented:{...sets.invented.causes}}};
+let S = {...fresh}, lists = {}, opener = null, tipFor = null;
+const $ = (id) => document.getElementById(id);
+const ic = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+
+/* ---------- Numbers ---------- */
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+const quant = (a, p) => { const s = [...a].sort((x, y) => x - y), i = (s.length - 1) * p, l = Math.floor(i); return s.length ? s[l] + (s[Math.ceil(i)] - s[l]) * (i - l) : nd; };
+const med = (a) => quant(a, .5);
+const none = '<span class="nd">no data</span>';
+const mins = (m) => { m = Math.round(m); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+const usd = (c) => '$' + c.toFixed(2);
+const show = (v, f = String) => v === nd || v === undefined ? none : f(v);
+const many = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`;
+const day = (d) => d.toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'});
+const has = (a, k) => a.filter((i) => i[k] !== nd);
+const time = (i) => i.ag + (i.ci || 0);
+const merged = (i) => i.status === 'merged';
+const rescued = (i) => i.h.length > 0 || i.re > 0;
+const wfName = {D:'development', P:'planned-development'};
+const sizeOf = (i) => i.size === nd ? '' : i.size < 100 ? 's' : i.size < 500 ? 'm' : 'l';
+const SIZES = {s:'Small: under 100 lines', m:'Medium: 100 to 499', l:'Large: 500 or more'};
+const PERIODS = {20:'Last 20 finished', 50:'Last 50 finished', all:'All'};
+
+const causes = () => S.causes[S.view];
+const causedBy = (n) => Object.keys(causes()).filter((c) => causes()[c] === n).map(Number);
+const troubled = (i) => i.reverted || causedBy(i.n).length > 0;
+const recorded = () => sets[S.view].items.some((i) => i.reverted) || Object.keys(causes()).length > 0;
+
+/** What the filters leave: `line` is every finished Work Item, `done` those of the period, and `set` adds the unfinished ones of its span. */
+function scope() {
+  const match = sets[S.view].items.filter((i) => (!S.repo || i.repo === S.repo) && (!S.wf || i.wf === S.wf) && (!S.size || sizeOf(i) === S.size));
+  const line = match.filter(merged), count = S.period === 'all' ? line.length : +S.period, done = line.slice(-count);
+  const from = line.length > count ? done[0].n : 0;
+  return {match, line, done, set:match.filter((i) => merged(i) ? i.n >= from : i.status !== 'closed' || i.n >= from), before:done.length === count && line.length >= 2 * count ? line.slice(-2 * count, -count) : nd};
+}
+
+const link = (i) => `<a class="wi" href="#${S.view}-w-${i.n}">${i.title}</a> <span class="ref">W-${i.n}</span>`;
+const STATUS = {merged:['git-merge','muted','Merged'], progress:['loader-circle','pri','In progress'], handoff:['triangle-alert','att','Human Handoff'], closed:['circle-x','muted','Closed unfinished']};
+const statusMark = (i) => `<span class="mark ${STATUS[i.status][1]}">${ic(STATUS[i.status][0])}${STATUS[i.status][2]}</span>${i.re ? `<div class="muted">Restarted ${i.re === 1 ? 'once' : i.re === 2 ? 'twice' : i.re + ' times'} by a person</div>` : ''}`;
+/** A number that opens the Work Items behind it. */
+function num(key, text, title, groups, note = '', cls = '') {
+  lists[key] = {title, groups, note};
+  return `<button id="n-${key}" class="num ${cls}" data-list="${key}" aria-haspopup="dialog">${text}<span class="sr">: show the Work Items</span></button>`;
+}
+const group = (name, items, value) => ({name, items, value});
+const yesNo = (items, key, yes, label, other) => [group(label, items.filter((i) => i[key] === yes), (i) => i[key]), group(other, items.filter((i) => i[key] !== nd && i[key] !== yes), (i) => i[key]), group('No data, not counted', items.filter((i) => i[key] === nd), () => none)];
+
+/* ---------- Parts of the page ---------- */
+const select = (id, label, value, options, cls = '') => `<label class="field ${cls}" for="${id}">${label}<span class="sel"><select id="${id}">${options.map(([v, t]) => `<option value="${v}"${v === value ? ' selected' : ''}>${t}</option>`).join('')}</select>${ic('chevron-down')}</span></label>`;
+
+function filters(c) {
+  const repos = [...new Set(sets[S.view].items.map((i) => i.repo))], open = c.set.length - c.done.length;
+  return `<div class="filters" role="group" aria-label="Filters for the whole page">
+  ${select('repo', 'Repository', S.repo, [['', 'All repositories'], ...repos.map((r) => [r, r])])}
+  ${select('wf', 'Workflow', S.wf, [['', 'All Workflows'], ['D', wfName.D], ['P', wfName.P]])}
+  ${select('size', 'PR size', S.size, [['', 'All sizes'], ...Object.entries(SIZES)])}
+  ${select('period', 'Period', S.period, [['20', PERIODS[20]], ['50', PERIODS[50]], ['all', PERIODS.all]])}
+  <p class="scope" role="status">${c.done.length} finished${open ? ` and ${open} unfinished` : ''} ${c.set.length === 1 ? 'Work Item' : 'Work Items'} on this page.</p></div>`;
+}
+
+function rework(items) {
+  const paid = has(items, 'cost'), total = sum(paid.map((i) => i.cost));
+  if (paid.length && paid.every((i) => i.rework !== nd)) { const r = sum(paid.map((i) => i.rework)); return {text:`${Math.round(r / total * 100)}%`, of:`${usd(r)} of ${usd(total)}`}; }
+  // The sample gives only the share of all its merged Work Items.
+  return S.view === 'sample' && paid.length === 13 ? {text:'15%', of:`of ${usd(total)}`} : nd;
+}
+
+function headlines({done, set, before}) {
+  const ci = has(set, 'fc'), rev = has(set, 'fr'), passed = ci.filter((i) => i.fc === 'passed'), ok = rev.filter((i) => i.fr === 'approved');
+  const own = done.filter((i) => !rescued(i)), paid = has(done, 'cost'), re = rework(done), asked = set.filter((i) => i.q), hs = handoffs(set), bad = done.filter(troubled);
+  const was = (f) => before ? `<p class="prev">${S.period} before: ${f(before)}</p>` : '';
+  const of = (a, k, y) => { const d = has(a, k); return `${d.filter((i) => i[k] === y).length} of ${d.length}`; };
+  const t = (i) => mins(time(i)), A = sum(done.map((i) => i.ag)), C = sum(done.map((i) => i.ci || 0));
+  const reasons = [...new Set(hs.map((h) => h.reason))].map((r) => [r, hs.filter((h) => h.reason === r)]).sort((a, b) => b[1].length - a[1].length);
+  return `<section aria-labelledby="h-now"><h2 id="h-now" class="sr">Headline numbers</h2><div class="card heads">
+  <article><h3>Throughput</h3><div><div class="big">${done.length ? num('time', mins(med(done.map(time))), 'Working time', [group('Finished', [...done].sort((a, b) => time(b) - time(a)), t)], 'Working time is agents and CI over all Attempts. Waiting for a person is not in it.') : none}</div><p class="lab">median working time per finished Work Item</p>${was((b) => mins(med(b.map(time))))}</div>
+  ${done.length ? `<div class="stack" aria-hidden="true">${bar('agents', A, A + C)}${bar('ci', C, A + C)}</div>` : ''}
+  <dl class="rows"><div><dt>Agents, in all</dt><dd>${done.length ? mins(A) : none}</dd></div><div><dt>CI, in all</dt><dd>${done.length ? mins(C) : none}</dd></div><div><dt>Finished</dt><dd>${num('fin', done.length, 'Finished Work Items', [group('Finished', done, (i) => i.date ? day(i.date) : '')])}</dd></div></dl></article>
+  <article><h3>Quality</h3><div class="two"><div><div class="big">${ci.length ? num('ci', `${passed.length} of ${ci.length}`, 'First CI run passed', yesNo(set, 'fc', 'passed', 'Passed', 'Did not pass')) : none}</div><p class="lab">first CI run passed</p>${was((b) => of(b, 'fc', 'passed'))}</div>
+  <div><div class="big">${rev.length ? num('rev', `${ok.length} of ${rev.length}`, 'First review approved', yesNo(set, 'fr', 'approved', 'Approved', 'Changes requested')) : none}</div><p class="lab">first review approved</p>${was((b) => of(b, 'fr', 'approved'))}</div></div>
+  <dl class="rows"><div><dt>Problems found after the merge</dt><dd>${recorded() && done.length ? num('after', `${bad.length} of ${done.length}`, 'Problems found after the merge', [group('With a problem', bad, (i) => [i.reverted ? 'reverted' : '', ...causedBy(i.n).map((c) => `caused W-${c}`)].filter(Boolean).join(', ')), group('None recorded', done.filter((i) => !troubled(i)), () => '')]) : none}</dd></div></dl>
+  <p class="prev">Recent Work Items look better at first: their problems may not have been found yet.</p></article>
+  <article><h3>Autonomy</h3><div><div class="big">${done.length ? num('own', `${own.length} of ${done.length}`, 'Merged without rescue', [group('Without rescue', own, () => ''), group('Rescued', done.filter(rescued), (i) => [i.h.length ? many(i.h.length, 'handoff') : '', i.re ? many(i.re, 'restart') : ''].filter(Boolean).join(', '))], 'Without rescue means no Human Handoff, and no new Attempt started by a person.') : none}</div><p class="lab">merged without rescue</p>${was((b) => `${b.filter((i) => !rescued(i)).length} of ${b.length}`)}</div>
+  <dl class="rows"><div><dt>Questions asked</dt><dd>${num('q', sum(set.map((i) => i.q)), 'Questions asked', [group('With questions', asked, (i) => many(i.q, 'question'))], 'Questions are planned input, and can be good. They are not rescues.')}</dd></div>
+  <div><dt>Human Handoffs</dt><dd>${num('h', hs.length, 'Human Handoffs', reasons.map(([r, a]) => group(r, [...new Set(a.map((h) => h.i))], (i) => i.h.some((h) => h.open && h.reason === r) ? 'open' : '')), 'Handoffs are rescues: fewer is better.')}</dd></div>
+  ${reasons.map(([r, a], k) => `<div class="in"><dt>${r}</dt><dd>${num('hr' + k, a.length, `Human Handoffs: ${r}`, [group(r, [...new Set(a.map((h) => h.i))], (i) => i.h.some((h) => h.open && h.reason === r) ? 'open' : '')])}</dd></div>`).join('')}</dl></article>
+  <article><h3>Cost</h3><div><div class="big">${paid.length ? num('cost', usd(med(paid.map((i) => i.cost))), 'Cost per merged Work Item', [group('Merged', [...paid].sort((a, b) => b.cost - a.cost), (i) => usd(i.cost)), group('No data, not counted', done.filter((i) => i.cost === nd), () => none)]) : none}</div><p class="lab">median estimated cost per merged Work Item</p>${was((b) => usd(med(has(b, 'cost').map((i) => i.cost))))}</div>
+  <dl class="rows"><div><dt>Rework <span class="sr">in the Stages</span> (ci_fix, review_fix)</dt><dd>${re ? num('re', re.text, 'Share of the cost spent on rework', [group('Merged, with a cost', [...paid].sort((a, b) => (b.rework || 0) - (a.rework || 0)), (i) => i.rework === nd ? `rework: ${none}` : `${usd(i.rework)} of ${usd(i.cost)}`)], 'Rework is what the Stages ci_fix and review_fix cost.') : none}${re ? `<div class="prev">${re.of}</div>` : ''}</dd></div><div><dt>Merged, with a cost</dt><dd>${paid.length} of ${done.length}</dd></div></dl></article>
+  </div></section>`;
+}
+const bar = (k, v, all) => v ? `<i class="k-${k}" style="width:calc(${v / all * 100}% - 1px)"></i>` : '';
+
+/* ---------- Trend ---------- */
+const METRICS = {
+  time:{name:'Working time', v:time, f:mins, low:1, steps:[15, 30, 60, 120, 240]},
+  ag:{name:'Agent time', v:(i) => i.ag, f:mins, low:1, steps:[15, 30, 60, 120, 240]},
+  ci:{name:'CI time', v:(i) => i.ci, f:mins, low:1, steps:[10, 20, 30, 60, 120]},
+  cost:{name:'Estimated cost', v:(i) => i.cost, f:usd, low:1, steps:[.5, 1, 2, 5, 10]},
+  fc:{name:'First CI run passed', v:(i) => i.fc === nd ? nd : +(i.fc === 'passed'), yes:'Passed', no:'Not passed', rows:['Passed', 'Not passed']},
+  fr:{name:'First review approved', v:(i) => i.fr === nd ? nd : +(i.fr === 'approved'), yes:'Approved', no:'Changes requested', rows:['Approved', 'Changes']},
+  own:{name:'Merged without rescue', v:(i) => +!rescued(i), yes:'Without rescue', no:'Rescued', rows:['No rescue', 'Rescued']},
+};
+const KIND = {'Omnigrex update':'package', 'Model change':'cpu', 'Workflow change':'workflow', 'Instruction change':'file-text'};
+/** The middle of the values: a median, or for yes and no how many of them are yes. */
+const mid = (m, a) => { const v = a.map(m.v).filter((x) => x !== nd); return !v.length ? nd : m.yes ? sum(v) / v.length : med(v); };
+const said = (m, a) => { const v = a.map(m.v).filter((x) => x !== nd); return !v.length ? 'no data' : m.yes ? `${sum(v)} of ${v.length}` : m.f(med(v)); };
+
+function changes(line) {
+  const m = METRICS[S.metric], ms = sets[S.view].markers.map((k, x) => ({...k, id:'ABCDEFG'[x], at:line.filter((i) => i.n <= k.after).length}));
+  return ms.map((k) => {
+    const b = line.slice(Math.max(0, k.at - 20), k.at), a = line.slice(k.at, k.at + 20), nb = b.filter((i) => m.v(i) !== nd).length, na = a.filter((i) => m.v(i) !== nd).length;
+    const near = ms.filter((o) => o !== k && o.at > k.at - 20 && o.at < k.at + 20).map((o) => o.id);
+    let verdict = 'early';
+    if (nb >= 20 && na >= 20) {
+      const vb = b.map(m.v), x = mid(m, b), y = mid(m, a), clear = m.yes ? Math.abs(y - x) >= .25 : y < quant(vb, .25) || y > quant(vb, .75);
+      verdict = !clear ? 'same' : (y < x) === !!m.low ? 'better' : 'worse';
+    }
+    return {...k, b, a, nb, na, near, verdict};
+  });
+}
+const VERDICT = {early:['minus','muted','Too early to tell'], same:['minus','','No clear change'], better:['circle-check','good','Better'], worse:['triangle-alert','att','Worse']};
+const evidence = (k, m) => k.verdict === 'early' ? `${k.nb} before and ${k.na} after. It takes 20 of each.` : `${said(m, k.b)} before, ${said(m, k.a)} after`;
+
+function trend({line, done}) {
+  const m = METRICS[S.metric], ks = changes(line), v = line.filter((i) => m.v(i) !== nd), value = (i) => m.yes ? (m.v(i) ? m.yes : m.no) : m.f(m.v(i));
+  const size = (a) => { const s = has(a, 'size').map((i) => i.size); return s.length ? `${Math.round(med(s))} lines` : 'no data'; };
+  return `<section aria-labelledby="h-trend"><div class="head"><div><h2 id="h-trend">Trend</h2><p class="sub">${m.yes ? `Each bar in the strip is a finished Work Item, oldest to newest: ${m.rows[0].toLowerCase()} above, ${m.rows[1].toLowerCase()} below.` : 'Each dot is a finished Work Item, oldest to newest.'} ${v.length < 20 ? `${m.yes ? `So far ${said(m, line)}. ` : ''}The line for the last 20 starts at 20 Work Items, and there are ${v.length}.` : m.yes ? `The line counts, at each one, how many of the last 20 were ${m.rows[0].toLowerCase().replace('no rescue', 'without rescue')}.` : 'The line is the median of the last 20.'}</p></div>${select('metric', 'Show', S.metric, Object.entries(METRICS).map(([k, x]) => [k, x.name]))}</div>
+  <div class="card pad"><div class="plot" id="plot"></div><h3 style="margin-top:18px">Median PR size <span class="nd">for context only</span></h3><div class="plot" id="sizes"></div></div>
+  <h3>What changed, and ${m.name.toLowerCase().replace('ci', 'CI')} since</h3><ul class="card chg">${ks.map((k) => `<li><div><span class="badge">${k.id}</span><b>${k.kind}</b><div class="muted">${k.text}</div></div>
+   <div><span class="verdict ${VERDICT[k.verdict][1]}">${ic(VERDICT[k.verdict][0])}${VERDICT[k.verdict][2]}</span><div>${evidence(k, m)}</div>${k.verdict !== 'early' ? `<div class="muted">Median PR size: ${size(k.b)} before, ${size(k.a)} after</div>` : ''}${k.verdict !== 'early' && k.near.length ? `<div class="muted">${k.near.join(' and ')} ${k.near.length > 1 ? 'fall' : 'falls'} within these 40 too, so the cause is not certain.</div>` : ''}</div>
+   <div>${num('k' + k.id, 'Work Items', `${k.kind}: before and after`, [group('After', k.a, value), group('Before', k.b, value)].map((g) => ({...g, value:(i) => m.v(i) === nd ? none : value(i)})), `${m.name}. ${k.text}`)}</div></li>`).join('')}</ul></section>`;
+}
+
+const ticksOf = (max, steps) => { const st = steps.find((s) => max / s <= 5) || Math.ceil(max / 5 / 60) * 60; return Array.from({length:Math.ceil(max / st) + 1}, (_, k) => k * st); };
+const rolling = (line, f) => line.map((_, i) => { const w = line.slice(0, i + 1).filter((x) => f(x) !== nd).slice(-20); return w.length < 20 || f(line[i]) === nd ? nd : w.map(f); });
+function draw() {
+  const box = $('plot'); if (!box) return;
+  const held = box.contains(document.activeElement) && document.activeElement.id;
+  const {line, done} = scope(), m = METRICS[S.metric], W = box.clientWidth, L = m.yes ? 76 : 62, R = 62, n = line.length;
+  if (!n) { box.innerHTML = $('sizes').innerHTML = '<p class="muted">Nothing here matches the filters.</p>'; return; }
+  const gap = (W - L - R) / n, x = (i) => L + gap * (i + .5), vals = line.map(m.v), got = vals.filter((q) => q !== nd);
+  const ks = changes(line).filter((k) => k.at > 0 && k.at < n); let last = [-99, -99];
+  ks.forEach((k) => { k.x = L + gap * k.at; k.row = k.x - last[0] < 54 ? 1 : 0; last[k.row] = k.x; });
+  // For yes and no, each Work Item has its bar in a strip of its own, because only the line has the scale "of the last 20".
+  const top = ks.some((k) => k.row) ? 66 : 38, strip = m.yes ? 62 : 0, plot = m.yes && got.length < 20 ? 0 : 224, H = top + plot + strip + 26, floor = H - 26, base = top + plot, up = floor - 44, wide = Math.max(2, Math.min(gap - 1.5, 10));
+  const ticks = m.yes ? (plot ? [0, .25, .5, .75, 1] : []) : ticksOf(Math.max(...got, m.steps[0]), m.steps), max = ticks.at(-1) || 1, y = (q) => base - q / max * (base - top);
+  const roll = rolling(line, m.v), mids = roll.map((w) => w && (m.yes ? sum(w) / 20 : med(w))), pts = mids.map((q, i) => q === nd ? '' : `${x(i).toFixed(1)},${y(q).toFixed(1)}`).filter(Boolean);
+  const from = n - done.length, every = Math.max(1, Math.ceil(56 / gap)), one = mid(m, line), end = mids.findLast((q) => q !== nd);
+  const label = (q) => m.yes ? `${Math.round(q * 20)} of 20` : m.f(q), sayDot = (i) => `W-${i.n} ${i.title}. ${m.v(i) === nd ? 'No data' : m.yes ? (m.v(i) ? m.yes : m.no) : m.f(m.v(i))}`;
+  const level = pts.length ? end : one, name = pts.length ? label(end) : m.yes ? said(m, line) : got.length ? m.f(one) : '';
+  box.innerHTML = `<svg height="${H}" role="group" aria-label="${m.name} of ${n} finished Work Items. Use the arrow keys to go from one to the next, and Enter to open it.">
+  ${from ? `<rect x="${L + gap * from}" y="${top - 6}" width="${gap * done.length}" height="${floor - top + 6}" fill="var(--accent)" opacity=".5"/><text x="${L + gap * from + 6}" y="${H + 12}">Selected period</text>` : ''}
+  ${ticks.map((q) => `<line x1="${L}" x2="${W - R}" y1="${y(q)}" y2="${y(q)}" stroke="var(--border)"/><text x="${L - 8}" y="${y(q) + 4}" text-anchor="end">${m.yes ? label(q) : q ? m.f(q) : '0'}</text>`).join('')}
+  ${ks.map((k) => `<line x1="${k.x}" x2="${k.x}" y1="${k.row * 28 + 26}" y2="${floor}" stroke="var(--muted)" stroke-width="1.5"/>`).join('')}
+  ${pts.length ? `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--fg)" stroke-width="2" stroke-linejoin="round"/>` : got.length && !m.yes ? `<line x1="${L}" x2="${W - R}" y1="${y(one)}" y2="${y(one)}" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>` : ''}
+  ${m.yes ? `<text x="${L - 8}" y="${up + 13}" text-anchor="end">${m.rows[0]}</text><text x="${L - 8}" y="${up + 33}" text-anchor="end">${m.rows[1]}</text>` : ''}
+  ${name && (pts.length || !m.yes) ? `<text class="val" x="${W - R + 6}" y="${y(level) + 1}">${name}</text><text x="${W - R + 6}" y="${y(level) + 16}">${pts.length ? 'last 20' : 'median'}</text>${!pts.length ? `<text x="${W - R + 6}" y="${y(level) + 30}">so far</text>` : ''}` : ''}
+  ${line.map((i, k) => vals[k] === nd ? `<text class="dot-nd" x="${x(k)}" y="${m.yes ? up + 23 : base - 5}" text-anchor="middle">×</text>` : `<${m.yes ? 'rect' : 'circle'} class="dot${k < from ? ' old' : ''}${m.yes && !vals[k] ? ' no' : ''}" id="d-${i.n}" data-k="${k}" data-n="${i.n}" tabindex="${k === n - 1 ? 0 : -1}" role="link" aria-label="${sayDot(i)}" ${m.yes ? `x="${x(k) - wide / 2}" y="${vals[k] ? up : up + 20}" width="${wide}" height="18" rx="1.5"` : `cx="${x(k)}" cy="${y(vals[k])}" r="${gap < 9 ? 4 : 5}"`}/>`).join('')}
+  ${line.map((i, k) => (n - 1 - k) % every ? '' : `<text x="${x(k)}" y="${floor + 18}" text-anchor="middle">W-${i.n}</text>`).join('')}</svg>
+  ${ks.map((k) => `<button class="mk" id="m-${k.id}" data-mk="${k.id}" style="left:${k.x}px;top:${k.row * 28}px" aria-label="${k.id}: ${k.kind}. ${k.text}. ${VERDICT[k.verdict][2]}. ${evidence(k, m)}">${ic(KIND[k.kind])}${k.id}</button>`).join('')}`;
+  box.style.paddingBottom = from ? '16px' : 0;
+  if (!box.querySelector('.dot[tabindex="0"]')) box.querySelector('.dot')?.setAttribute('tabindex', 0);
+  if (held && $(held)) { box.querySelectorAll('.dot').forEach((d) => d.setAttribute('tabindex', -1)); if ($(held).matches('.dot')) $(held).setAttribute('tabindex', 0); $(held).focus({preventScroll:true}); }
+  const sz = (i) => i.size, sr = rolling(line, sz).map((w) => w && med(w)), known = has(line, 'size').map(sz), so = med(known), top2 = Math.max(...sr.filter(Boolean), so || 0) * 1.25 || 1, yy = (q) => 52 - q / top2 * 44, sp = sr.map((q, i) => q === nd ? '' : `${x(i).toFixed(1)},${yy(q).toFixed(1)}`).filter(Boolean), se = sp.length ? sr.findLast((q) => q !== nd) : so;
+  $('sizes').innerHTML = `<svg height="60" role="img" aria-label="Median PR size: ${Math.round(se)} lines${sp.length ? ' in the last 20' : ' so far'}"><line x1="${L}" x2="${W - R}" y1="52" y2="52" stroke="var(--border)"/><text x="${L - 8}" y="56" text-anchor="end">0</text>${sp.length ? `<polyline points="${sp.join(' ')}" fill="none" stroke="var(--muted)" stroke-width="2"/>` : `<line x1="${L}" x2="${W - R}" y1="${yy(so)}" y2="${yy(so)}" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>`}<text class="val" x="${W - R + 6}" y="${yy(se) + 1}">${Math.round(se)}</text><text x="${W - R + 6}" y="${yy(se) + 15}">lines</text></svg>`;
+}
+
+/* ---------- Where the time went ---------- */
+const PARTS = {agents:'Agents', tools:'Tools', model:'Model', startup:'Startup', ci:'CI'};
+function partsOf(i) {
+  if (!S.split) return [['agents', i.ag], ['ci', i.ci || 0]];
+  const s = i.split || {tools:53 / 99, model:31 / 99, startup:15 / 99};
+  return [['tools', i.ag * s.tools], ['model', i.ag * s.model], ['startup', i.ag * s.startup], ['ci', i.ci || 0]];
+}
+const limit = () => ($('app').clientWidth < 768 ? 8 : 20);
+const moreBtn = (key, n, what) => n > limit() ? `<button class="btn more" id="all-${key}" data-all="${key}" aria-expanded="${!!S.all[key]}">${S.all[key] ? 'Show fewer' : `Show all ${n} ${what}`}</button>` : '';
+const cut = (key, a) => S.all[key] ? a : a.slice(0, limit());
+function where({done}) {
+  const rows = [...done].reverse(); if (S.order === 'long') rows.sort((a, b) => time(b) - time(a));
+  const max = Math.max(...done.map(time)), total = partsOf({ag:0, ci:0, split:done[0]?.split}).map(([k]) => [k, sum(done.map((i) => partsOf(i).find((p) => p[0] === k)[1]))]);
+  return `<section aria-labelledby="h-where"><div class="head"><div><h2 id="h-where">Where the time went</h2><p class="sub">Working time of finished Work Items. Waiting for a person is not in it.</p></div>${select('order', 'Order', S.order, [['new', 'Newest first'], ['long', 'Longest first']])}</div>
+  <div class="segc" role="group" aria-label="Detail" style="justify-self:start"><button id="split0" aria-pressed="${!S.split}">Agents and CI</button><button id="split1" aria-pressed="${S.split}">Tools, model, startup and CI <span class="muted">(once the data exists)</span></button></div>
+  ${S.split ? `<p class="note">${ic('info')}<span>${S.view === 'sample' ? 'A preview. Only the overall split of agent time is known: tools 53%, model 31%, startup 15%. Every bar uses it, so the bars do not yet differ in their split.' : 'A preview of the split that Omnigrex does not record yet.'}</span></p>` : ''}
+  ${done.length ? `<div class="legend">${total.map(([k, v]) => `<span><i class="k-${k}"></i>${PARTS[k]} <span class="muted">${mins(v)}</span></span>`).join('')}</div>
+  <ul class="card bars">${cut('bars', rows).map((i) => `<li><span class="t">${link(i)}</span><span class="stack" aria-hidden="true">${partsOf(i).map(([k, v]) => bar(k, v, max)).join('')}</span><span class="p">${S.split ? partsOf(i).map(([k, v]) => `<span class="sr">${PARTS[k]} ${mins(v)}, </span>`).join('') : ''}<span>Agents ${mins(i.ag)} · CI ${show(i.ci, mins)}</span></span><span class="tot"><span class="sr">Total </span>${mins(time(i))}</span></li>`).join('')}</ul>${moreBtn('bars', rows.length, 'Work Items')}` : nothing}
+  ${S.split ? speed() : ''}</section>`;
+}
+function speed() {
+  if (S.view === 'sample') return `<div class="card pad" style="max-width:620px"><h3>Model speed</h3><p class="sub">Tokens per second. There is one value per model, so there is no line yet.</p>${[['Claude Opus 5.5', 97], ['GPT 6.1 Sol', 37]].map(([n, v]) => `<div style="display:grid;grid-template-columns:130px 1fr 72px;gap:12px;align-items:center;margin-top:12px;font-size:14px"><span>${n}</span><span class="stack"><i class="k-agents" style="width:${v}%"></i></span><b>about ${v}</b></div>`).join('')}</div>`;
+  const a = [88, 91, 86, 94, 97, 92, 99, 103, 98, 101], b = [41, 39, 42, 38, 36, 40, 37, 35, 38, 37], p = (r) => r.map((v, k) => `${44 + k * 44},${130 - v}`).join(' ');
+  return `<div class="card pad" style="max-width:620px"><h3>Model speed</h3><p class="sub">Tokens per second, by week. Invented.</p><svg viewBox="0 0 520 156" style="width:100%;margin-top:8px" role="img" aria-label="Tokens per second by week. Model B rose from 88 to 101, and Model A fell from 41 to 37.">${[0, 50, 100].map((v) => `<line x1="36" x2="448" y1="${130 - v}" y2="${130 - v}" stroke="var(--border)"/><text x="30" y="${134 - v}" text-anchor="end">${v}</text>`).join('')}<polyline points="${p(a)}" fill="none" stroke="var(--primary)" stroke-width="2"/><polyline points="${p(b)}" fill="none" stroke="var(--ci)" stroke-width="2" stroke-dasharray="7 3"/><text class="val" x="446" y="33">Model B 101</text><text class="val" x="446" y="97">Model A 37</text><text x="44" y="150">12 Oct</text><text x="440" y="150" text-anchor="end">14 Dec</text></svg></div>`;
+}
+const nothing = '<p class="card pad muted">Nothing here matches the filters.</p>';
+
+/* ---------- Human Handoffs, Work Items, Cost ---------- */
+const handoffs = (set) => [...set].reverse().flatMap((i) => i.h.map((h) => ({...h, i}))).sort((a, b) => b.open - a.open);
+function handPart({set}) {
+  const hs = handoffs(set), open = hs.filter((h) => h.open).length, by = [...new Set(hs.map((h) => h.reason))].map((r) => [r, hs.filter((h) => h.reason === r)]).sort((a, b) => b[1].length - a[1].length);
+  return `<section aria-labelledby="h-hand"><div><h2 id="h-hand">Human Handoffs <span>${hs.length}, ${open} open</span></h2><p class="sub">Times the work stopped and a person had to step in. Questions are not counted here.</p></div>
+  ${hs.length ? `<div class="hand"><ul class="card totals">${by.map(([r, a], k) => `<li><span>${r}</span>${num('t' + k, a.length, `Human Handoffs: ${r}`, [group(r, [...new Set(a.map((h) => h.i))], (i) => i.h.some((h) => h.open && h.reason === r) ? 'open' : '')])}</li>`).join('')}</ul>
+  <ul class="card list">${cut('hand', hs).map((h) => `<li class="${h.open ? 'open' : ''}"><b>${h.reason}</b><span>${link(h.i)}</span><span><span class="muted">Stage:</span> ${show(h.stage)}</span><span><span class="sr">Date: </span>${h.date ? day(h.date) : `<span class="muted">Date: no data</span>`}</span><span class="mark ${h.open ? 'att' : 'muted'}">${ic(h.open ? 'triangle-alert' : 'circle-check')}${h.open ? 'Open' : 'Ended'}</span></li>`).join('')}</ul></div>${moreBtn('hand', hs.length, 'handoffs')}` : '<p class="card pad muted">No Human Handoff among these Work Items.</p>'}</section>`;
+}
+const COLS = [['n','Work Item',(i) => i.n],['status','Status',(i) => STATUS[i.status][2]],['wf','Workflow',(i) => i.wf],['time','Working time',time],['fc','First CI run',(i) => i.fc],['fr','First review',(i) => i.fr],['q','Questions',(i) => i.q],['h','Handoffs',(i) => i.h.length],['cost','Cost',(i) => i.cost],['size','PR size',(i) => i.size]];
+const right = {time:1, q:1, h:1, cost:1, size:1};
+const isStatus = {'':() => true, done:merged, progress:(i) => i.status === 'progress' || i.status === 'handoff', closed:(i) => i.status === 'closed'};
+function table({set}) {
+  const f = COLS.find((c) => c[0] === S.sort)[2], rows = set.filter(isStatus[S.status]).sort((a, b) => { const x = f(a), y = f(b); return x === nd || y === nd ? (x === nd) - (y === nd) : (x > y ? 1 : x < y ? -1 : 0) * S.dir || b.n - a.n; });
+  const c = (k) => set.filter(isStatus[k]).length, word = (v, ok) => v === nd ? none : v === ok ? v : `<b style="font-weight:600">${v}</b>`;
+  return `<section aria-labelledby="h-items"><div class="head"><h2 id="h-items">Work Items <span>${rows.length}</span></h2><div class="two" style="grid-template-columns:auto auto">${select('sort', 'Sort by', `${S.sort}:${S.dir}`, COLS.flatMap(([k, t]) => [[`${k}:-1`, `${t}, ${k === 'n' ? 'newest first' : right[k] ? 'highest first' : 'Z to A'}`], [`${k}:1`, `${t}, ${k === 'n' ? 'oldest first' : right[k] ? 'lowest first' : 'A to Z'}`]]), 'sortsel')}${select('status', 'Status', S.status, [['', `All (${c('')})`], ['done', `Finished (${c('done')})`], ['progress', `In progress (${c('progress')})`], ['closed', `Closed unfinished (${c('closed')})`]])}</div></div>
+  ${rows.length ? `<div class="card wide"><table role="table"><thead role="rowgroup"><tr role="row">${COLS.map(([k, t]) => `<th role="columnheader" scope="col" class="${right[k] ? 'r' : ''}" aria-sort="${S.sort === k ? (S.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button id="s-${k}" data-sort="${k}">${t}${S.sort === k ? ic(S.dir > 0 ? 'arrow-up' : 'arrow-down') : ''}</button></th>`).join('')}</tr></thead><tbody role="rowgroup">
+  ${cut('items', rows).map((i) => `<tr role="row"><th role="rowheader" scope="row">${link(i)}${troubles(i)}</th><td role="cell" class="full">${statusMark(i)}</td><td role="cell" class="full"><span class="muted">${i.wf === 'D' ? 'development' : 'planned-<wbr>development'}</span></td><td role="cell" class="r span" data-l="Working time">${mins(time(i))}</td><td role="cell" data-l="First CI run">${word(i.fc, 'passed')}</td><td role="cell" data-l="First review">${i.fr === 'changes requested' ? '<b style="font-weight:600">changes</b>' : show(i.fr)}</td><td role="cell" class="r" data-l="Questions">${i.q}</td><td role="cell" class="r" data-l="Handoffs">${i.h.length}</td><td role="cell" class="r" data-l="Cost">${show(i.cost, usd)}</td><td role="cell" class="r" data-l="PR size">${show(i.size, (s) => `${s.toLocaleString('en-US')}<span class="u"> ${s === 1 ? 'line' : 'lines'}</span>`)}</td></tr>`).join('')}</tbody></table></div>${moreBtn('items', rows.length, 'Work Items')}` : nothing}</section>`;
+}
+const ref = (n) => `<a href="#${S.view}-w-${n}">W-${n}</a>`;
+function troubles(i) {
+  const by = causes()[i.n], t = [by ? `Caused by ${ref(by)}` : '', causedBy(i.n).length ? `Caused ${causedBy(i.n).map(ref).join(', ')}` : '', i.reverted ? 'PR reverted' : ''].filter(Boolean);
+  return t.length ? `<div class="muted">${ic('link-2')} ${t.join(' · ')}</div>` : '';
+}
+function costPart({set}) {
+  const paid = has(set, 'cost'), rest = set.filter((i) => i.cost === nd), total = sum(paid.map((i) => i.cost)), repos = [...new Set(set.map((i) => i.repo))], T = ['Input tokens', 'Output tokens', 'Cache reads', 'Cache writes'];
+  const cells = (a) => S.tokens ? T.map((t, k) => `<td role="cell" class="r" data-l="${t}">${a.length && a.every((i) => i.tok) ? sum(a.map((i) => i.tok[k])).toLocaleString('en-US') : none}</td>`).join('') : '';
+  const tab = (of, rows) => `<div class="card cost ${S.tokens ? 'wide' : ''}" ${S.tokens ? '' : 'style="max-width:768px"'}><table role="table"><thead role="rowgroup"><tr role="row">${[of, 'Estimated cost', ...(S.tokens ? T : [])].map((t, k) => `<th role="columnheader" scope="col" class="${k ? 'r' : ''}">${t}</th>`).join('')}</tr></thead><tbody role="rowgroup">${rows.join('')}</tbody></table></div>`;
+  return `<section aria-labelledby="h-cost"><h2 id="h-cost">Cost</h2>${set.length ? `<div><p class="muted">Total estimated cost</p><p class="big" style="font-size:36px">${paid.length ? num('tot', usd(total), 'Total estimated cost', [group('With a cost', [...paid].sort((a, b) => b.cost - a.cost), (i) => usd(i.cost)), group('No data, not counted', rest, () => none)]) : none}</p><p class="sub">${many(paid.length, 'Work Item')}, finished or not.${rest.length ? ` It does not include ${rest.map((i) => 'W-' + i.n).join(' and ')} (no data).` : ''}</p></div>
+  <button class="btn more" id="tokens" aria-expanded="${S.tokens}">${S.tokens ? 'Hide' : 'Show'} token counts</button>
+  <h3>By repository</h3>${tab('Repository', repos.map((r, k) => { const a = has(set.filter((i) => i.repo === r), 'cost'); return `<tr role="row"><th role="rowheader" scope="row"><b>${r}</b></th><td role="cell" class="r" data-l="Estimated cost">${a.length ? num('r' + k, usd(sum(a.map((i) => i.cost))), `Estimated cost: ${r}`, [group('With a cost', [...a].sort((x, y) => y.cost - x.cost), (i) => usd(i.cost))]) : none}</td>${cells(a)}</tr>`; }))}
+  <h3>By Work Item</h3>${tab('Work Item', cut('cost', [...set].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1))).map((i) => `<tr role="row"><th role="rowheader" scope="row">${link(i)}</th><td role="cell" class="r" data-l="Estimated cost">${show(i.cost, usd)}</td>${cells([i])}</tr>`))}${moreBtn('cost', set.length, 'Work Items')}` : nothing}</section>`;
+}
+
+/* ---------- Pages ---------- */
+function workItem(i) {
+  const by = causes()[i.n], earlier = sets[S.view].items.filter((o) => merged(o) && o.n < i.n).reverse(), led = causedBy(i.n);
+  const fact = (t, v) => `<div><dt>${t}</dt><dd>${v}</dd></div>`;
+  return `<header><nav class="crumb" aria-label="Breadcrumb"><a href="#home">Home</a> / <a href="#${S.view}">Insights</a> / W-${i.n}</nav><h1 tabindex="-1" id="title">${i.title}</h1><p class="sub" style="margin-top:6px">${i.repo} · ${wfName[i.wf]}</p></header>
+  <p class="note">${ic('info')}<span>A stand-in for the page of a Work Item. Only the part about problems after the merge is new.</span></p>
+  <dl class="facts card pad">${fact('Status', statusMark(i))}${fact('Working time', mins(time(i)))}${fact('Agents', mins(i.ag))}${fact('CI', show(i.ci, mins))}${fact('First CI run', show(i.fc))}${fact('First review', show(i.fr))}${fact('Questions', i.q)}${fact('Human Handoffs', i.h.length)}${fact('Cost', show(i.cost, usd))}${fact('PR size', show(i.size, (s) => many(s, 'line')))}</dl>
+  <section aria-labelledby="h-prob"><div><h2 id="h-prob">Problems after the merge</h2><p class="sub">Mark the earlier Work Item whose change made this one necessary. The link is on both.</p></div>
+  <div class="card pad" style="display:grid;gap:16px"><p role="status">${by ? `${ic('link-2')} Caused by: ${ref(by)} ${sets[S.view].items.find((o) => o.n === by).title}` : 'This Work Item is not marked as caused by another one.'}${led.length ? `<br>${ic('link-2')} It caused: ${led.map(ref).join(', ')}` : ''}${i.reverted ? '<br>Its PR was reverted.' : ''}</p>
+  ${earlier.length ? `<div class="cause">${select('cause', by ? 'Correct the link' : 'Caused by', String(by || ''), [['', 'Choose a merged Work Item'], ...earlier.map((o) => [String(o.n), `W-${o.n} ${o.title}`])])}<button class="btn primary" id="savecause">Save</button>${by ? `<button class="btn" id="dropcause">Remove the link</button>` : ''}</div>` : '<p class="muted">No earlier Work Item is merged.</p>'}</div></section>
+  <p><a class="btn" href="#${S.view}">${ic('undo-2')}Back to Insights</a></p>`;
+}
+const emptyPage = () => `${top()}<div class="card empty"><h2>No finished Work Items yet</h2><p class="sub">This page fills up from the first Work Item whose Workflow completes. Until then there is nothing to measure, so it shows no numbers.</p><ul>
+  <li>${ic('circle-check')}<span><b>After the first one:</b> working time, first CI run, first review, and cost.</span></li><li>${ic('chart-column')}<span><b>After 20:</b> a line for the median of the last 20.</span></li><li>${ic('package')}<span><b>20 before and 20 after a change:</b> whether that change made things better or worse.</span></li></ul><a class="btn primary" href="#new">${ic('plus')}New Work Item</a></div>`;
+const top = () => `<header><nav class="crumb" aria-label="Breadcrumb"><a href="#home">Home</a> / Insights</nav><h1 tabindex="-1" id="title">Insights</h1></header>`;
+const nav = () => `<nav class="nav" aria-label="Omnigrex"><a class="new" href="#new">${ic('plus')}New Work Item</a><a href="#home">${ic('house')}Home${S.view === 'empty' ? '' : ' <small>1 waiting</small>'}</a><a href="#${S.view}" aria-current="page">${ic('chart-column')}Insights</a></nav>`;
+
+function render(focus) {
+  const keep = focus || document.activeElement?.id; lists = {}; hideTip();
+  const notes = S.view === 'notes'; $('stage').hidden = notes; $('notes').hidden = !notes;
+  document.body.classList.toggle('phone', S.phone && !notes);
+  if (S.theme) document.documentElement.dataset.theme = S.theme; else if (themed) delete document.documentElement.dataset.theme;
+  document.querySelectorAll('#mock [data-set]').forEach((b) => { const [k, v] = b.dataset.set.split('='); b.setAttribute('aria-pressed', String(S[k]) === v); });
+  if (!notes) {
+    const i = S.wi && sets[S.view].items.find((o) => o.n === S.wi), c = S.view === 'empty' ? null : scope();
+    $('app').innerHTML = `<div class="shell"><header><a class="brand" href="#home"><img src="${ICON}" alt="">Omnigrex</a><a class="btn icon push small" href="#new" aria-label="New Work Item">${ic('plus')}</a><button class="btn icon small" id="menu" aria-label="Menu" aria-haspopup="dialog">${ic('menu')}</button>${nav()}</header><main>${!c ? emptyPage() : (S.view === 'invented' ? `<p class="invented">${ic('info', 'att')}<span><b>Invented data.</b> These Work Items, changes and costs are made up to show how the page looks with a longer history.</span></p>` : '') + (i ? workItem(i) : top() + filters(c) + (c.set.length ? headlines(c) + trend(c) + where(c) + handPart(c) + table(c) + costPart(c) : `<div class="card empty"><h2>Nothing here matches the filters</h2><button class="btn" id="reset">Show all Work Items</button></div>`))}</main></div>`;
+    draw();
+  }
+  if (keep && $(keep)) $(keep).focus({preventScroll:true});
+}
+let themed = false;
+
+/* ---------- Sheet and tooltip ---------- */
+function openSheet(html, left) {
+  opener = document.activeElement?.id; hideTip(); $('sheet').className = left ? 'left' : ''; $('sheet').innerHTML = html; $('sheet').hidden = $('veil').hidden = false; $('app').inert = $('mock').inert = true; $('sheet').scrollTop = 0; $('close').focus();
+}
+function closeSheet(back = true) { if ($('sheet').hidden) return; $('sheet').hidden = $('veil').hidden = true; $('app').inert = $('mock').inert = false; if (back && opener) $(opener)?.focus({preventScroll:true}); }
+const sheetTop = (t) => `<div class="top"><h2 id="sheet-t">${t}</h2><button class="btn icon" id="close" aria-label="Close">${ic('x')}</button></div>`;
+function openList(key) {
+  const l = lists[key]; if (!l) return;
+  openSheet(sheetTop(l.title) + (l.note ? `<p class="sub">${l.note}</p>` : '') + l.groups.filter((g) => g.items.length).map((g) => `<h3>${g.name} <span class="nd">${g.items.length}</span></h3><ul class="card">${g.items.map((i) => `<li><span>${link(i)}</span><span class="v">${g.value(i)}</span></li>`).join('')}</ul>`).join('') + (l.groups.some((g) => g.items.length) ? '' : '<p class="muted">No Work Items.</p>'));
+}
+function tip(el) {
+  const m = METRICS[S.metric]; let h;
+  if (el.dataset.mk) { const k = changes(scope().line).find((q) => q.id === el.dataset.mk); h = `<b>${k.kind}</b>${k.text}<br>Between W-${scope().line[k.at - 1].n} and W-${scope().line[k.at].n}<br><b>${VERDICT[k.verdict][2]}</b>${evidence(k, m)}`; }
+  else { const i = sets[S.view].items.find((o) => o.n === +el.dataset.n); h = `<b>${m.yes ? (m.v(i) ? m.yes : m.no) : m.f(m.v(i))}</b>${i.title} <span class="muted">W-${i.n}</span>${S.metric === 'time' ? `<br><span class="muted">Agents ${mins(i.ag)} · CI ${mins(i.ci)}</span>` : ''}<br><span class="muted">PR size: ${show(i.size, (s) => many(s, 'line'))}</span>`; }
+  const t = $('tip'), r = el.getBoundingClientRect(); tipFor = el; t.innerHTML = h; t.hidden = false;
+  const w = t.offsetWidth, top = r.top - t.offsetHeight - 10; t.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; t.style.top = (top < 8 ? r.bottom + 10 : top) + 'px';
+}
+function hideTip() { $('tip').hidden = true; tipFor = null; }
+const say = (t) => openSheet(`${sheetTop(t)}<p>This page is not a part of the mock-up. Only Insights is.</p>`);
+
+/* ---------- Events ---------- */
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button,a,.dot'); if (e.target.id === 'veil') return closeSheet(); if (!b) return;
+  const d = b.dataset;
+  if (d.set) { const [k, v] = d.set.split('='); if (k === 'view') { location.hash = v; return; } if (k === 'theme') themed = true; S[k] = v === 'true' ? true : v === 'false' ? false : v; closeSheet(false); return render(); }
+  if (d.list) return openList(d.list);
+  if (d.n) { location.hash = `${S.view}-w-${d.n}`; return; }
+  if (d.mk) return openList('k' + d.mk);
+  if (d.all) { S.all = {...S.all, [d.all]:!S.all[d.all]}; return render(); }
+  if (d.sort) { S.dir = S.sort === d.sort ? -S.dir : right[d.sort] ? -1 : 1; S.sort = d.sort; return render(); }
+  if (b.id === 'close') return closeSheet();
+  if (b.id === 'menu') return openSheet(sheetTop('Menu') + nav(), true);
+  if (b.id === 'split0' || b.id === 'split1') { S.split = b.id === 'split1'; return render(); }
+  if (b.id === 'tokens') { S.tokens = !S.tokens; return render(); }
+  if (b.id === 'reset') { S.repo = S.wf = S.size = ''; return render('repo'); }
+  if (b.id === 'savecause' || b.id === 'dropcause') { const all = {...causes()}, v = b.id === 'savecause' ? +$('cause').value : 0; if (v) all[S.wi] = v; else delete all[S.wi]; S.causes = {...S.causes, [S.view]:all}; return render('cause'); }
+  const h = b.getAttribute('href'); if (h === '#home' || h === '#new') { e.preventDefault(); closeSheet(); say(h === '#home' ? 'Home' : 'New Work Item'); } else if (h === location.hash) closeSheet(false);
+});
+document.addEventListener('change', (e) => { const {id, value} = e.target; if (id === 'sort') { const [k, d] = value.split(':'); S.sort = k; S.dir = +d; } else if (id in S && id !== 'cause') { S[id] = value; if (['repo', 'wf', 'size', 'period'].includes(id)) S.all = {}; } else return; render(); });
+document.addEventListener('pointerover', (e) => { const t = e.target.closest?.('.dot,.mk'); if (t) tip(t); else if (tipFor && tipFor !== document.activeElement) hideTip(); });
+document.addEventListener('focusin', (e) => { if (e.target.matches('.dot,.mk') && e.target.matches(':focus-visible')) tip(e.target); else hideTip(); });
+document.addEventListener('scroll', hideTip, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { if (!$('tip').hidden) return hideTip(); return closeSheet(); }
+  if (e.key === 'Tab' && !$('sheet').hidden) { const f = [...$('sheet').querySelectorAll('a,button')], a = document.activeElement; if (e.shiftKey && a === f[0]) { e.preventDefault(); f.at(-1).focus(); } else if (!e.shiftKey && a === f.at(-1)) { e.preventDefault(); f[0].focus(); } return; }
+  const t = e.target; if (!t.matches?.('.dot')) return;
+  const all = [...document.querySelectorAll('.dot')], k = all.indexOf(t), to = {ArrowLeft:k - 1, ArrowRight:k + 1, Home:0, End:all.length - 1}[e.key];
+  if (to !== undefined) { e.preventDefault(); const n = all[Math.max(0, Math.min(all.length - 1, to))]; t.setAttribute('tabindex', -1); n.setAttribute('tabindex', 0); n.focus(); tip(n); }
+  if (e.key === 'Enter') location.hash = `${S.view}-w-${t.dataset.n}`;
+});
+let place = 0;
+function route(first) {
+  const [, v, n] = /^#(sample|invented|empty|notes)(?:-w-(\d+))?$/.exec(location.hash) || [, 'sample'], was = S.view, wi = n ? +n : null, sc = S.phone ? $('app') : document.scrollingElement;
+  const back = S.wi && !wi && was === v; if (!S.wi && wi) place = sc.scrollTop;
+  closeSheet(false); if (was !== v) S = {...S, view:v, repo:'', wf:'', size:'', period:'20', status:'', all:{}}; S.wi = wi;
+  render(first === true ? '' : 'title'); if (first !== true) { const s2 = S.phone ? $('app') : document.scrollingElement; s2.scrollTop = back ? place : 0; }
+}
+addEventListener('hashchange', route);
+let width = 0;
+const ro = new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w && w !== width) { const narrow = (q) => q < 768; if (width && narrow(w) !== narrow(width)) { width = w; render(); } else { width = w; draw(); } } });
+const start = (d) => { if (d?.view) { S = {...fresh, ...d}; themed = !!S.theme; } route(true); ro.observe($('app')); document.fonts?.ready.then(draw); };
+window.claude?.hot?.snapshot?.(() => S);
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data);
+}
+</script>
+</body></html>
