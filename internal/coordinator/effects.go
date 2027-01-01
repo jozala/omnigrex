@@ -419,10 +419,7 @@ func (coordinator *Coordinator) runEffect(ctx context.Context, item repository.W
 	}
 	// The submission is one coordinator.submit_turn operation.
 	ctx, finish := coordinator.startOperation(ctx, operationSubmitTurn)
-	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
-	if err == nil {
-		err = coordinator.submit(ctx, reads, item, effect)
-	}
+	err := coordinator.timedSubmit(ctx, item, effect)
 	if errors.Is(err, errNothingSubmitted) {
 		finish(nil)
 	} else {

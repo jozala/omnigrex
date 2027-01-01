@@ -29,6 +29,7 @@ import (
 	runtimeprofile "github.com/jozala/omnigrex/internal/runtime/profile"
 	"github.com/jozala/omnigrex/internal/runtime/session"
 	"github.com/jozala/omnigrex/internal/runtime/turnlaunch"
+	"github.com/jozala/omnigrex/internal/startuptiming"
 	"github.com/jozala/omnigrex/internal/stepbudget"
 	"github.com/jozala/omnigrex/internal/turnexecution"
 )
@@ -280,6 +281,30 @@ func (coordinator *Coordinator) profile(ctx context.Context, content definition.
 	return profile, policy, nil
 }
 
+// timedSubmit buffers only timing metadata until acceptance supplies the Turn ID.
+// A rejected submission has no Turn ID; its request ID still identifies the try.
+func (coordinator *Coordinator) timedSubmit(ctx context.Context, item repository.WorkItem, effect repository.Effect) (err error) {
+	steps := startuptiming.New(ctx, coordinator.config.Logger, "coordinator_submit")
+	var accepted turnexecution.TurnAcceptance
+	requestID := ""
+	if activation := findActivation(&item, effect.Activation); activation != nil {
+		requestID = activation.TurnRequestID
+	}
+	defer func() {
+		timingErr := err
+		if errors.Is(timingErr, errNothingSubmitted) {
+			timingErr = nil
+		}
+		steps.Finish(&timingErr, "agent_turn_id", accepted.AgentTurnID, "turn_request_id", requestID)
+	}()
+	steps.Next("provider_reads")
+	reads, err := coordinator.reads(ctx, "", coordinator.referenceOf(item))
+	if err != nil {
+		return err
+	}
+	return coordinator.submit(ctx, reads, item, effect, steps, &accepted)
+}
+
 // submit opens the Work Item's collaboration on the channel its provider names
 // for its subject, provisions the Session, and submits the current Turn request
 // of the active activation of a submit_turn effect, with the step budget
@@ -294,7 +319,8 @@ func (coordinator *Coordinator) profile(ctx context.Context, content definition.
 // activation, <activation>.<n>, which no activation identity equals, so it
 // never collides with a resubmission of an earlier request, and it requests the
 // grant frozen at the activation's first submission.
-func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Reads, item repository.WorkItem, effect repository.Effect) error {
+func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Reads, item repository.WorkItem, effect repository.Effect, steps *startuptiming.Sequence, accepted *turnexecution.TurnAcceptance) error {
+	steps.Next("activation")
 	fallback, err := stepbudget.Parse(effect.Value)
 	if err != nil {
 		return fmt.Errorf("effect %s records no step budget fallback: %w", effect.ID, err)
@@ -317,6 +343,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		return fmt.Errorf("work Item %s has no Participant %s", state.item.ID, state.activation.Participant)
 	}
 	participant := state.item.Participants[participantIndex]
+	steps.Next("profile")
 	profile, policy, err := coordinator.profile(ctx, reads, state.attempt.SourceCommit, participant.Profile)
 	if err != nil {
 		return err
@@ -343,6 +370,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		environment, environmentRead = read, true
 		return environment, nil
 	}
+	steps.Next("participant_binding")
 	if state.activation.Capabilities == nil && !boundInAttempt(*state.attempt, participant, state.activation.ID) {
 		environment, err := readEnvironment(ctx)
 		if err != nil {
@@ -359,6 +387,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		}
 		participant, _ = state.item.Participant(participant.Profile)
 	}
+	steps.Next("turn_intent")
 	turn := Turn{
 		WorkItem: state.item.ID, Workflow: state.item.Workflow, Attempt: state.attempt.Number, Activation: state.activation.ID,
 		Stage: state.stage.Name(), Profile: string(profile.Name()), ProfileSHA256: profile.ContentHash(), Role: profile.Role(),
@@ -374,21 +403,26 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 			}
 		}
 	}
+	steps.Next("freeze_grant")
 	frozen, err := coordinator.freezeGrant(ctx, reads, state.item.ID, state.activation.TurnRequestID, turn, policy.MCPTools)
 	if err != nil {
 		return err
 	}
+	steps.Next("turn_inputs")
 	if err := coordinator.turnInputs(ctx, reads, state, frozen, &turn); err != nil {
 		return err
 	}
+	steps.Next("open_collaboration")
 	if err := coordinator.openCollaboration(ctx, state.item); err != nil {
 		return err
 	}
+	steps.Next("provision_session")
 	if err := coordinator.config.Sessions.ProvisionSession(ctx, ParticipantSession{
 		WorkItem: state.item.ID, Participant: participant.ID, Session: participant.SessionID, Environment: readEnvironment,
 	}); err != nil {
 		return fmt.Errorf("provision the Agent Session of Participant %s: %w", participant.ID, err)
 	}
+	steps.Next("encode_request")
 	intent, err := json.Marshal(turn)
 	if err != nil {
 		return err
@@ -399,7 +433,8 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		ID: state.activation.TurnRequestID, SessionID: participant.SessionID, Intent: intent,
 		Capabilities: frozen.grant, Route: coordinator.config.Route, RetryOf: repository.PreviousRequest(state.activation.TurnRequestID),
 	}
-	_, err = coordinator.config.Turns.Submit(ctx, request)
+	steps.Next("submit_request")
+	*accepted, err = coordinator.config.Turns.Submit(ctx, request)
 	if errors.Is(err, turnexecution.ErrTurnRequestConflict) && effect.Tries > 1 && state.item.Issue.ID != 0 {
 		// The Work Item may have got its Linked Issue, which never changes, or
 		// GitHub collaboration was turned off or on, after an earlier
@@ -413,7 +448,7 @@ func (coordinator *Coordinator) submit(ctx context.Context, reads integration.Re
 		if request.Intent, err = json.Marshal(turn); err != nil {
 			return err
 		}
-		_, err = coordinator.config.Turns.Submit(ctx, request)
+		*accepted, err = coordinator.config.Turns.Submit(ctx, request)
 	}
 	if err != nil {
 		return fmt.Errorf("submit the Turn of activation %s: %w", state.activation.ID, err)
