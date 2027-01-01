@@ -794,14 +794,14 @@ func TestLaterQualificationBindsExactCandidateNotBuildCommitOrSelection(t *testi
 }
 
 // Offline regression using the receipt bytes of both backends from CI run
-// 52187171549. The API transport is a fixture, not a live release-readiness attestation.
+// 53190920206. The API transport is a fixture, not a live release-readiness attestation.
 // Live CI must still retrieve both unexpired artifacts after the selection merges.
 func TestPi110SelectionMatchesCapturedReceipts(t *testing.T) {
 	data, err := os.ReadFile("../../agent/pi/testdata/pi-1.10.0-candidate.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "c63d043626db1b4aac3e41df0f2a321659164f9ba8856196dea0dbc1dd6ea87b" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "1c7bd5cb89208d0bfa1201431e0a5714c96937b7ac204a78f10cb9931cf0ed90" {
 		t.Fatal("captured receipt bytes changed")
 	}
 	candidate, err := piresources.ParseCandidate(data)
@@ -815,7 +815,7 @@ func TestPi110SelectionMatchesCapturedReceipts(t *testing.T) {
 	if !reflect.DeepEqual(bundle.Candidate(), candidate) {
 		t.Fatal("selection differs from the captured build and both backend receipts")
 	}
-	want := piresources.BundleQualification{Commit: "3a8ab40c7274d28c3bd8005144e02e38d4c0b4dd", Suite: "pi-bundle/v1", RunID: 52187171549, Attempt: 1, DockerJobID: 161378250948, MicrosandboxJobID: 161378250953}
+	want := piresources.BundleQualification{Commit: "4f1f498cbf3ab25db4a8709ebd28e81a29e481b4", Suite: "pi-bundle/v1", RunID: 53190920206, Attempt: 1, DockerJobID: 164715964648, MicrosandboxJobID: 164715964662}
 	if bundle.Version != 2 || bundle.Qualification != want {
 		t.Fatalf("selection changed qualification provenance: %+v", bundle.Qualification)
 	}

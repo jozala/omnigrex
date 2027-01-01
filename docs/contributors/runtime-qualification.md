@@ -87,12 +87,12 @@ Only the RPC subscriber receives projected events; the real Session, extensions,
 | --- | --- |
 | `agent_end` | Type and `willRetry`; no `messages` access or serialization |
 | `message_start` | Type and role only; a rejected request can contain unsanitized error text before finalization |
-| `message_end` | Type, message role, stop reason, sanitized error marker, provider generation, bounded provider diagnostic; for an assistant message that used tokens also `usage`: an identity of the call, provider and model, four token counts, and the cost |
+| `message_end` | Type, message role, stop reason, sanitized error marker, provider generation, bounded provider diagnostic; for an assistant message that used tokens also `usage`: an identity of the call, provider and model, four token counts, the cost, and, when Pi measured them, the start time and duration of the call (`startedAt`, `durationMs`) |
 | `message_update` | Type, role, delta kind/index; stock Pi conversion retains tool-call start identity without the partial message; no text/thinking/argument deltas |
 | `turn_end`, `entry_appended`, `queue_update`, `bash_execution_update` | Event type only; redundant message/tool/entry/queued-text/output bodies stay in the Session owner |
 | `tool_execution_start/update/end` | Type, bounded diagnostic identity/parent identity, allowlisted name, boolean error flag, and optional valid native terminal `durationMs`; no arguments/results |
 | `omnigrex_provider_request_failed` (owned request observer) | Closed failure class and revalidated diagnostic only; delivered to the RPC subscriber without adding Session messages, including native summary requests |
-| `compaction_start`, `compaction_end` | Type and reason; end includes aborted/retry flags and a fixed failure marker, never a summary or raw provider error; a finished summary also has `usage`, with the Session's model |
+| `compaction_start`, `compaction_end` | Type and reason; end includes aborted/retry flags and a fixed failure marker, never a summary or raw provider error; a finished summary also has `usage`, with the Session's model and without the start time and duration |
 | `omnigrex_temporary_filesystems` (owned asynchronous sampler) | At most two fixed resource/statfs records, no filenames, file bodies, or error prose; separate optional coalescing slot, no budget/settlement evidence |
 | Retry, settlement, other lifecycle and unknown events | Unchanged; required fields are not truncated |
 
