@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -39,6 +40,9 @@ func (usage Usage) Plus(other Usage) Usage {
 type ModelCall struct {
 	WorkItem, Stage, Turn, Call, Model string
 	Usage                              Usage
+	// Nil timing is unknown (older images, retained calls, or summary calls).
+	StartedAt  *time.Time
+	DurationMS *int64
 }
 
 // ModelUsage is what all calls of Model in the Turns of Stage used, in all

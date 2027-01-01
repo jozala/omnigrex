@@ -9,12 +9,17 @@ const safeID = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.te
 // model's name, never what was said (decision 0112). The identity is given once,
 // so that the orchestrator counts the call once however often it reads the event.
 // A call that used nothing, such as a rejected request, has no usage.
-function usageOf(provider, model, usage) {
+function usageOf(provider, model, usage, message = undefined) {
   const number = value => typeof value === 'number' ? value : undefined;
   const tokens = { input: number(usage?.input), output: number(usage?.output),
     cacheRead: number(usage?.cacheRead), cacheWrite: number(usage?.cacheWrite) };
   if (!Object.values(tokens).some(Boolean)) return {};
-  return { usage: { call: randomUUID(), model: `${provider}/${model}`, ...tokens, cost: number(usage.cost?.total) } };
+  // Pi creates the timestamp before the request and times the response stream
+  // with a monotonic clock, including first-token wait. Do not time arrival here.
+  const milliseconds = (value, maximum) => Number.isSafeInteger(value) && value >= 0 && value <= maximum ? value : undefined;
+  return { usage: { call: randomUUID(), model: `${provider}/${model}`, ...tokens, cost: number(usage.cost?.total),
+    ...(message ? { startedAt: milliseconds(message.timestamp, 253402300799999),
+      durationMs: milliseconds(message.durationMs, Number.MAX_SAFE_INTEGER) } : {}) } };
 }
 
 // Pi's public Session subscription is the projection boundary. Only the
@@ -37,7 +42,7 @@ export function controlEvent(event, mcpTools = [], sessionModel = undefined) {
     case 'message_end': {
       const { role, stopReason, errorMessage, omnigrexProviderGeneration, omnigrexProviderDiagnostic } = event.message;
       return { type: event.type, message: { role, stopReason, errorMessage, omnigrexProviderGeneration, omnigrexProviderDiagnostic },
-        ...(role === 'assistant' ? usageOf(event.message.provider, event.message.model, event.message.usage) : {}) };
+        ...(role === 'assistant' ? usageOf(event.message.provider, event.message.model, event.message.usage, event.message) : {}) };
     }
     case 'message_update': {
       const update = event.assistantMessageEvent;
@@ -70,7 +75,9 @@ export function controlEvent(event, mcpTools = [], sessionModel = undefined) {
       return { type: event.type, reason: event.reason, aborted: event.aborted,
         willRetry: event.willRetry,
         errorMessage: event.errorMessage ? 'Omnigrex compaction_failed' : undefined,
-        // Pi names no model here, and tells no usage of a summary that failed.
+        // Pi exposes neither summary-call timestamps nor durations here; a
+        // compaction may contain multiple calls. Keep timing unknown (decision
+        // 2027-01-01-store-model-call-timing). Failed summaries have no usage.
         ...usageOf(sessionModel?.provider, sessionModel?.id, event.result?.usage) };
     default:
       // Required lifecycle/retry fields and unknown future events are never

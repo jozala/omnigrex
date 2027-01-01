@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -134,11 +135,11 @@ func TestTurnUsageStoredReportsEachModelCall(t *testing.T) {
 	const model = "recorded/controlled"
 	for recording, want := range map[string][]agentevent.ModelUsage{
 		"usage-priced.jsonl": {
-			{Model: model, InputTokens: 200, OutputTokens: 40, CacheReadTokens: 1000, CostUSD: "0.000058"},
+			{StartedAt: new(time.UnixMilli(1798175865005).UTC()), DurationMS: new(int64(15)), Model: model, InputTokens: 200, OutputTokens: 40, CacheReadTokens: 1000, CostUSD: "0.000058"},
 			{Model: model, InputTokens: 2100, OutputTokens: 310, CostUSD: "0.00042699999999999997"},
-			{Model: model, InputTokens: 1, CostUSD: "0.00000010000000000000001"},
+			{StartedAt: new(time.UnixMilli(1798175865040).UTC()), DurationMS: new(int64(2)), Model: model, InputTokens: 1, CostUSD: "0.00000010000000000000001"},
 		},
-		"usage-unpriced.jsonl": {{Model: model, InputTokens: 1}},
+		"usage-unpriced.jsonl": {{StartedAt: new(time.UnixMilli(1798175865624).UTC()), DurationMS: new(int64(14)), Model: model, InputTokens: 1}},
 	} {
 		t.Run(recording, func(t *testing.T) {
 			t.Parallel()
@@ -163,7 +164,7 @@ func TestTurnUsageStoredReportsEachModelCall(t *testing.T) {
 					t.Errorf("call %d costs %q, want exactly %q as a decimal number", index+1, got.CostUSD, want[index].CostUSD)
 				}
 				got.Call, got.CostUSD = "", want[index].CostUSD
-				if got != want[index] {
+				if !reflect.DeepEqual(got, want[index]) {
 					t.Errorf("call %d used %+v, want %+v", index+1, got, want[index])
 				}
 			}

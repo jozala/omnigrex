@@ -5,6 +5,51 @@
 This page explains the logs, records, and refusals of single Agent Turns.
 Start with the symptoms in [Troubleshoot an installation](troubleshooting.md#find-the-symptom).
 
+## Query model call timing
+
+Use an authorized read-only PostgreSQL connection to inspect `coordinator_model_calls`.
+The calls survive Agent Session retention and belong to the Work Item and Stage that claimed the Turn, grouped under the reported provider/model.
+For example, replace `18` with the number from the Work Item reference `W-18`:
+
+```sql
+SELECT item.number AS work_item, call.stage, call.model,
+       call.turn_id, call.call_id, call.started_at, call.duration_ms
+FROM coordinator_model_calls AS call
+JOIN coordinator_work_items AS item ON item.id = call.work_item_id
+WHERE item.number = 18
+ORDER BY call.stage, call.model, call.started_at NULLS LAST, call.turn_id, call.call_id;
+```
+
+To compare measured calls by Stage and model without treating missing timing as zero:
+
+```sql
+SELECT item.number AS work_item, call.stage, call.model,
+       count(*) AS calls,
+       count(call.started_at) AS known_starts,
+       count(call.duration_ms) AS timed_calls,
+       count(*) - count(call.duration_ms) AS unknown_durations,
+       sum(call.duration_ms) AS total_model_ms,
+       avg(call.duration_ms) AS mean_model_ms
+FROM coordinator_model_calls AS call
+JOIN coordinator_work_items AS item ON item.id = call.work_item_id
+WHERE item.number = 18
+GROUP BY item.number, call.stage, call.model
+ORDER BY item.number, call.stage, call.model;
+```
+
+`started_at` is Pi's call start time, not the event's arrival at the orchestrator.
+`duration_ms` covers the whole response stream, including first-token wait; an explicit zero is a measurement, while `NULL` is unknown.
+Historical records, older Pi images, and responses that Pi cannot time keep their missing values.
+Compaction usage has no timing because Pi discards the individual summary responses' timestamps and durations; a compaction may contain multiple calls ([timing decision](../decisions/2027-01-01-store-model-call-timing.md)).
+These are finished calls with usage, not failed or rejected requests, and a call without a report is absent rather than represented as unknown.
+Impossible timing is dropped independently; malformed timing received by the adapter uses the existing once-per-Turn malformed-usage warning.
+A failure to store a call is logged without failing the Turn.
+No message text or tool output is stored with usage, and replay cannot fill in or replace a stored call's timing.
+
+Timing requires a qualified and selected Pi bundle containing the timing projection; merging its source or updating only the orchestrator does not enable it.
+Follow [Pi bundle updates](upgrades.md) and [Runtime Profile image change](upgrades.md#runtime-profile-image-change); retained Participants continue with their pinned image.
+There is no timing UI or automatic historical backfill.
+
 ## Pending Agent Turn results
 
 A finished or recovered Agent Turn publishes a technical result on its registered result route, and the coordinator of that route consumes it; until then the Turn keeps its Agent Session excluded from other work.

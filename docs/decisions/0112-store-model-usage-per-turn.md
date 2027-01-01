@@ -1,5 +1,5 @@
 ---
-status: Accepted; amends 0039; later changes noted in the record
+status: Accepted; amends 0039; later changes noted in the record; amended by 2027-01-01-store-model-call-timing
 date: 2026-12-23
 decision-makers: [Mariusz]
 ---
