@@ -53,8 +53,8 @@ func TestImageToolchainsSurviveTurnResetWithoutWritableCopies(t *testing.T) {
 		if tool == "node" {
 			version = nodeVersion
 		}
-		path := "/usr/local/share/mise/installs/" + tool + "/" + version
-		if err := filepath.WalkDir(path, func(path string, entry fs.DirEntry, err error) error {
+		root := "/usr/local/share/mise/installs/" + tool + "/" + version
+		if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -67,6 +67,11 @@ func TestImageToolchainsSurviveTurnResetWithoutWritableCopies(t *testing.T) {
 			}
 			if info.Mode()&os.ModeSymlink == 0 && info.Mode().Perm()&0222 != 0 {
 				return fmt.Errorf("writable image distribution: %s", path)
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				if target, err := filepath.EvalSymlinks(path); err != nil || !strings.HasPrefix(target, root+"/") {
+					return fmt.Errorf("link leaves the image distribution: %s -> %s, %v", path, target, err)
+				}
 			}
 			return nil
 		}); err != nil {
