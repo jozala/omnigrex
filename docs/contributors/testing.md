@@ -236,11 +236,12 @@ The Go helper omits oversized output lines rather than retaining a potentially u
 If all attempts fail, inspect that reason and the registry/network rather than rerunning the whole job blindly; downloaded layers remain available to the next provisioning attempt.
 Immutable-image verification reports only locally constructed step/reason categories, HTTP status, or timeout, without URLs, credentials, response bodies, or new retries; an existing shared cooldown is reported explicitly.
 
-The native integration gate also runs the bounded catalog longevity/multi-process, coordinated payload, and v0.7.6-to-v0.7.11 catalog migration/backup-recovery regressions.
+The native integration gate also runs the bounded catalog longevity/multi-process, coordinated payload, and v0.7.11-to-v0.8.7 catalog migration/backup-recovery regressions.
 The gate covers the following:
 
 - `TestNativeCatalogLongevity` runs 16 microVM cycles with idle gaps, 32 independent SDK processes that share the catalog, durable cleanup replay and fencing, and catalog integrity checks.
 - `TestNativeCatalogUpgradeAndBackupRecovery` migrates and recovers disposable copies of a catalog.
+- `TestNativeStoppedSandboxStaysStopped` checks that a command never leaves a stopped microVM running.
 - `TestNativeCoordinatedReleasePayload` checks the actual CLI, firmware, loaded FFI hashes, runtime paths, and the provenance of the patched guest agent.
 
 These are bounded regressions, not a guarantee that they cover every production schedule or outage.

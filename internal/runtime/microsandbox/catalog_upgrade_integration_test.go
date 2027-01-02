@@ -31,12 +31,12 @@ func TestNativeCatalogUpgradeAndBackupRecovery(t *testing.T) {
 	backup := filepath.Join(root, "backup")
 	old := func(home, mode string, wantSuccess bool) {
 		t.Helper()
-		command := exec.CommandContext(ctx, "/usr/local/bin/catalog-v076", mode)
+		command := exec.CommandContext(ctx, "/usr/local/bin/catalog-v0711", mode)
 		command.Env = append(os.Environ(), "MSB_HOME="+home)
 		output, err := command.CombinedOutput()
 		if wantSuccess {
-			if err != nil || !strings.Contains(string(output), "V076 CATALOG PASS") {
-				t.Fatalf("v0.7.6 fixture: %s, %v", output, err)
+			if err != nil || !strings.Contains(string(output), "V0711 CATALOG PASS") {
+				t.Fatalf("v0.7.11 fixture: %s, %v", output, err)
 			}
 		} else if err == nil || !strings.Contains(strings.ToLower(string(output)), "migration") {
 			t.Fatalf("old reader must reject upgraded migration history: %s, %v", output, err)
@@ -56,8 +56,8 @@ func TestNativeCatalogUpgradeAndBackupRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyHome(backup, source)
-	catalogPeer(t, ctx, source, "verify-retained", "", "retained-v076")
-	catalogPeer(t, ctx, source, "verify-retained", "", "retained-v076")
+	catalogPeer(t, ctx, source, "verify-retained", "", "retained-v0711")
+	catalogPeer(t, ctx, source, "verify-retained", "", "retained-v0711")
 	catalogIntegrity(t, ctx, source)
 	old(source, "verify", false)
 	if err := os.Rename(source, filepath.Join(root, "upgraded-fenced")); err != nil {
@@ -66,17 +66,17 @@ func TestNativeCatalogUpgradeAndBackupRecovery(t *testing.T) {
 	copyHome(backup, source)
 	old(source, "verify", true)
 	catalogIntegrity(t, ctx, source)
-	t.Log("CATALOG UPGRADE PASS: source=0.7.6 candidate=0.7.11 independent_sdk_restarts=2 forward_migration=pass retained_data=pass old_reader=rejected backup_recovery=pass integrity=ok")
+	t.Log("CATALOG UPGRADE PASS: source=0.7.11 candidate=0.8.7 independent_sdk_restarts=2 forward_migration=pass retained_data=pass old_reader=rejected backup_recovery=pass integrity=ok")
 }
 
 func verifyRetainedCatalogData(t *testing.T, ctx context.Context) {
 	t.Helper()
-	volume, err := sdk.GetVolume(ctx, "retained-v076")
+	volume, err := sdk.GetVolume(ctx, "retained-v0711")
 	if err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(volume.Path(), "retained.txt"))
-	if err != nil || string(data) != "acknowledged-v076" {
+	if err != nil || string(data) != "acknowledged-v0711" {
 		t.Fatalf("migrated retained content: %q, %v", data, err)
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/jozala/omnigrex/internal/runtime/execution"
 )
 
-// SDK 0.7.6 has two terminal VM states. Neither establishes guest writeback,
+// The SDK has two terminal VM states. Neither establishes guest writeback,
 // a process exit code, or OOM; Created/Starting/Draining are not stop receipts.
 func terminalEnvironmentStatus(status string) bool {
 	return strings.EqualFold(status, "stopped") || strings.EqualFold(status, "crashed")

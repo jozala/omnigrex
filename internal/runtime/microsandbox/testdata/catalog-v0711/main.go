@@ -17,13 +17,13 @@ func main() {
 	if len(os.Args) != 2 {
 		panic("expected seed or verify")
 	}
-	const name = "retained-v076"
+	const name = "retained-v0711"
 	if os.Args[1] == "seed" {
 		volume, err := sdk.CreateVolume(ctx, name)
 		if err != nil {
 			panic(err)
 		}
-		if err := os.WriteFile(filepath.Join(volume.Path(), "retained.txt"), []byte("acknowledged-v076"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(volume.Path(), "retained.txt"), []byte("acknowledged-v0711"), 0600); err != nil {
 			panic(err)
 		}
 	} else if os.Args[1] != "verify" {
@@ -34,8 +34,8 @@ func main() {
 		panic(err)
 	}
 	data, err := os.ReadFile(filepath.Join(volume.Path(), "retained.txt"))
-	if err != nil || string(data) != "acknowledged-v076" {
+	if err != nil || string(data) != "acknowledged-v0711" {
 		panic("retained data differs")
 	}
-	fmt.Println("V076 CATALOG PASS")
+	fmt.Println("V0711 CATALOG PASS")
 }

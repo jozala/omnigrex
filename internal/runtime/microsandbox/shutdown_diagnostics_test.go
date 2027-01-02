@@ -56,8 +56,8 @@ func TestTransportSDKShutdownDiagnostics(t *testing.T) {
 			key := testRequest().Key
 			identity, _ := json.Marshal(key)
 			span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
-			var detached atomic.Int32
-			session := &sdkStream{handle: handle, sandbox: &releaseTestSandbox{detach: func(context.Context) error { detached.Add(1); return nil }}, resource: metadata{ID: "shutdown-fixture", Labels: map[string]string{identityLabel: string(identity)}}, ctx: trace.ContextWithSpanContext(context.Background(), span)}
+			var sandboxClosed atomic.Int32
+			session := &sdkStream{handle: handle, sandbox: &releaseTestSandbox{close: func() error { sandboxClosed.Add(1); return nil }}, resource: metadata{ID: "shutdown-fixture", Labels: map[string]string{identityLabel: string(identity)}}, ctx: trace.ContextWithSpanContext(context.Background(), span)}
 			transport := newTransport()
 			if err := transport.attach(session, io.Discard, nil); err != nil {
 				t.Fatal(err)
@@ -72,7 +72,7 @@ func TestTransportSDKShutdownDiagnostics(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if handle.released.Load() != 1 || detached.Load() != 1 {
+			if handle.released.Load() != 1 || sandboxClosed.Load() != 1 {
 				t.Fatal("release not exactly once")
 			}
 			if !test.failure {
@@ -120,7 +120,7 @@ func TestTransportSDKUnexpectedCancellationWhileOpen(t *testing.T) {
 	handle := &shutdownReceive{started: make(chan struct{}), result: func(ctx context.Context) (*sdk.ExecEvent, error) {
 		return nil, &sdk.Error{Kind: sdk.ErrCancelled, Message: "private SDK detail", Cause: ctx.Err()}
 	}}
-	session := &sdkStream{handle: handle, sandbox: &releaseTestSandbox{detach: func(context.Context) error { return nil }}}
+	session := &sdkStream{handle: handle, sandbox: &releaseTestSandbox{close: func() error { return nil }}}
 	transport := newTransport()
 	if err := transport.attach(session, io.Discard, nil); err != nil {
 		t.Fatal(err)

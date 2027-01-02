@@ -20,6 +20,7 @@ A source build or synthetic fixture alone does not establish release qualificati
 - `curl`, `tar`, and `sha256sum` for the installation, and `jq`, `openssl`, and `shasum` for some of the maintenance procedures.
 - Capacity for the orchestrator, PostgreSQL, admitted Agent Turns, tool compilation, storage growth, and any native VMM overhead.
 - For Microsandbox: Linux/amd64, usable `/dev/kvm`, the native control-plane image, and its device group.
+- For Microsandbox: a CPU with AVX2, which `grep -m1 -o avx2 /proc/cpuinfo` confirms, because its guest kernel [reportedly does not start without it](https://github.com/superradcompany/microsandbox/issues/2127).
 - A host clock synchronized with NTP, because a [`github_checks` Stage on the default branch](../reference/ci-gate.md#checks-on-the-default-branch) compares it with the times that GitHub records and otherwise can evaluate the wrong commit.
 
 Git and mise are not required on the no-clone deployment host.

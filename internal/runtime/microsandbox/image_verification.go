@@ -30,7 +30,7 @@ const imageMetadataLimit = 4 << 20
 var errImageUnavailable = errors.New("Microsandbox immutable image verification unavailable")
 var errImageCorrupt = errors.New("Microsandbox immutable image metadata corrupt")
 
-// SDK 0.7.6 GlobalCache stores the selected manifest and raw config in
+// The SDK GlobalCache stores the selected manifest and raw config in
 // cache/manifests/<sha256(normalized-reference)>.json. Image.Get exposes only
 // database metadata, and Image.Load permits arbitrary digest-shaped aliases.
 // Neither of those claims alone establishes an immutable image identity.
@@ -98,7 +98,7 @@ func verifyImageContent(ctx context.Context, ref, selected, imageOS, arch string
 		return imageIdentityMismatch("cached manifest bytes do not match SDK content identity")
 	}
 	if !matchesImageDigest(selected, manifestBytes) {
-		// Registry::fetch_manifest_and_config in SDK 0.7.6 reserializes the
+		// Registry::fetch_manifest_and_config in the SDK reserializes the
 		// parsed OCI manifest. Authenticate the original registry bytes, then
 		// prove equivalence to the cached content rather than hashing that
 		// reserialization and treating a different hash as a new identity.

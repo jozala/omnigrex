@@ -2,7 +2,7 @@
 
 Tracking: [Work Item 218](https://github.com/jozala/omnigrex/issues/218).
 Status: blocked on a qualified upstream contract; no upstream issue number has been verified.
-Affected pin: `github.com/superradcompany/microsandbox/sdk/go v0.7.11` and the coordinated v0.7.11 native payload.
+Affected pin: `github.com/superradcompany/microsandbox/sdk/go v0.8.7` and the coordinated v0.8.7 native payload.
 
 ## Observed API boundary
 

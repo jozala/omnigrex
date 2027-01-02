@@ -45,11 +45,11 @@ func newPlatform(options Options) (platform, error) {
 			_ = sdkError(context.Background(), call, err)
 			return nil, errors.New("Microsandbox SDK cannot resolve the installed runtime/firmware pair")
 		}
-		call = sdkCall("DefaultBackendInfo", metadata{})
-		info, err := sdk.DefaultBackendInfo()
+		call = sdkCall("ConfiguredContext", metadata{})
+		selected, err := sdk.ConfiguredContext()
 		_ = sdkError(context.Background(), call, err)
-		if err != nil || info.Kind != sdk.BackendLocal {
-			return nil, errors.New("Microsandbox SDK must select its local backend")
+		if err != nil || selected.Kind() != sdk.ContextLocal {
+			return nil, errors.New("Microsandbox SDK must select its local context")
 		}
 		sdkConfiguration.home, sdkConfiguration.executable, sdkConfiguration.firmware = options.Home, options.Executable, options.Firmware
 	}
@@ -78,17 +78,42 @@ func sdkLookupError(ctx context.Context, call sdkCallDiagnostic, err error) erro
 	return sdkError(ctx, call, err)
 }
 
-func fromSDK(ctx context.Context, handle *sdk.SandboxHandle) (metadata, error) {
-	call := sdkCall("Config", metadata{ID: handle.ID(), Name: handle.Name()})
-	config, err := handle.Config()
+// observe reads labels before status, so the status is the latest observation.
+// Both are separate lookups: the sandbox can disappear before or between them.
+func observe(ctx context.Context, handle *sdk.Sandbox) (metadata, error) {
+	known := metadata{ID: handle.ID(), Name: handle.Name()}
+	call := sdkCall("Config", known)
+	config, err := handle.Config(ctx)
+	if sdk.IsKind(err, sdk.ErrSandboxNotFound) {
+		return metadata{}, execution.ErrNotFound
+	}
 	if err != nil {
 		return metadata{}, errors.Join(execution.ErrConflict, sdkError(ctx, call, err))
 	}
-	status := strings.ToLower(string(handle.Status()))
+	call = sdkCall("Status", known)
+	current, err := handle.Status(ctx)
+	if err != nil {
+		return metadata{}, sdkLookupError(ctx, call, err)
+	}
+	status := strings.ToLower(string(current))
 	if status != "" {
 		status = strings.ToUpper(status[:1]) + status[1:]
 	}
-	return metadata{ID: handle.ID(), Name: handle.Name(), Status: status, Labels: config.Labels}, nil
+	return metadata{ID: known.ID, Name: known.Name, Status: status, Labels: config.Spec.Labels}, nil
+}
+
+type sdkSandbox interface{ Close() error }
+
+// closeSandbox names the release of a handle. Closing never stops a run that the
+// handle did not start, but it does stop one that a command started by accident.
+func closeSandbox(resource metadata, sandbox sdkSandbox) nativeRelease {
+	return sdkRelease("Sandbox.Close", resource, func(context.Context) error { return sandbox.Close() })
+}
+
+// releaseLookup closes a handle that only served a lookup or a lifecycle call.
+// A failure is logged and does not change the result of that call.
+func releaseLookup(ctx context.Context, resource metadata, sandbox sdkSandbox) {
+	_ = boundedNativeRelease(ctx, nativeReleaseWait, closeSandbox(resource, sandbox))
 }
 
 func (driver sdkPlatform) Lookup(ctx context.Context, name string) (metadata, error) {
@@ -97,28 +122,47 @@ func (driver sdkPlatform) Lookup(ctx context.Context, name string) (metadata, er
 	if err != nil {
 		return metadata{}, sdkLookupError(ctx, call, err)
 	}
-	return fromSDK(ctx, handle)
+	defer releaseLookup(ctx, call.Resource, handle)
+	return observe(ctx, handle)
 }
-func (driver sdkPlatform) exact(ctx context.Context, meta metadata) (*sdk.SandboxHandle, error) {
+
+// exact returns a handle that the caller must close.
+func (driver sdkPlatform) exact(ctx context.Context, meta metadata) (*sdk.Sandbox, error) {
 	call := sdkCall("GetSandbox", meta)
 	handle, err := sdk.GetSandbox(ctx, meta.Name)
 	if err != nil {
 		return nil, sdkError(ctx, call, err)
 	}
 	if handle.ID() != meta.ID {
+		releaseLookup(ctx, meta, handle)
 		return nil, execution.ErrConflict
 	}
 	return handle, nil
 }
+
+// live returns a handle for running commands, which the caller must close.
+// The SDK starts a stopped sandbox when a command runs in it, so this refuses
+// anything but a running one. A sandbox can still stop before the command: the
+// SDK then starts it, but this handle owns that run and closing it stops the VM.
+// Therefore never call Detach on this handle.
 func (driver sdkPlatform) live(ctx context.Context, meta metadata) (*sdk.Sandbox, error) {
 	handle, err := driver.exact(ctx, meta)
 	if err != nil {
 		return nil, err
 	}
-	call := sdkCall("Connect", meta)
-	sandbox, err := handle.Connect(ctx)
-	return sandbox, sdkError(ctx, call, err)
+	call := sdkCall("Status", meta)
+	status, err := handle.Status(ctx)
+	if err == nil && status == sdk.SandboxStatusRunning {
+		return handle, nil
+	}
+	releaseLookup(ctx, meta, handle)
+	if err != nil {
+		return nil, sdkError(ctx, call, err)
+	}
+	return nil, errNotRunning
 }
+
+var errNotRunning = errors.New("Microsandbox environment is not running")
 
 func (driver sdkPlatform) Create(ctx context.Context, definition creation) (metadata, error) {
 	request := definition.Request
@@ -174,9 +218,9 @@ func (driver sdkPlatform) Create(ctx context.Context, definition creation) (meta
 	if err != nil {
 		return metadata{}, sdkError(ctx, call, err)
 	}
-	// Release ownership without stopping the VM. Durable inventory, not a Go
-	// handle lifetime, owns its recovery and termination.
-	if err := boundedNativeRelease(ctx, nativeReleaseWait, sdkRelease("Detach", meta, sandbox.Detach)); err != nil {
+	// The sandbox is created detached, so closing its handle leaves the VM running.
+	// Durable inventory, not a Go handle lifetime, owns its recovery and termination.
+	if err := boundedNativeRelease(ctx, nativeReleaseWait, closeSandbox(meta, sandbox)); err != nil {
 		return metadata{}, err
 	}
 	return driver.Lookup(ctx, definition.Name)
@@ -192,9 +236,18 @@ func (driver sdkPlatform) List(ctx context.Context, cursor string) ([]metadata, 
 	if err != nil {
 		return nil, "", sdkError(ctx, call, err)
 	}
+	defer func() {
+		for _, handle := range page.Sandboxes {
+			releaseLookup(ctx, metadata{ID: handle.ID(), Name: handle.Name()}, handle)
+		}
+	}()
 	var entries []metadata
 	for _, handle := range page.Sandboxes {
-		meta, err := fromSDK(ctx, handle)
+		meta, err := observe(ctx, handle)
+		// A sandbox that was removed since the page was read is not listed.
+		if errors.Is(err, execution.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return nil, "", err
 		}
@@ -251,10 +304,10 @@ func (driver sdkPlatform) execute(ctx context.Context, meta metadata, command []
 	}
 	handle, err := sandbox.ExecStream(ctx, command[0], command[1:], options...)
 	if err != nil {
-		return errors.Join(sdkError(ctx, call, err), boundedNativeRelease(ctx, nativeReleaseWait, sdkRelease("Detach", meta, sandbox.Detach)))
+		return errors.Join(sdkError(ctx, call, err), boundedNativeRelease(ctx, nativeReleaseWait, closeSandbox(meta, sandbox)))
 	}
 	defer func() {
-		result = errors.Join(result, boundedNativeRelease(ctx, nativeReleaseWait, sdkRelease("Exec.Close", meta, func(context.Context) error { return handle.Close() }), sdkRelease("Detach", meta, sandbox.Detach)))
+		result = errors.Join(result, boundedNativeRelease(ctx, nativeReleaseWait, sdkRelease("Exec.Close", meta, func(context.Context) error { return handle.Close() }), closeSandbox(meta, sandbox)))
 	}()
 	if input != nil {
 		stdin := handle.TakeStdin()
@@ -315,13 +368,13 @@ func awaitSDKQualification(ctx context.Context, meta metadata, handle sdkEventRe
 	}
 }
 
-// SDK 0.7.6 reports failed execs/stdin writes as events with a nil Go error.
+// The SDK reports failed execs/stdin writes as events with a nil Go error.
 // Both consumers use this boundary before losing the structured failure payload.
 func receiveSDKEvent(ctx context.Context, meta metadata, handle sdkEventReceiver) (*sdk.ExecEvent, error) {
 	call := sdkCall("Exec.Recv", meta)
 	record, err := handle.Recv(ctx)
 	if err != nil {
-		// Only transport.Close owns this cause. SDK v0.7.11 maps both
+		// Only transport.Close owns this cause. The SDK maps both
 		// deadlines and cancellation to ErrCancelled, so require its exact
 		// context.Canceled cause too. Do not match wrapped/joined errors:
 		// another failure racing close must retain its diagnostic.
@@ -362,7 +415,7 @@ func (driver sdkPlatform) Stream(ctx context.Context, meta metadata, command []s
 	call := sdkCall("ExecStream", meta)
 	handle, err := sandbox.ExecStream(ctx, command[0], command[1:], sdk.WithExecUser(user), sdk.WithExecStdinPipe())
 	if err != nil {
-		return nil, errors.Join(sdkError(ctx, call, err), boundedNativeRelease(ctx, nativeReleaseWait, sdkRelease("Detach", meta, sandbox.Detach)))
+		return nil, errors.Join(sdkError(ctx, call, err), boundedNativeRelease(ctx, nativeReleaseWait, closeSandbox(meta, sandbox)))
 	}
 	return &sdkStream{handle: handle, stdin: handle.TakeStdin(), sandbox: sandbox, resource: meta, ctx: context.WithoutCancel(ctx)}, nil
 }
@@ -372,6 +425,7 @@ func (driver sdkPlatform) Pause(ctx context.Context, meta metadata) error {
 	if err != nil {
 		return err
 	}
+	defer releaseLookup(ctx, meta, handle)
 	call := sdkCall("PauseWithGuestFlush", meta)
 	return sdkError(ctx, call, handle.PauseWithGuestFlush(ctx, sdk.GuestFlushRequired))
 }
@@ -380,6 +434,7 @@ func (driver sdkPlatform) Resume(ctx context.Context, meta metadata) error {
 	if err != nil {
 		return err
 	}
+	defer releaseLookup(ctx, meta, handle)
 	call := sdkCall("Resume", meta)
 	return sdkError(ctx, call, handle.Resume(ctx))
 }
@@ -388,10 +443,16 @@ func (driver sdkPlatform) Stop(ctx context.Context, meta metadata) error {
 	if err != nil {
 		return err
 	}
-	if terminalEnvironmentStatus(string(handle.Status())) {
+	defer releaseLookup(ctx, meta, handle)
+	call := sdkCall("Status", meta)
+	status, err := handle.Status(ctx)
+	if err != nil {
+		return sdkError(ctx, call, err)
+	}
+	if terminalEnvironmentStatus(string(status)) {
 		return nil
 	}
-	call := sdkCall("Kill", meta)
+	call = sdkCall("Kill", meta)
 	return sdkError(ctx, call, handle.Kill(ctx, sdk.WithKillTimeout(5*time.Second)))
 }
 func (driver sdkPlatform) Remove(ctx context.Context, meta metadata) error {
@@ -399,8 +460,19 @@ func (driver sdkPlatform) Remove(ctx context.Context, meta metadata) error {
 	if err != nil {
 		return err
 	}
-	call := sdkCall("Remove", meta)
-	return sdkError(ctx, call, handle.Remove(ctx))
+	defer releaseLookup(ctx, meta, handle)
+	// Destroy also stops a running sandbox. Removal must not replace the
+	// confirmed stop, which decides what evidence the workspace has.
+	call := sdkCall("Status", meta)
+	status, err := handle.Status(ctx)
+	if err != nil {
+		return sdkError(ctx, call, err)
+	}
+	if status != sdk.SandboxStatusCreated && !terminalEnvironmentStatus(string(status)) {
+		return execution.ErrConflict
+	}
+	call = sdkCall("Destroy", meta)
+	return sdkError(ctx, call, handle.Destroy(ctx))
 }
 
 type sdkStream struct {
@@ -410,10 +482,8 @@ type sdkStream struct {
 		Recv(context.Context) (*sdk.ExecEvent, error)
 		Close() error
 	}
-	stdin   *sdk.ExecSink
-	sandbox interface {
-		Detach(context.Context) error
-	}
+	stdin     *sdk.ExecSink
+	sandbox   sdkSandbox
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -456,7 +526,7 @@ func (stream *sdkStream) Close() error {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		stream.closeErr = boundedNativeRelease(ctx, nativeReleaseWait, sdkRelease("Exec.Close", stream.resource, func(context.Context) error { return stream.handle.Close() }), sdkRelease("Detach", stream.resource, stream.sandbox.Detach))
+		stream.closeErr = boundedNativeRelease(ctx, nativeReleaseWait, sdkRelease("Exec.Close", stream.resource, func(context.Context) error { return stream.handle.Close() }), closeSandbox(stream.resource, stream.sandbox))
 	})
 	return stream.closeErr
 }
