@@ -1087,7 +1087,13 @@ func testDevelopmentUnitQualification(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "go"), []byte(stub), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(entrypoint[0], append(entrypoint[1:], "-count=1", "-run", "Test with spaces")...)
+			if !slices.Equal(entrypoint[:min(3, len(entrypoint))], []string{"mise", "exec", "--"}) {
+				t.Fatal("repository qualification must activate the working-revision toolchains")
+			}
+			if err := os.WriteFile(filepath.Join(dir, "mise"), []byte("#!/bin/sh\ntest \"$1:$2\" = exec:-- || exit 99\nshift 2\nexec \"$@\"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(filepath.Join(dir, "mise"), append(entrypoint[1:], "-count=1", "-run", "Test with spaces")...)
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CAPTURE="+filepath.Join(dir, "arguments"), "FAIL="+fail)
 			output, err := cmd.CombinedOutput()
@@ -1516,5 +1522,54 @@ func TestCIChecksTheUI(t *testing.T) {
 		if !regexp.MustCompile(`(?m)^FROM .*\bnode:` + major + `-\S+@sha256:[0-9a-f]{64}`).MatchString(read(name)) {
 			t.Errorf("%s does not build with a pinned image of Node %s", name, major)
 		}
+	}
+}
+
+// A checkout pin bump must update the image distributions too. Runtime fallback
+// remains legal; this contract concerns only publication of a new image.
+func developmentToolDrift(mise, dockerfile string) error {
+	for _, tool := range []struct{ name, image, stage string }{
+		{"go", "golang", "qualification-go"}, {"node", "node", "repository-node"},
+	} {
+		pin := regexp.MustCompile(`(?m)^` + tool.name + ` = "([0-9]+\.[0-9]+\.[0-9]+)"$`).FindStringSubmatch(mise)
+		image := regexp.MustCompile(`(?m)^FROM ` + tool.image + `:([0-9]+\.[0-9]+\.[0-9]+)-bookworm@sha256:[a-f0-9]{64} AS ` + tool.stage + `$`).FindStringSubmatch(dockerfile)
+		if len(pin) != 2 || len(image) != 2 || pin[1] != image[1] {
+			return fmt.Errorf("%s pin/image drift: update the digest-pinned target-platform %s stage and shared installation destination in agent/environments/omnigrex/Dockerfile with mise.toml", tool.name, tool.stage)
+		}
+		source := "/usr/local/"
+		if tool.name == "go" {
+			source += "go/"
+		}
+		copy := "COPY --chown=0:0 --chmod=0555 --from=" + tool.stage + " " + source + " /usr/local/share/mise/installs/" + tool.name + "/" + pin[1] + "/"
+		if !strings.Contains(dockerfile, copy+"\n") {
+			return fmt.Errorf("%s image distribution must use %s", tool.name, copy)
+		}
+	}
+	return nil
+}
+
+func TestDevelopmentImageToolPins(t *testing.T) {
+	root := repositoryRoot(t)
+	mise, err := os.ReadFile(filepath.Join(root, "mise.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerfile, err := os.ReadFile(filepath.Join(root, "agent/environments/omnigrex/Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := developmentToolDrift(string(mise), string(dockerfile)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"go", "node"} {
+		t.Run(tool+" pin-only bump", func(t *testing.T) {
+			changed := regexp.MustCompile(`(?m)^`+tool+` = ".*"$`).ReplaceAllString(string(mise), tool+` = "99.0.0"`)
+			if err := developmentToolDrift(changed, string(dockerfile)); err == nil || !strings.Contains(err.Error(), tool+" pin/image drift") {
+				t.Fatalf("pin-only bump should explain image drift: %v", err)
+			}
+		})
+	}
+	if strings.Contains(string(dockerfile), "/opt/qualification/go/") {
+		t.Fatal("qualification must not inject a replacement Go distribution")
 	}
 }

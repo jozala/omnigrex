@@ -23,7 +23,7 @@ func cacheEnvironment(t *testing.T) []string {
 	}
 	root := t.TempDir()
 	environment := []string{
-		"PATH=/opt/qualification/go/bin:/usr/local/bin:/usr/bin:/bin",
+		"PATH=/usr/local/share/mise/installs/go/" + os.Getenv("OMNIGREX_EXPECT_GO") + "/bin:/usr/local/bin:/usr/bin:/bin",
 		"HOME=" + root, "TMPDIR=" + root,
 		"GOPATH=" + filepath.Join(root, "gopath"),
 		"GOCACHE=" + filepath.Join(root, "build"),
@@ -44,7 +44,7 @@ func cacheEnvironment(t *testing.T) []string {
 func run(t *testing.T, directory string, environment []string, program string, args ...string) []byte {
 	t.Helper()
 	if program == "go" {
-		program = "/opt/qualification/go/bin/go"
+		program = "/usr/local/share/mise/installs/go/" + os.Getenv("OMNIGREX_EXPECT_GO") + "/bin/go"
 	}
 	command := exec.CommandContext(t.Context(), program, args...)
 	command.Dir, command.Env = directory, environment
@@ -138,7 +138,7 @@ func TestMissingModuleFallsBackAndIsCached(t *testing.T) {
 	run(t, directory, append(environment, "GOPROXY=off"), "go", "mod", "download", module+"@"+version)
 	// A fresh Participant must not accidentally observe another one's cache.
 	fresh := append(cacheEnvironment(t), "GOPROXY=off", "GONOSUMDB="+module)
-	command := exec.CommandContext(t.Context(), "/opt/qualification/go/bin/go", "mod", "download", module+"@"+version)
+	command := exec.CommandContext(t.Context(), "/usr/local/share/mise/installs/go/"+os.Getenv("OMNIGREX_EXPECT_GO")+"/bin/go", "mod", "download", module+"@"+version)
 	command.Env = fresh
 	output, err := command.CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "GOPROXY=off") {

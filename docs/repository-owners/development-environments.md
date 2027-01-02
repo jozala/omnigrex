@@ -3,7 +3,7 @@
 [Repository-owner guide](README.md) · [Documentation hub](../README.md)
 
 By default, new Participants use the installation's Pi golden image.
-Repository tools are installed from the actual working checkout through mise before agent-protocol initialization.
+Repository tools are resolved from the actual working checkout through mise before agent-protocol initialization, reusing matching image installations or installing missing versions.
 The control plane does not contain mise or execute repository installation scripts.
 If the repository needs additional system tools or backend capabilities, publish a prebuilt environment image outside Omnigrex.
 
@@ -77,6 +77,8 @@ An explicit repository image pin is not updated by changing the installation gol
 Keep their images available through Session collection and include canonical contracts in PostgreSQL recovery sets.
 
 Tool installation uses the real Developer/Reviewer working revision, including Change Proposal mise hooks and scripts.
+Images may provide read-only shared mise installations outside runtime attachments, as the [Omnigrex development image](../contributors/development-image.md#repository-go-and-node) does for Go and Node.
+Matching pins reuse those distributions; missing versions still install independently in disposable writable storage, which is reset every Turn rather than retained as a toolchain cache.
 It runs non-root with disk-backed installation scratch removed before protocol startup and separate tool-data attachments for requested caches.
 Repository activation cannot replace protected runtime/provider/loader settings, and the agent executable uses its absolute qualified path.
 Approved control-plane paths such as `GOCACHE` and `GOPATH` override conflicting mise activation during bootstrap.

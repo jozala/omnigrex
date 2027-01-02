@@ -41,6 +41,39 @@ Named build contexts supply documentation, workflow sources, and the website Doc
 Before a release candidate, the independent CI `development-qualification` job must pass the module-source check, Chromium launch/rendering check, and unit suite with the selected-bundle-derived image's actual system tools, including jq-based deployment fixtures.
 The required `check` job waits for this qualification, Docker checks, and Microsandbox qualification, and the release candidate waits for `check`.
 
+## Repository Go and Node
+
+The development image contains complete, target-platform Go and Node distributions at `/usr/local/share/mise/installs/<tool>/<version>`, outside all runtime attachments.
+These directories are root-owned and non-writable by UID/GID 10001.
+The build lets mise initialize its native major/minor/latest aliases before switching to the agent identity, so read-only Turns do not need to repair missing aliases.
+Mise discovers them natively when the working revision requests their exact versions, without downloading, extracting, or copying distributions into Participant storage.
+Go's activated `GOROOT` and the repository PATH select these installations.
+Pi continues to use its separately qualified absolute `/usr/local/bin/node`; do not overwrite or repoint it.
+
+Each tool falls back independently to ordinary mise installation when the working revision requests a version absent from the image.
+The writable `/home/omnigrex/.local/share/mise` directory is reset every Turn, including old fallback installations.
+Returning to matching pins restores image reuse; this does not change module, build, or npm cache retention.
+An older image may run a newer working revision through fallback and is not rejected by a runtime image/pin equality check.
+
+When changing the root `mise.toml` pins, update the Dockerfile's exact, digest-pinned target-platform distribution stages and their shared installation destinations together.
+The workflow contract test rejects pin-only bumps with an actionable image-update diagnostic.
+`scripts/test-development-image-cache.sh` passes the testing checkout's expected pins into the disposable image tests, so an older image cannot qualify itself using only its own manifest.
+Those tests run with networking disabled, empty writable installation state, and a read-only root, exercise two resets and actual executable versions/paths, and use a loopback-only synthetic distribution mirror for one-tool and both-tool mismatches.
+The fixture mirror's verification exception is local test configuration, never a production download setting.
+Browser and repository qualification activate the repository tools; they must not inject a replacement Go distribution or substitute Pi's runtime Node.
+
+The selected bootstrap emits bounded JSON stderr records with `msg=repository tool active`, fixed `tool=go|node`, validated `version`, and `source=image|turn_install|unknown`.
+It preserves `repository environment ready` and emits elapsed preparation timings separately from total backend/environment startup; see [startup duration definitions](../operators/observability.md#turn-startup-durations).
+Source records describe activated executables, not merely files present in the image.
+A development-image rebuild cannot add diagnostics to an older selected bootstrap.
+Use the explicitly selected, qualified Pi bundle containing the diagnostics prerequisite; do not copy checkout executables over qualified resources.
+
+For performance evidence, report exact development and golden identities, working pins, resource limits, run count, concurrency, and first versus later Turns.
+Keep bootstrap-start-to-readiness, narrower mise-install time, total environment startup, image growth, and root-disk preparation/copy costs distinct.
+Do not treat Docker timings as comparable four-CPU Microsandbox measurements, subtract estimated disk-copy costs as measured savings, or put timing thresholds in functional tests.
+The existing exact-digest Microsandbox smoke retains source/timing evidence across its two fresh VMs with shared Participant caches.
+See the [toolchain decision](../decisions/2027-01-02-image-local-repository-toolchains.md).
+
 ## Chromium system libraries
 
 `deb-packages.sha256` pins the library packages and dependencies absent from the golden base; libraries already in that base are pinned by its image digest.
@@ -67,7 +100,7 @@ New versions fall back upstream and cache for later Turns; working-revision modu
 The offline cache-coverage test qualifies newly built cache-image publication, not whether an existing image may run a later working revision.
 Adding a dependency does not mandate environment adoption; normal fallback and checksum verification must remain enabled.
 Checksum verification remains enabled and can require network access for missing records.
-The image-local source does not persist the Go distribution, startup installation data, compiled artifacts, or modules downloaded in separate Docker builds.
+The image-local module source is separate from the shared Go distribution; it does not persist writable startup installation data, compiled artifacts, or modules downloaded in separate Docker builds.
 See [decision 0026](../decisions/0026-use-an-image-local-go-module-source.md).
 
 In this development image, working-revision `scripts/development-environment.sh` also defaults `NPM_CONFIG_CACHE` to `/home/omnigrex/.local/share/omnigrex-tool-data/assignment/npm-cache` when it is unset or empty.
@@ -87,6 +120,7 @@ CI publishes `ghcr.io/jozala/omnigrex/development:sha-<commit>` and records the 
 The `development-smoke-microsandbox` job starts the image in two fresh microVMs that share Participant caches and a Pi Session, and it uses the native orchestrator image of the same publication.
 It checks what only this environment can show:
 
+- Go and Node execute the checkout pins from read-only shared image installations on both Turns, with bootstrap image-source diagnostics and no writable distribution copy.
 - Go modules resolve from the image alone, and then from the Participant's cache alone.
 - The UI install has a valid dependency tree and the lockfile's Linux/x64 Biome package executes, with npm's default cache on Participant tool storage rather than `/tmp`.
 - Chromium launches, runs page JavaScript, and renders as the non-root agent using the published image's system libraries.

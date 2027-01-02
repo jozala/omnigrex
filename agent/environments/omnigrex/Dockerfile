@@ -31,6 +31,11 @@ RUN mkdir /tools && \
     tar -xzf /tools/docker-29.8.1.tgz -C /tools && \
     chmod 0755 /tools/docker-compose-linux-x86_64 /tools/buildx-v0.38.0.linux-amd64
 
+# Target-platform distributions, separate from the build-host module downloader.
+# qualification-go also supplies the lightweight documentation-context check.
+FROM golang:1.27.0-bookworm@sha256:ded31c68586d2e49e760acc2e65a884b23d032e9bbbed0ae0c55abd3fcaf4452 AS qualification-go
+FROM node:24.22.2-bookworm@sha256:8fa96264f302f58bbb13aa7339c541547b56975766ce956c875da149452a3e40 AS repository-node
+
 FROM ${OMNIGREX_GOLDEN_IMAGE} AS development
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/jozala/omnigrex" \
@@ -50,6 +55,18 @@ COPY --from=downloads /tools/docker/ /usr/local/bin/
 COPY --from=downloads /tools/docker-compose-linux-x86_64 /usr/local/lib/docker/cli-plugins/docker-compose
 COPY --from=downloads /tools/buildx-v0.38.0.linux-amd64 /usr/local/lib/docker/cli-plugins/docker-buildx
 COPY --from=downloads /go/pkg/mod/cache/download/ /opt/omnigrex/go-proxy/
+# Immutable shared installations are outside every runtime attachment. Mise
+# selects them only when the working revision requests these versions.
+COPY --chown=0:0 --chmod=0555 --from=qualification-go /usr/local/go/ /usr/local/share/mise/installs/go/1.27.0/
+COPY --chown=0:0 --chmod=0555 --from=repository-node /usr/local/ /usr/local/share/mise/installs/node/24.22.2/
+# Mise also repairs native major/minor/latest aliases during install. Initialize
+# them as root at build time so non-root, read-only matching Turns need no writes.
+COPY mise.toml /tmp/image-tools/mise.toml
+COPY scripts/development-environment.sh /tmp/image-tools/scripts/development-environment.sh
+RUN --network=none HOME=/tmp/image-tools/home MISE_DATA_DIR=/tmp/image-tools/data \
+    MISE_CACHE_DIR=/tmp/image-tools/cache MISE_STATE_DIR=/tmp/image-tools/state \
+    MISE_TRUSTED_CONFIG_PATHS=/tmp/image-tools mise -C /tmp/image-tools install --yes && \
+    rm -rf /tmp/image-tools
 RUN chmod -R a-w /opt/omnigrex/go-proxy && \
     test "$(docker --version | cut -d ' ' -f 3)" = '29.8.1,' && \
     docker compose version && docker buildx version && \
@@ -65,22 +82,22 @@ RUN mkdir -p /opt/qualification/browser && chown 10001:10001 /opt/qualification/
 WORKDIR /opt/qualification/browser
 COPY --chown=10001:10001 ui/package.json ui/package-lock.json ui/.npmrc ./
 COPY --chown=10001:10001 ui/scripts/check-chromium.mjs ./check-chromium.mjs
+COPY --chown=10001:10001 mise.toml ./mise.toml
+COPY --chown=10001:10001 scripts/development-environment.sh ./scripts/development-environment.sh
 USER 10001:10001
 ENV HOME=/home/omnigrex PLAYWRIGHT_BROWSERS_PATH=0
-RUN npm ci --no-audit --no-fund && npx playwright install --only-shell chromium
-ENTRYPOINT ["node", "check-chromium.mjs"]
+RUN mise trust && mise exec -- npm ci --no-audit --no-fund && mise exec -- npx playwright install --only-shell chromium
+ENTRYPOINT ["mise", "exec", "--", "node", "check-chromium.mjs"]
 
-# Disposable cache tests also carry Go, but the published development image does not.
+# Disposable cache tests use the published image toolchains, never injected replacements.
 FROM downloads AS cache-test-build
 COPY agent/environments/omnigrex/*_test.go ./agent/environments/omnigrex/
 RUN GOOS=linux GOARCH=$TARGETARCH go test -c -o /out/cache.test ./agent/environments/omnigrex
 
-FROM golang:1.27.0-bookworm@sha256:ded31c68586d2e49e760acc2e65a884b23d032e9bbbed0ae0c55abd3fcaf4452 AS qualification-go
-
 FROM ${OMNIGREX_DEVELOPMENT_IMAGE} AS cache-qualification
-COPY --from=qualification-go /usr/local/go/ /opt/qualification/go/
 COPY --from=cache-test-build /out/cache.test /opt/qualification/cache.test
 COPY go.mod go.sum /opt/qualification/module/
+COPY agent/pi/selected-bundle.json /opt/qualification/selected-bundle.json
 COPY scripts/development-environment.sh /opt/qualification/development-environment.sh
 COPY scripts/go-test.sh /opt/qualification/go-test.sh
 ENTRYPOINT ["/opt/qualification/cache.test", "-test.v"]
@@ -92,8 +109,8 @@ COPY --from=development-docs / /workspace/docs/
 COPY --from=development-workflows / /workspace/.github/
 COPY --from=development-website /Dockerfile /workspace/website/Dockerfile
 COPY --from=development-website /scripts/build.sh /scripts/changes.mjs /workspace/website/scripts/
-ENV PATH=/opt/qualification/go/bin:/usr/local/bin:/usr/bin:/bin \
-    HOME=/tmp GOPATH=/var/tmp/go-modules GOCACHE=/var/tmp/go-build \
+ENV PATH=/usr/local/bin:/usr/bin:/bin \
+    MISE_TRUSTED_CONFIG_PATHS=/workspace HOME=/tmp GOPATH=/var/tmp/go-modules GOCACHE=/var/tmp/go-build \
     GOPROXY=file:///opt/omnigrex/go-proxy,https://proxy.golang.org,direct \
     GOFLAGS="-p=2 -modcacherw" GOMAXPROCS=4
-ENTRYPOINT ["/bin/sh", "scripts/go-test.sh", "-race", "./...", "./.github/workflows"]
+ENTRYPOINT ["mise", "exec", "--", "/bin/sh", "scripts/go-test.sh", "-race", "./...", "./.github/workflows"]
