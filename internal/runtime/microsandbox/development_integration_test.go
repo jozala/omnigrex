@@ -5,11 +5,14 @@ package microsandbox
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +80,18 @@ func TestMicrosandboxDevelopmentEnvironment(t *testing.T) {
 	if err := states.Ensure(ctx, ref); err != nil {
 		t.Fatal(err)
 	}
+	pins, err := os.ReadFile(filepath.Join(workspace, "mise.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]string{}
+	for _, tool := range []string{"go", "node"} {
+		pin := regexp.MustCompile(`(?m)^` + tool + ` = "([0-9.]+)"$`).FindSubmatch(pins)
+		if len(pin) != 2 {
+			t.Fatalf("missing checkout %s pin", tool)
+		}
+		expected[tool] = string(pin[1])
+	}
 	toolData := "/home/omnigrex/.local/share/omnigrex-tool-data"
 	for turn := 1; turn <= 2; turn++ {
 		key.ExecutionEpoch = int64(turn)
@@ -118,10 +133,13 @@ setInterval(() => {}, 1000);
 				t.Error(err)
 			}
 		})
-		process, err := engine.Create(ctx, request, os.Stderr)
+		diagnostics := &diagnosticBuffer{}
+		createdAt := time.Now()
+		process, err := engine.Create(ctx, request, io.MultiWriter(os.Stderr, diagnostics))
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Logf("Turn %d image=%s CPUs=%d create_seconds=%.6f (includes guest/root preparation, not isolated disk-copy time)", turn, image, options.CPUs, time.Since(createdAt).Seconds())
 		t.Cleanup(func() { _ = process.Transport().Close() })
 		if err := process.Start(ctx); err != nil {
 			t.Fatal(err)
@@ -142,6 +160,35 @@ setInterval(() => {}, 1000);
 		meta, err := backend.inspect(ctx, nameFor(key))
 		if err != nil || meta.Status != "Stopped" {
 			t.Fatalf("development environment survived stop: %+v, %v", meta, err)
+		}
+		found := map[string]bool{}
+		preparation := 0.0
+		for _, line := range strings.Split(diagnostics.String(), "\n") {
+			var row struct {
+				Message   string  `json:"msg"`
+				Component string  `json:"component"`
+				Tool      string  `json:"tool"`
+				Version   string  `json:"version"`
+				Source    string  `json:"source"`
+				Step      string  `json:"step"`
+				Duration  float64 `json:"duration_seconds"`
+			}
+			if json.Unmarshal([]byte(line), &row) != nil || row.Component != "repository_environment" {
+				continue
+			}
+			if row.Message == "repository tool active" && row.Source == "image" && row.Version == expected[row.Tool] {
+				found[row.Tool] = true
+			}
+			if row.Message == "startup step finished" {
+				preparation += row.Duration
+				if row.Step == "mise_install" {
+					t.Logf("Turn %d image=%s CPUs=%d mise_install_seconds=%.6f", turn, image, options.CPUs, row.Duration)
+				}
+			}
+		}
+		t.Logf("Turn %d image=%s CPUs=%d bootstrap_phase_total_seconds=%.6f (sum through scratch cleanup/readiness)", turn, image, options.CPUs, preparation)
+		if !found["go"] || !found["node"] || !strings.Contains(diagnostics.String(), "repository environment ready") {
+			t.Fatalf("Turn %d missing bootstrap image source/readiness diagnostics (Go=%t Node=%t)", turn, found["go"], found["node"])
 		}
 		if err := process.Remove(ctx); err != nil {
 			t.Fatal(err)
