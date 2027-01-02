@@ -4,26 +4,31 @@
 set -eu
 turn="$1"
 busybox=docker.io/library/busybox@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092
-test "$(id -u):$(id -g)" = 10001:10001
+# A bare test fails without a word.
+check() {
+  "$@" || { echo "check failed: $*" >&2; exit 1; }
+}
+check test "$(id -u):$(id -g)" = 10001:10001
 # Expected versions belong to the testing checkout, not an image manifest.
 go_version="$(sed -n 's/^go = "\([0-9.]*\)"$/\1/p' mise.toml)"
 node_version="$(sed -n 's/^node = "\([0-9.]*\)"$/\1/p' mise.toml)"
-test -n "$go_version" && test -n "$node_version"
-test "$(command -v go)" = "/usr/local/share/mise/installs/go/$go_version/bin/go"
-test "$(command -v node)" = "/usr/local/share/mise/installs/node/$node_version/bin/node"
-test "$(go version)" = "go version go$go_version linux/amd64"
-test "$(node --version)" = "v$node_version"
-test "$(go env GOROOT)" = "/usr/local/share/mise/installs/go/$go_version"
+: "${go_version:?no exact go version in mise.toml}" "${node_version:?no exact node version in mise.toml}"
+check test "$(command -v go)" = "/usr/local/share/mise/installs/go/$go_version/bin/go"
+check test "$(command -v node)" = "/usr/local/share/mise/installs/node/$node_version/bin/node"
+check test "$(go version)" = "go version go$go_version linux/amd64"
+check test "$(node --version)" = "v$node_version"
+check test "$(go env GOROOT)" = "/usr/local/share/mise/installs/go/$go_version"
 # Repository activation must not replace the independently qualified Pi Node.
-test "$(/usr/local/bin/node --version)" = "$(jq -er .resources.node_version agent/pi/selected-bundle.json)"
+check test "$(/usr/local/bin/node --version)" = "$(jq -er .resources.node_version agent/pi/selected-bundle.json)"
 for tool in go node; do
-  test ! -e "/home/omnigrex/.local/share/mise/installs/$tool"
+  check test ! -e "/home/omnigrex/.local/share/mise/installs/$tool"
 done
-test -z "$(find "/usr/local/share/mise/installs/go/$go_version" "/usr/local/share/mise/installs/node/$node_version" -perm /222 -print -quit)"
+# The mode of a symbolic link is always 0777 and protects nothing.
+check test -z "$(find "/usr/local/share/mise/installs/go/$go_version" "/usr/local/share/mise/installs/node/$node_version" ! -type l -perm /222 -print -quit)"
 docker info
 docker compose version
 docker buildx version
-case "$GOPROXY" in file:///opt/omnigrex/go-proxy,*) ;; *) exit 1 ;; esac
+case "$GOPROXY" in file:///opt/omnigrex/go-proxy,*) ;; *) echo "unexpected GOPROXY: $GOPROXY" >&2; exit 1 ;; esac
 # Keep compilation inside the normal Runtime Profile's bounded PID budget.
 export GOMAXPROCS=2 GOFLAGS='-p=1 -modcacherw'
 if [ "$turn" = 1 ]; then

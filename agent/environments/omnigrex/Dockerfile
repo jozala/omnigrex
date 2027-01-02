@@ -35,6 +35,8 @@ RUN mkdir /tools && \
 # qualification-go also supplies the lightweight documentation-context check.
 FROM golang:1.27.0-bookworm@sha256:ded31c68586d2e49e760acc2e65a884b23d032e9bbbed0ae0c55abd3fcaf4452 AS qualification-go
 FROM node:24.22.2-bookworm@sha256:8fa96264f302f58bbb13aa7339c541547b56975766ce956c875da149452a3e40 AS repository-node
+# The image adds these to the Node distribution. nodejs would run Pi's Node, and yarn is not in /usr/local.
+RUN cd /usr/local/bin && rm nodejs yarn yarnpkg docker-entrypoint.sh
 
 FROM ${OMNIGREX_GOLDEN_IMAGE} AS development
 ARG VERSION=dev
